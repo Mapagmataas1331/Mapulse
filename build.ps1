@@ -1,0 +1,16 @@
+# Builds Mapulse (Rust UI) + mapulse-sensord (LHM helper) into .\dist
+param([switch]$NoHelper)
+$ErrorActionPreference = 'Stop'
+Set-Location $PSScriptRoot
+
+cargo build --release
+if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+New-Item -ItemType Directory -Force dist | Out-Null
+Copy-Item target\release\mapulse.exe dist\ -Force
+
+if (-not $NoHelper) {
+    dotnet publish sensord\MapulseSensord.csproj -c Release -o sensord\bin\publish --nologo
+    if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
+    Copy-Item sensord\bin\publish\mapulse-sensord.exe dist\ -Force
+}
+Get-ChildItem dist | Format-Table Name, Length

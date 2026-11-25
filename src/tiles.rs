@@ -1,0 +1,674 @@
+//! Rendering of each tile kind. Pure painting: no egui layout, no allocation-
+//! heavy widgets, so a full frame costs a few hundred microseconds.
+
+use crate::config::Config;
+use crate::layout::{SensorStyle, Tile, TileKind};
+use crate::sensors::{History, Kind, Role, Sensor, SourceState, Store};
+use crate::theme::{self, *};
+use crate::widgets;
+use egui::{Align2, Color32, Painter, Pos2, Rect, Vec2, pos2, vec2};
+use std::collections::HashMap;
+
+/// Animation + per-tile UI state that survives frames.
+#[derive(Default)]
+pub struct Anim {
+    pub phases: HashMap<String, f32>,
+    pub dt: f32,
+    pub fps: u32,
+    /// set while painting when something wants to keep moving
+    pub animating: bool,
+    pub scroll: HashMap<u64, f32>,
+    /// MAPULSE_DEBUG_SPIN: pretend every fan spins (to measure animation cost)
+    pub debug_spin: bool,
+}
+
+impl Anim {
+    /// Rotation angle for a fan. Visual speed grows sub-linearly with RPM and
+    /// is capped below the blade-aliasing limit for the configured frame rate.
+    pub fn fan_angle(&mut self, id: &str, rpm: f32) -> f32 {
+        let rpm = if self.debug_spin { rpm.max(1200.0) } else { rpm };
+        if self.fps == 0 || rpm < 1.0 {
+            return self.phases.get(id).copied().unwrap_or(0.0);
+        }
+        self.animating = true;
+        let cap = self.fps as f32 * (std::f32::consts::TAU / 7.0) * 0.45; // rad/s
+        let speed = cap * (1.0 - (-rpm / 1400.0).exp());
+        let ph = self.phases.entry(id.to_owned()).or_insert(0.0);
+        *ph = (*ph + speed * self.dt.min(0.25)) % std::f32::consts::TAU;
+        *ph
+    }
+}
+
+pub struct Ctx<'a> {
+    pub cfg: &'a Config,
+    pub store: &'a Store,
+    pub anim: &'a mut Anim,
+    pub logo: Option<egui::TextureId>,
+}
+
+struct Row {
+    label: String,
+    value: String,
+    color: Color32,
+    fan: Option<(String, f32)>,
+}
+
+impl Row {
+    fn new(label: &str, value: String, color: Color32) -> Self {
+        Self { label: label.into(), value, color, fan: None }
+    }
+}
+
+enum Footer<'a> {
+    None,
+    Cores(Vec<f32>),
+    Spark(&'a History, f32, Color32),
+}
+
+struct Big {
+    frac: f32,
+    number: String,
+    unit: String,
+    sub: &'static str,
+    color: Color32,
+}
+
+/// Paint a tile. Returns a hint shown as tooltip (e.g. why data is missing).
+pub fn paint(p: &Painter, rect: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
+    let cfg = c.cfg;
+    let inner = rect.shrink(10.0);
+    let (title, right) = title_of(t, c.store);
+    let body = if cfg.appearance.tile_titles && inner.height() > 50.0 {
+        widgets::text_fit(p, inner.left_top(), Align2::LEFT_TOP, &title.to_uppercase(), ui_font(11.0), DIM, inner.width() * 0.5);
+        if !right.is_empty() {
+            widgets::text_fit(p, inner.right_top(), Align2::RIGHT_TOP, &right, ui_font(11.0), FAINT, inner.width() * 0.48);
+        }
+        Rect::from_min_max(pos2(inner.left(), inner.top() + 18.0), inner.max)
+    } else {
+        inner
+    };
+    match t.kind {
+        TileKind::Cpu => cpu(p, body, c),
+        TileKind::Gpu => gpu(p, body, c),
+        TileKind::Memory => memory(p, body, c),
+        TileKind::Network => network(p, body, c),
+        TileKind::Disk => disk(p, body, c),
+        TileKind::Fans => fans(p, body, t, c),
+        TileKind::Temps => temps(p, body, t, c),
+        TileKind::Sensor => sensor(p, body, t, c),
+        TileKind::List => list(p, body, t, c),
+        TileKind::Clock => clock(p, body, c),
+        TileKind::System => system(p, body, c),
+    }
+}
+
+fn title_of(t: &Tile, s: &Store) -> (String, String) {
+    let auto = match t.kind {
+        TileKind::Sensor => t.sensors.first().and_then(|k| s.get(k)).map(|x| x.name.clone()).unwrap_or_else(|| "Sensor".into()),
+        k => k.label().to_string(),
+    };
+    let title = if t.title.is_empty() { auto } else { t.title.clone() };
+    let right = match t.kind {
+        TileKind::Cpu => short_cpu(&s.info.cpu_name),
+        TileKind::Gpu => s.role(Role::GpuLoad).map(|x| x.group.clone()).unwrap_or_else(|| s.info.gpu_name.clone()),
+        TileKind::Sensor => t.sensors.first().and_then(|k| s.get(k)).map(|x| x.group.clone()).unwrap_or_default(),
+        _ => String::new(),
+    };
+    (title, right.replace("NVIDIA GeForce ", "").replace("AMD Radeon ", "Radeon "))
+}
+
+fn short_cpu(n: &str) -> String {
+    n.replace("(R)", "").replace("(TM)", "").replace(" CPU", "").replace("Intel Core", "Core").split(" @").next().unwrap_or("").trim().to_string()
+}
+
+// ---------------------------------------------------------------- layout core
+
+fn gauge_layout(p: &Painter, body: Rect, c: &mut Ctx, big: Option<Big>, rows: &[Row], footer: Footer) {
+    let mut main = body;
+    // footer
+    let has_footer = !matches!(footer, Footer::None);
+    if has_footer && body.height() > 110.0 {
+        let fh = (body.height() * 0.2).clamp(16.0, 46.0);
+        let fr = Rect::from_min_max(pos2(body.left(), body.bottom() - fh), body.max);
+        main.set_bottom(fr.top() - 8.0);
+        match footer {
+            Footer::Cores(v) => cores(p, fr, &v, c.cfg),
+            Footer::Spark(h, max, col) => widgets::sparkline(p, fr, h, max, col),
+            Footer::None => {}
+        }
+    }
+    let mut rows_rect = main;
+    if let Some(b) = big {
+        // ring on the left if the rows still get >= 140px; otherwise ring on top
+        // with enough height left for every row (>= 15px each).
+        let rows_min = if rows.is_empty() { 0.0 } else { 118.0 };
+        let d_wide = main.height().min(main.width() * 0.5).min(main.width() - rows_min - 12.0);
+        let wide = !rows.is_empty() && d_wide >= 52.0;
+        let d = if wide {
+            d_wide
+        } else if rows.is_empty() {
+            main.height().min(main.width())
+        } else {
+            main.width().min(main.height() - rows.len() as f32 * 15.0 - 6.0).max(0.0)
+        };
+        let ring_rect = if wide {
+            Rect::from_center_size(pos2(main.left() + d * 0.5, main.center().y), Vec2::splat(d))
+        } else if rows.is_empty() {
+            Rect::from_center_size(main.center(), Vec2::splat(main.height().min(main.width())))
+        } else {
+            Rect::from_center_size(pos2(main.center().x, main.top() + d * 0.5), Vec2::splat(d))
+        };
+        big_ring(p, ring_rect, &b);
+        rows_rect = if wide {
+            Rect::from_min_max(pos2(ring_rect.right() + 12.0, main.top()), main.max)
+        } else {
+            Rect::from_min_max(pos2(main.left(), ring_rect.bottom() + 6.0), main.max)
+        };
+    }
+    paint_rows(p, rows_rect, rows, c);
+}
+
+fn big_ring(p: &Painter, r: Rect, b: &Big) {
+    let rad = r.width() * 0.5 - r.width() * 0.06;
+    if rad < 8.0 {
+        return;
+    }
+    let thick = (rad * 0.13).clamp(3.0, 12.0);
+    widgets::ring(p, r.center(), rad, thick, b.frac, b.color, TRACK);
+    let fs = rad * 0.62;
+    let g = p.layout_no_wrap(b.number.clone(), num_font(fs), TEXT);
+    let ug = p.layout_no_wrap(b.unit.clone(), num_font(fs * 0.42), DIM);
+    let w = g.size().x + ug.size().x + 2.0;
+    let x = r.center().x - w * 0.5;
+    let y = r.center().y - g.size().y * 0.55;
+    p.galley(pos2(x, y), g.clone(), TEXT);
+    p.galley(pos2(x + g.size().x + 2.0, y + g.size().y - ug.size().y * 1.15), ug, DIM);
+    if rad > 30.0 {
+        p.text(pos2(r.center().x, r.center().y + rad * 0.62), Align2::CENTER_CENTER, b.sub, ui_font((rad * 0.17).clamp(9.0, 13.0)), DIM);
+    }
+}
+
+fn paint_rows(p: &Painter, r: Rect, rows: &[Row], c: &mut Ctx) {
+    if rows.is_empty() || r.height() < 10.0 || r.width() < 40.0 {
+        return;
+    }
+    let n = rows.len() as f32;
+    let rh = (r.height() / n).min(30.0);
+    let visible = ((r.height() / rh).floor() as usize).min(rows.len());
+    let rh = if visible < rows.len() { r.height() / visible.max(1) as f32 } else { rh };
+    let fs = (rh * 0.55).clamp(10.0, 17.0);
+    let top = r.top() + (r.height() - rh * visible as f32) * 0.5;
+    for (i, row) in rows.iter().take(visible).enumerate() {
+        let y = top + rh * (i as f32 + 0.5);
+        let mut x = r.left();
+        if let Some((id, rpm)) = &row.fan {
+            let fr = (rh * 0.36).min(11.0);
+            let ang = c.anim.fan_angle(id, *rpm);
+            widgets::fan(p, pos2(x + fr, y), fr, ang, row.color, FAINT);
+            x += fr * 2.0 + 6.0;
+        }
+        // value gets up to 62% of the width; shrink the font if needed
+        let vmax = (r.right() - x) * 0.62;
+        let mut g = p.layout_no_wrap(row.value.clone(), num_font(fs * 1.08), row.color);
+        if g.size().x > vmax {
+            let f2 = (fs * 1.08 * vmax / g.size().x).max(8.0);
+            g = p.layout_no_wrap(row.value.clone(), num_font(f2), row.color);
+        }
+        let vr = Align2::RIGHT_CENTER.anchor_size(pos2(r.right(), y), g.size());
+        p.galley(vr.min, g, row.color);
+        widgets::text_fit(p, pos2(x, y), Align2::LEFT_CENTER, &row.label, ui_font(fs * 0.9), DIM, (vr.left() - x - 6.0).max(0.0));
+    }
+}
+
+fn cores(p: &Painter, r: Rect, v: &[f32], cfg: &Config) {
+    if v.is_empty() {
+        return;
+    }
+    let n = v.len() as f32;
+    let gap = (r.width() / n * 0.25).clamp(1.0, 4.0);
+    let w = (r.width() - gap * (n - 1.0)) / n;
+    for (i, l) in v.iter().enumerate() {
+        let x = r.left() + i as f32 * (w + gap);
+        let br = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
+        widgets::vbar(p, br, l / 100.0, load_color(&cfg.thresholds, *l), TRACK);
+    }
+}
+
+fn na() -> (String, Color32) {
+    ("—".into(), DIM)
+}
+
+fn temp_row(c: &Ctx, label: &str, s: Option<&Sensor>) -> Row {
+    let (v, col) = s.map(|s| (fmt_temp(c.cfg, s.value), temp_color(&c.cfg.thresholds, s.value))).unwrap_or_else(na);
+    Row::new(label, v, col)
+}
+
+fn missing_temp_hint(s: &Store) -> String {
+    let hw = s.source("HWiNFO").map(|x| x.state == SourceState::Active).unwrap_or(false);
+    if hw {
+        return "HWiNFO does not report this sensor".into();
+    }
+    if !s.info.elevated && s.source("LibreHardwareMonitor").is_none_or(|x| x.state != SourceState::Active) {
+        "CPU/board temperatures and fans need either HWiNFO (with Shared Memory Support on) or 'Admin sensors' in Settings → Sensor sources.".into()
+    } else if !s.info.pawnio_installed {
+        "Admin sensors are running, but the PawnIO driver is not installed, so CPU/board temperatures can't be read. Install PawnIO (pawnio.eu) or use HWiNFO.".into()
+    } else {
+        "This sensor is not reported by the available sources.".into()
+    }
+}
+
+// ---------------------------------------------------------------- kinds
+
+fn cpu(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
+    let s = c.store;
+    let th = &c.cfg.thresholds;
+    let load = s.val(Role::CpuLoad).unwrap_or(0.0);
+    let big = Big { frac: load / 100.0, number: format!("{load:.0}"), unit: "%".into(), sub: "LOAD", color: load_color(th, load) };
+    let mut rows = vec![temp_row(c, "Temperature", s.role(Role::CpuTemp))];
+    if let Some(v) = s.val(Role::CpuClock) {
+        rows.push(Row::new("Clock", fmt_clock(v), COOL));
+    }
+    if let Some(v) = s.val(Role::CpuPower) {
+        rows.push(Row::new("Power", format!("{v:.0} W"), ACCENT));
+    }
+    if let Some(f) = s.role(Role::CpuFan) {
+        let mut r = Row::new("Fan", format!("{:.0} rpm", f.value), fan_color(f.value, f.max));
+        r.fan = Some((f.id.clone(), f.value));
+        rows.push(r);
+    }
+    let cores_v: Vec<f32> = s.fresh().filter(|x| x.id.starts_with("native/cpu/core/")).map(|x| x.value).collect();
+    gauge_layout(p, body, c, Some(big), &rows, Footer::Cores(cores_v));
+    s.role(Role::CpuTemp).is_none().then(|| missing_temp_hint(s))
+}
+
+fn gpu(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
+    let s = c.store;
+    let th = &c.cfg.thresholds;
+    let load = s.val(Role::GpuLoad).unwrap_or(0.0);
+    let big = Big { frac: load / 100.0, number: format!("{load:.0}"), unit: "%".into(), sub: "LOAD", color: load_color(th, load) };
+    let mut rows = vec![temp_row(c, "Temperature", s.role(Role::GpuTemp))];
+    if let Some(h) = s.role(Role::GpuHotspot) {
+        rows.push(temp_row(c, "Hot spot", Some(h)));
+    }
+    if let Some(h) = s.role(Role::GpuMemTemp) {
+        rows.push(temp_row(c, "Memory", Some(h)));
+    }
+    if let Some(u) = s.val(Role::GpuVramUsed) {
+        let v = match s.val(Role::GpuVramTotal) {
+            Some(t) if t > 0.0 => format!("{:.1} / {:.0} GB", u / 1073741824.0, t / 1073741824.0),
+            _ => fmt_bytes(u),
+        };
+        let frac = s.val(Role::GpuVramTotal).map(|t| u / t * 100.0).unwrap_or(0.0);
+        rows.push(Row::new("VRAM", v, load_color(th, frac)));
+    }
+    if let Some(v) = s.val(Role::GpuClock) {
+        rows.push(Row::new("Clock", fmt_clock(v), COOL));
+    }
+    if let Some(v) = s.val(Role::GpuPower) {
+        rows.push(Row::new("Power", format!("{v:.0} W"), ACCENT));
+    }
+    if let Some(f) = s.role(Role::GpuFanRpm) {
+        let mut r = Row::new("Fan", format!("{:.0} rpm", f.value), fan_color(f.value, f.max));
+        r.fan = Some((f.id.clone(), f.value));
+        rows.push(r);
+    } else if let Some(f) = s.role(Role::GpuFanPct) {
+        let mut r = Row::new("Fan", format!("{:.0}%", f.value), sensor_color(c.cfg, f));
+        r.fan = Some((f.id.clone(), f.value * 30.0));
+        rows.push(r);
+    }
+    let foot = match s.role(Role::GpuLoad) {
+        Some(x) => Footer::Spark(&x.hist, 100.0, load_color(th, load)),
+        None => Footer::None,
+    };
+    gauge_layout(p, body, c, Some(big), &rows, foot);
+    s.role(Role::GpuLoad).is_none().then(|| "No GPU source available".to_string())
+}
+
+fn memory(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
+    let s = c.store;
+    let th = &c.cfg.thresholds;
+    let load = s.val(Role::RamLoad).unwrap_or(0.0);
+    let big = Big { frac: load / 100.0, number: format!("{load:.0}"), unit: "%".into(), sub: "USED", color: load_color(th, load) };
+    let gb = |v: f32| v / 1073741824.0;
+    let mut rows = Vec::new();
+    if let (Some(u), Some(t)) = (s.val(Role::RamUsed), s.val(Role::RamTotal)) {
+        rows.push(Row::new("Used", format!("{:.1} / {:.0} GB", gb(u), gb(t)), TEXT));
+        rows.push(Row::new("Available", format!("{:.1} GB", gb(t - u)), GOOD));
+    }
+    if let (Some(u), Some(t)) = (s.val(Role::CommitUsed), s.val(Role::CommitLimit)) {
+        rows.push(Row::new("Committed", format!("{:.0} / {:.0} GB", gb(u), gb(t)), load_color(th, u / t * 100.0)));
+    }
+    if let (Some(u), Some(t)) = (s.val(Role::GpuVramUsed), s.val(Role::GpuVramTotal)) {
+        rows.push(Row::new("VRAM", format!("{:.1} / {:.0} GB", gb(u), gb(t)), load_color(th, u / t * 100.0)));
+    }
+    let foot = match s.role(Role::RamLoad) {
+        Some(x) => Footer::Spark(&x.hist, 100.0, ACCENT),
+        None => Footer::None,
+    };
+    gauge_layout(p, body, c, Some(big), &rows, foot);
+    None
+}
+
+fn dual(p: &Painter, body: Rect, a: Option<&Sensor>, b: Option<&Sensor>, la: &str, lb: &str, ca: Color32, cb: Color32) {
+    let top_h = (body.height() * 0.42).clamp(26.0, 64.0).min(body.height());
+    let fs = (top_h * 0.5).clamp(12.0, 26.0);
+    let half = body.width() * 0.5;
+    for (i, (s, l, col)) in [(a, la, ca), (b, lb, cb)].into_iter().enumerate() {
+        let x = body.left() + half * i as f32;
+        let v = s.map(|s| fmt_rate(s.value)).unwrap_or_else(|| "—".into());
+        p.text(pos2(x, body.top()), Align2::LEFT_TOP, l, ui_font((fs * 0.5).max(10.0)), col);
+        widgets::text_fit(p, pos2(x, body.top() + fs * 0.62), Align2::LEFT_TOP, &v, num_font(fs), TEXT, half - 6.0);
+    }
+    let gr = Rect::from_min_max(pos2(body.left(), body.top() + top_h + 4.0), body.max);
+    if gr.height() > 12.0 {
+        let max = a.map(|s| s.hist.max()).unwrap_or(0.0).max(b.map(|s| s.hist.max()).unwrap_or(0.0)).max(1024.0) * 1.15;
+        if let Some(s) = a {
+            widgets::sparkline(p, gr, &s.hist, max, ca);
+        }
+        if let Some(s) = b {
+            widgets::sparkline(p, gr, &s.hist, max, cb);
+        }
+    }
+}
+
+fn network(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
+    let s = c.store;
+    dual(p, body, s.role(Role::NetDown), s.role(Role::NetUp), "↓ DOWN", "↑ UP", DOWN, UP);
+    None
+}
+
+fn disk(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
+    let s = c.store;
+    let vols: Vec<(&str, f32, String)> = s
+        .fresh()
+        .filter(|x| x.id.starts_with("native/vol/") && x.id.ends_with("/load"))
+        .map(|x| (x.group.trim_start_matches("Volume "), x.value, x.id.clone()))
+        .collect();
+    // volumes get a strip at the bottom when there is room
+    let mut top = body;
+    let row_h = 14.0;
+    let want = vols.len() as f32 * row_h;
+    if body.height() > 120.0 && !vols.is_empty() {
+        let vh = want.min(body.height() * 0.45);
+        let vr = Rect::from_min_max(pos2(body.left(), body.bottom() - vh), body.max);
+        top.set_bottom(vr.top() - 6.0);
+        let n = (vh / row_h).floor() as usize;
+        for (i, (name, pct, id)) in vols.iter().take(n).enumerate() {
+            let y = vr.top() + i as f32 * row_h + row_h * 0.5;
+            p.text(pos2(vr.left(), y), Align2::LEFT_CENTER, name, ui_font(10.5), DIM);
+            let total = s.get(&id.replace("/load", "/total")).map(|t| t.value).unwrap_or(0.0);
+            let tr = p.text(pos2(vr.right(), y), Align2::RIGHT_CENTER, format!("{:.0}% of {}", pct, fmt_bytes(total)), ui_font(10.5), DIM);
+            let br = Rect::from_min_max(pos2(vr.left() + 22.0, y - 2.5), pos2(tr.left() - 8.0, y + 2.5));
+            if br.width() > 10.0 {
+                widgets::bar(p, br, pct / 100.0, load_color(&c.cfg.thresholds, *pct), TRACK);
+            }
+        }
+    }
+    dual(p, top, s.role(Role::DiskRead), s.role(Role::DiskWrite), "READ", "WRITE", GOOD, WRITE);
+    if let Some(a) = s.val(Role::DiskActive) {
+        p.text(top.right_top(), Align2::RIGHT_TOP, format!("{a:.0}% busy"), ui_font(10.5), load_color(&c.cfg.thresholds, a));
+    }
+    None
+}
+
+fn fan_list<'a>(s: &'a Store, t: &Tile) -> Vec<&'a Sensor> {
+    if !t.sensors.is_empty() {
+        return t.sensors.iter().filter_map(|k| s.get(k)).collect();
+    }
+    let mut v: Vec<&Sensor> = s.fresh().filter(|x| x.kind == Kind::Fan && (x.value > 0.0 || x.max > 0.0)).collect();
+    if !v.iter().any(|x| x.group == s.role(Role::GpuLoad).map(|g| g.group.as_str()).unwrap_or("")) {
+        if let Some(g) = s.role(Role::GpuFanPct) {
+            v.push(g);
+        }
+    }
+    v
+}
+
+fn fans(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
+    let list = fan_list(c.store, t);
+    if list.is_empty() {
+        p.text(body.center(), Align2::CENTER_CENTER, "no fan sensors", ui_font(12.0), FAINT);
+        return Some(missing_temp_hint(c.store));
+    }
+    let n = list.len();
+    let aspect = body.width() / body.height().max(1.0);
+    let mut cols = ((n as f32 * aspect).sqrt().ceil() as usize).clamp(1, n);
+    let mut rows = n.div_ceil(cols);
+    while rows > 1 && cols < n && body.height() / rows as f32 > body.width() / cols as f32 * 1.6 {
+        cols += 1;
+        rows = n.div_ceil(cols);
+    }
+    let cw = body.width() / cols as f32;
+    let ch = body.height() / rows as f32;
+    for (i, f) in list.iter().enumerate() {
+        let cell = Rect::from_min_size(pos2(body.left() + (i % cols) as f32 * cw, body.top() + (i / cols) as f32 * ch), vec2(cw, ch));
+        let text_h = if ch > 60.0 { 30.0 } else { 16.0 };
+        let r = ((ch - text_h) * 0.5).min(cw * 0.32).max(4.0);
+        let center = pos2(cell.center().x, cell.top() + r + 2.0);
+        let (rpm, label, col) = if f.kind == Kind::Control {
+            (f.value * 30.0, format!("{:.0}%", f.value), sensor_color(c.cfg, f))
+        } else {
+            (f.value, format!("{:.0}", f.value), fan_color(f.value, f.max))
+        };
+        let ang = c.anim.fan_angle(&f.id, rpm);
+        widgets::fan(p, center, r, ang, col, FAINT);
+        let ty = center.y + r + 3.0;
+        p.text(pos2(cell.center().x, ty), Align2::CENTER_TOP, &label, num_font(13.0), TEXT);
+        if text_h > 20.0 {
+            let name = f.name.replace("Fan #", "Fan ").replace(" Fan", "");
+            widgets::text_fit(p, pos2(cell.center().x, ty + 14.0), Align2::CENTER_TOP, &name, ui_font(10.0), DIM, cw - 4.0);
+        }
+    }
+    None
+}
+
+fn list_rows(p: &Painter, body: Rect, items: &[&Sensor], t: &Tile, c: &mut Ctx, bars: bool) {
+    let rh = 19.0;
+    let col_w = if body.width() > 440.0 { body.width() / 2.0 } else { body.width() };
+    let ncols = (body.width() / col_w).round().max(1.0) as usize;
+    let per_col = ((body.height() / rh).floor() as usize).max(1);
+    let capacity = per_col * ncols;
+    let max_scroll = items.len().saturating_sub(capacity);
+    let sc = c.anim.scroll.entry(t.id).or_insert(0.0);
+    *sc = sc.clamp(0.0, max_scroll as f32);
+    let skip = *sc as usize;
+    let p = p.with_clip_rect(body);
+    for (i, s) in items.iter().skip(skip).take(capacity).enumerate() {
+        let col = i / per_col;
+        let row = i % per_col;
+        let x0 = body.left() + col as f32 * col_w;
+        let x1 = x0 + col_w - if col + 1 < ncols { 14.0 } else { 0.0 };
+        let y = body.top() + row as f32 * rh + rh * 0.5;
+        let color = sensor_color(c.cfg, s);
+        let vr = p.text(pos2(x1, y), Align2::RIGHT_CENTER, fmt_value(c.cfg, s), num_font(14.0), color);
+        let label_w = if bars { (x1 - x0) * 0.5 } else { vr.left() - x0 - 6.0 };
+        let name = if s.name.len() < 14 && !s.group.is_empty() && !bars { format!("{} · {}", short_group(&s.group), s.name) } else { s.name.clone() };
+        widgets::text_fit(&p, pos2(x0, y), Align2::LEFT_CENTER, &name, ui_font(12.0), DIM, label_w.max(0.0));
+        if bars {
+            let br = Rect::from_min_max(pos2(x0 + label_w + 4.0, y - 2.0), pos2(vr.left() - 8.0, y + 2.0));
+            if br.width() > 8.0 {
+                let frac = match s.kind {
+                    Kind::Temperature => (s.value / 100.0).clamp(0.0, 1.0),
+                    Kind::Load | Kind::Control => s.value / 100.0,
+                    _ => s.value / s.max.max(1e-6),
+                };
+                widgets::bar(&p, br, frac, color, TRACK);
+            }
+        }
+    }
+    if max_scroll > 0 {
+        let txt = format!("{}–{} of {}", skip + 1, (skip + capacity).min(items.len()), items.len());
+        p.text(body.right_bottom() + vec2(0.0, 6.0), Align2::RIGHT_BOTTOM, txt, ui_font(9.5), FAINT);
+    }
+}
+
+fn short_group(g: &str) -> String {
+    let g = g.replace("NVIDIA GeForce ", "").replace("(R)", "").replace("(TM)", "");
+    g.chars().take(18).collect()
+}
+
+fn temps(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
+    let s = c.store;
+    let items: Vec<&Sensor> = if t.sensors.is_empty() {
+        s.fresh().filter(|x| x.kind == Kind::Temperature && x.value > -50.0 && x.value < 150.0 && x.value != 0.0).collect()
+    } else {
+        t.sensors.iter().filter_map(|k| s.get(k)).collect()
+    };
+    if items.is_empty() {
+        p.text(body.center(), Align2::CENTER_CENTER, "no temperature sensors", ui_font(12.0), FAINT);
+        return Some(missing_temp_hint(s));
+    }
+    list_rows(p, body, &items, t, c, true);
+    s.role(Role::CpuTemp).is_none().then(|| missing_temp_hint(s))
+}
+
+fn list(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
+    let items: Vec<&Sensor> = t.sensors.iter().filter_map(|k| c.store.get(k)).collect();
+    if items.is_empty() {
+        p.text(body.center(), Align2::CENTER_CENTER, "edit this tile to pick sensors", ui_font(12.0), FAINT);
+        return None;
+    }
+    list_rows(p, body, &items, t, c, false);
+    None
+}
+
+fn sensor(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
+    let Some(s) = t.sensors.first().and_then(|k| c.store.get(k)) else {
+        p.text(body.center(), Align2::CENTER_CENTER, "edit this tile to pick a sensor", ui_font(12.0), FAINT);
+        return None;
+    };
+    let color = sensor_color(c.cfg, s);
+    let style = match t.style {
+        SensorStyle::Auto => match s.kind {
+            Kind::Load | Kind::Control => SensorStyle::Ring,
+            Kind::Fan => SensorStyle::Number,
+            _ => SensorStyle::Graph,
+        },
+        x => x,
+    };
+    let (num, unit) = theme::split_value(c.cfg, s);
+    match style {
+        SensorStyle::Ring => {
+            let frac = match s.kind {
+                Kind::Temperature => s.value / 100.0,
+                Kind::Load | Kind::Control => s.value / 100.0,
+                _ => s.value / s.max.max(1e-6),
+            };
+            let sub = match s.kind {
+                Kind::Temperature => "TEMP",
+                Kind::Load => "LOAD",
+                Kind::Fan => "RPM",
+                _ => "",
+            };
+            let b = Big { frac, number: num, unit, sub, color };
+            gauge_layout(p, body, c, Some(b), &[], Footer::None);
+        }
+        SensorStyle::Number | SensorStyle::Graph => {
+            let mut x = body.left();
+            let fs = (body.height() * if style == SensorStyle::Graph { 0.38 } else { 0.55 }).clamp(14.0, 64.0);
+            if s.kind == Kind::Fan || s.kind == Kind::Control {
+                let r = fs * 0.5;
+                let rpm = if s.kind == Kind::Control { s.value * 30.0 } else { s.value };
+                let ang = c.anim.fan_angle(&s.id, rpm);
+                widgets::fan(p, pos2(x + r, body.top() + fs * 0.55), r, ang, color, FAINT);
+                x += r * 2.0 + 8.0;
+            }
+            let g = p.layout_no_wrap(num, num_font(fs), color);
+            let w = g.size().x;
+            p.galley(pos2(x, body.top()), g, color);
+            p.text(pos2(x + w + 3.0, body.top() + fs * 0.9), Align2::LEFT_BOTTOM, unit, num_font(fs * 0.4), DIM);
+            if style == SensorStyle::Graph {
+                let gr = Rect::from_min_max(pos2(body.left(), body.top() + fs * 1.15), body.max);
+                if gr.height() > 10.0 {
+                    let max = match s.kind {
+                        Kind::Load | Kind::Control => 100.0,
+                        Kind::Temperature => s.max.max(60.0) * 1.1,
+                        _ => 0.0,
+                    };
+                    widgets::sparkline(p, gr, &s.hist, max, color);
+                }
+            } else if body.height() > fs * 1.6 {
+                let t2 = format!("min {}  ·  max {}", fmt_minmax(c.cfg, s, s.min), fmt_minmax(c.cfg, s, s.max));
+                p.text(pos2(body.left(), body.bottom()), Align2::LEFT_BOTTOM, t2, ui_font(10.5), FAINT);
+            }
+        }
+        SensorStyle::Auto => {}
+    }
+    None
+}
+
+fn fmt_minmax(cfg: &Config, s: &Sensor, v: f32) -> String {
+    let mut x = s.clone();
+    x.value = v;
+    fmt_value(cfg, &x)
+}
+
+const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+fn clock(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
+    let t = crate::win::local_time();
+    let fs = (body.height() * 0.5).min(body.width() * 0.3).clamp(14.0, 96.0);
+    let center = pos2(body.center().x, body.top() + body.height() * 0.42);
+    p.text(center, Align2::CENTER_CENTER, format!("{:02}:{:02}", t.hour, t.minute), num_font(fs), TEXT);
+    let date = format!("{}, {} {} {}", DAYS[(t.weekday % 7) as usize], t.day, MONTHS[((t.month + 11) % 12) as usize], t.year);
+    p.text(pos2(center.x, center.y + fs * 0.62), Align2::CENTER_TOP, date, ui_font((fs * 0.22).clamp(10.0, 16.0)), DIM);
+    if let Some(u) = c.store.val(Role::Uptime) {
+        if body.height() > fs * 1.6 {
+            p.text(pos2(center.x, body.bottom()), Align2::CENTER_BOTTOM, format!("up {}", fmt_duration(u)), ui_font(10.5), FAINT);
+        }
+    }
+    None
+}
+
+fn system(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
+    let s = c.store;
+    let i = &s.info;
+    let mut lines: Vec<(&str, String, Color32)> = vec![
+        ("Host", i.host.clone(), TEXT),
+        ("OS", i.os.clone(), TEXT),
+        ("CPU", short_cpu(&i.cpu_name), TEXT),
+        ("GPU", i.gpu_name.clone(), TEXT),
+    ];
+    if let Some(u) = s.val(Role::Uptime) {
+        lines.push(("Uptime", fmt_duration(u), TEXT));
+    }
+    if let (Some(pr), Some(th)) = (s.val(Role::Processes), s.val(Role::Threads)) {
+        lines.push(("Tasks", format!("{pr:.0} proc · {th:.0} threads"), TEXT));
+    }
+    let mut src = String::new();
+    for x in &s.sources {
+        if x.state == SourceState::Active {
+            if !src.is_empty() {
+                src.push_str(", ");
+            }
+            src.push_str(x.name);
+        }
+    }
+    lines.push(("Sources", src, GOOD));
+    let mut left = body.left();
+    if let Some(tex) = c.logo {
+        let sz = (body.height() * 0.5).clamp(16.0, 56.0);
+        if body.width() > 260.0 {
+            let r = Rect::from_min_size(pos2(body.left(), body.top() + 2.0), Vec2::splat(sz));
+            p.image(tex, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            left += sz + 12.0;
+        }
+    }
+    let rh = (body.height() / lines.len() as f32).clamp(12.0, 20.0);
+    let fs = (rh * 0.68).clamp(9.5, 13.0);
+    let r = Rect::from_min_max(pos2(left, body.top()), body.max);
+    for (n, (k, v, col)) in lines.iter().enumerate() {
+        let y = r.top() + rh * (n as f32 + 0.5);
+        if y > r.bottom() {
+            break;
+        }
+        p.text(pos2(r.left(), y), Align2::LEFT_CENTER, *k, ui_font(fs), DIM);
+        widgets::text_fit(p, pos2(r.left() + 58.0, y), Align2::LEFT_CENTER, v, ui_font(fs), *col, r.width() - 58.0);
+    }
+    let detail: Vec<String> = s.sources.iter().map(|x| format!("{}: {:?} — {}", x.name, x.state, x.detail)).collect();
+    Some(detail.join("\n"))
+}
+
+#[allow(dead_code)]
+fn _unused(_: Pos2) {}

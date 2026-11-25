@@ -1,0 +1,140 @@
+//! Tiles: the user-arrangeable boxes the window is cut into.
+//! Positions/sizes are in grid cells so layouts survive DPI and window changes.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TileKind {
+    Cpu,
+    Gpu,
+    Memory,
+    Network,
+    Disk,
+    Fans,
+    Temps,
+    /// one sensor, big number + graph (or ring)
+    Sensor,
+    /// a custom list of sensors
+    List,
+    Clock,
+    System,
+}
+
+pub const ALL_KINDS: &[TileKind] = &[
+    TileKind::Cpu,
+    TileKind::Gpu,
+    TileKind::Memory,
+    TileKind::Network,
+    TileKind::Disk,
+    TileKind::Fans,
+    TileKind::Temps,
+    TileKind::Sensor,
+    TileKind::List,
+    TileKind::Clock,
+    TileKind::System,
+];
+
+impl TileKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            TileKind::Cpu => "CPU",
+            TileKind::Gpu => "GPU",
+            TileKind::Memory => "Memory",
+            TileKind::Network => "Network",
+            TileKind::Disk => "Disks",
+            TileKind::Fans => "Fans",
+            TileKind::Temps => "Temperatures",
+            TileKind::Sensor => "Single sensor",
+            TileKind::List => "Sensor list",
+            TileKind::Clock => "Clock",
+            TileKind::System => "System",
+        }
+    }
+    pub fn default_size(self) -> (i32, i32) {
+        match self {
+            TileKind::Cpu | TileKind::Gpu => (10, 8),
+            TileKind::Memory => (10, 8),
+            TileKind::Network | TileKind::Disk | TileKind::Fans => (10, 6),
+            TileKind::Temps | TileKind::List => (10, 7),
+            TileKind::Sensor => (6, 5),
+            TileKind::Clock => (8, 4),
+            TileKind::System => (12, 5),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum SensorStyle {
+    #[default]
+    Auto,
+    Ring,
+    Graph,
+    Number,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Tile {
+    pub id: u64,
+    pub kind: TileKind,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    /// custom title (empty = automatic)
+    pub title: String,
+    /// sensor ids or "@role" keys (Sensor / List / Temps / Fans filters)
+    pub sensors: Vec<String>,
+    pub style: SensorStyle,
+}
+
+impl Default for Tile {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            kind: TileKind::Sensor,
+            x: 0,
+            y: 0,
+            w: 6,
+            h: 5,
+            title: String::new(),
+            sensors: Vec::new(),
+            style: SensorStyle::Auto,
+        }
+    }
+}
+
+impl Tile {
+    pub fn new(id: u64, kind: TileKind, x: i32, y: i32, w: i32, h: i32) -> Self {
+        Self { id, kind, x, y, w, h, ..Default::default() }
+    }
+}
+
+pub fn default_tiles() -> Vec<Tile> {
+    use TileKind::*;
+    vec![
+        Tile::new(1, Cpu, 0, 0, 10, 8),
+        Tile::new(2, Gpu, 10, 0, 11, 8),
+        Tile::new(3, Memory, 21, 0, 10, 8),
+        Tile::new(4, Fans, 0, 8, 10, 6),
+        Tile::new(5, Network, 10, 8, 11, 6),
+        Tile::new(6, Disk, 21, 8, 10, 6),
+        Tile::new(7, Temps, 0, 14, 14, 6),
+        Tile::new(8, Clock, 14, 14, 7, 6),
+        Tile::new(9, System, 21, 14, 10, 6),
+    ]
+}
+
+/// First free spot (top-left scan) for a w*h tile within `cols` columns.
+pub fn find_free(tiles: &[Tile], w: i32, h: i32, cols: i32) -> (i32, i32) {
+    let cols = cols.max(w);
+    for y in 0..200 {
+        for x in 0..=(cols - w) {
+            let free = tiles.iter().all(|t| x + w <= t.x || t.x + t.w <= x || y + h <= t.y || t.y + t.h <= y);
+            if free {
+                return (x, y);
+            }
+        }
+    }
+    (0, 0)
+}

@@ -1,0 +1,864 @@
+//! The application: window/tray state machine, tile canvas, edit mode,
+//! settings and tile editor windows.
+
+use crate::config::{Config, Level, LhmMode};
+use crate::layout::{self, ALL_KINDS, SensorStyle, Tile, TileKind};
+use crate::sensors::{Kind, Sampler, SourceOpts, SourceState};
+use crate::theme::{self, *};
+use crate::tiles::{self, Anim};
+use crate::tray::{self, Action, Actions};
+use crate::win;
+use egui::{Align2, Color32, CursorIcon, Id, Pos2, Rect, ResizeDirection, Sense, Stroke, StrokeKind, ViewportCommand, pos2, vec2};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const PAD: f32 = 8.0;
+
+pub fn level(l: Level) -> egui::WindowLevel {
+    match l {
+        Level::Normal => egui::WindowLevel::Normal,
+        Level::OnTop => egui::WindowLevel::AlwaysOnTop,
+        Level::OnBottom => egui::WindowLevel::AlwaysOnBottom,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum DragMode {
+    Move,
+    Resize,
+}
+
+struct Drag {
+    id: u64,
+    mode: DragMode,
+    orig: (i32, i32, i32, i32),
+    acc: egui::Vec2,
+}
+
+/// What we last told the OS window, to only send commands on change.
+#[derive(PartialEq, Clone)]
+struct Applied {
+    borderless: bool,
+    level: Level,
+    click_through: bool,
+    scale: f32,
+}
+
+pub struct MapulseApp {
+    cfg: Config,
+    saved: Config,
+    dirty_at: Option<Instant>,
+    sampler: Sampler,
+    hwnd: isize,
+    active: bool,
+    tray: Option<tray::Tray>,
+    actions: Actions,
+    edit: bool,
+    settings_open: bool,
+    editing_tile: Option<u64>,
+    drag: Option<Drag>,
+    anim: Anim,
+    last_frame: Instant,
+    logo: Option<egui::TextureHandle>,
+    applied: Applied,
+    pending_hide: u8,
+    lhm_generation: u32,
+    filter: String,
+    autostart: bool,
+    frames: u64,
+    shown_at: Instant,
+    snapshot: Option<String>,
+    dump: Option<String>,
+}
+
+fn hwnd_of(cc: &eframe::CreationContext) -> isize {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match cc.window_handle().map(|h| h.as_raw()) {
+        Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
+        _ => 0,
+    }
+}
+
+impl MapulseApp {
+    pub fn new(cc: &eframe::CreationContext, cfg: Config, start_hidden: bool) -> Self {
+        let ctx = cc.egui_ctx.clone();
+        let hwnd = hwnd_of(cc);
+        let actions: Actions = Arc::new(Mutex::new(Vec::new()));
+        let tray = tray::create(
+            hwnd,
+            ctx.clone(),
+            actions.clone(),
+            cfg.appearance.level == Level::OnTop,
+            cfg.appearance.click_through,
+        );
+        let sampler = Sampler::spawn(ctx.clone(), Duration::from_millis(cfg.behavior.refresh_ms as u64), opts_of(&cfg, 0));
+        let logo = {
+            static WHITE: &[u8] = include_bytes!("../assets/logo_white_64.rgba");
+            let img = egui::ColorImage::from_rgba_unmultiplied([64, 64], WHITE);
+            Some(ctx.load_texture("logo", img, egui::TextureOptions::LINEAR))
+        };
+        ctx.set_zoom_factor(cfg.appearance.ui_scale);
+        let applied = Applied {
+            borderless: cfg.appearance.borderless,
+            level: cfg.appearance.level,
+            click_through: cfg.appearance.click_through,
+            scale: cfg.appearance.ui_scale,
+        };
+        Self {
+            saved: cfg.clone(),
+            cfg,
+            dirty_at: None,
+            sampler,
+            hwnd,
+            active: false,
+            tray,
+            actions,
+            edit: false,
+            settings_open: false,
+            editing_tile: None,
+            drag: None,
+            anim: Anim { debug_spin: std::env::var_os("MAPULSE_DEBUG_SPIN").is_some(), ..Default::default() },
+            last_frame: Instant::now(),
+            logo,
+            applied,
+            pending_hide: if start_hidden { 2 } else { 0 },
+            lhm_generation: 0,
+            filter: String::new(),
+            autostart: win::autostart_enabled(),
+            frames: 0,
+            shown_at: Instant::now(),
+            snapshot: std::env::var("MAPULSE_SNAPSHOT").ok(),
+            dump: std::env::var("MAPULSE_DUMP").ok(),
+        }
+    }
+
+    fn quit(&mut self) {
+        self.cfg.save();
+        self.sampler.shutdown();
+        self.tray = None; // removes the tray icon
+        // give the sampler a moment to stop the helper process cleanly
+        std::thread::sleep(Duration::from_millis(60));
+        std::process::exit(0);
+    }
+
+    fn handle_actions(&mut self, ctx: &egui::Context) {
+        let acts: Vec<Action> = std::mem::take(&mut *self.actions.lock().unwrap());
+        for a in acts {
+            match a {
+                Action::Settings => self.settings_open = true,
+                Action::ToggleEdit => self.edit = !self.edit,
+                Action::OnTopToggled => {
+                    let on = self.tray.as_ref().is_some_and(|t| t.ontop.is_checked());
+                    self.cfg.appearance.level = if on { Level::OnTop } else { Level::Normal };
+                }
+                Action::ClickThroughToggled => {
+                    self.cfg.appearance.click_through = self.tray.as_ref().is_some_and(|t| t.click.is_checked());
+                }
+                Action::Quit => self.quit(),
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    fn sync_window(&mut self, ctx: &egui::Context) {
+        let a = &self.cfg.appearance;
+        let want = Applied { borderless: a.borderless, level: a.level, click_through: a.click_through, scale: a.ui_scale };
+        if want == self.applied {
+            return;
+        }
+        if want.borderless != self.applied.borderless {
+            ctx.send_viewport_cmd(ViewportCommand::Decorations(!want.borderless));
+        }
+        if want.level != self.applied.level {
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level(want.level)));
+            if let Some(t) = &self.tray {
+                t.ontop.set_checked(want.level == Level::OnTop);
+            }
+        }
+        if want.click_through != self.applied.click_through {
+            ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(want.click_through));
+            if let Some(t) = &self.tray {
+                t.click.set_checked(want.click_through);
+            }
+        }
+        if want.scale != self.applied.scale {
+            ctx.set_zoom_factor(want.scale);
+        }
+        self.applied = want;
+    }
+
+    fn track_geometry(&mut self, ctx: &egui::Context) {
+        let (outer, inner, min) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.outer_rect, v.inner_rect, v.minimized.unwrap_or(false))
+        });
+        if min || !self.active {
+            return;
+        }
+        if let (Some(o), Some(i)) = (outer, inner) {
+            let w = &mut self.cfg.window;
+            let (x, y) = (Some(o.min.x.round()), Some(o.min.y.round()));
+            let (iw, ih) = (i.width().round(), i.height().round());
+            if w.x != x || w.y != y || (w.w - iw).abs() > 0.5 || (w.h - ih).abs() > 0.5 {
+                w.x = x;
+                w.y = y;
+                w.w = iw;
+                w.h = ih;
+            }
+        }
+    }
+
+    fn maybe_save(&mut self) {
+        if self.cfg != self.saved {
+            let t = *self.dirty_at.get_or_insert_with(Instant::now);
+            if t.elapsed() > Duration::from_millis(1200) && self.drag.is_none() {
+                self.cfg.save();
+                self.saved = self.cfg.clone();
+                self.dirty_at = None;
+            }
+        } else {
+            self.dirty_at = None;
+        }
+    }
+
+    fn cols(&self, width: f32) -> i32 {
+        (((width - PAD * 2.0) / self.cfg.appearance.grid).floor() as i32).max(2)
+    }
+
+    fn tile_rect(&self, origin: Pos2, t: &Tile) -> Rect {
+        let g = self.cfg.appearance.grid;
+        let gap = self.cfg.appearance.gap;
+        Rect::from_min_size(
+            origin + vec2(t.x as f32 * g, t.y as f32 * g),
+            vec2(t.w as f32 * g - gap, t.h as f32 * g - gap),
+        )
+    }
+
+    fn add_tile(&mut self, kind: TileKind, sensors: Vec<String>, width: f32) -> u64 {
+        let (w, h) = kind.default_size();
+        let (x, y) = layout::find_free(&self.cfg.tiles, w, h, self.cols(width));
+        let id = self.cfg.tiles.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+        let mut t = Tile::new(id, kind, x, y, w, h);
+        t.sensors = sensors;
+        self.cfg.tiles.push(t);
+        id
+    }
+
+    fn main_menu(&mut self, ui: &mut egui::Ui) {
+        if ui.button(if self.edit { "✔ Done editing" } else { "✏ Edit layout" }).clicked() {
+            self.edit = !self.edit;
+            ui.close();
+        }
+        if ui.button("⚙ Settings…").clicked() {
+            self.settings_open = true;
+            ui.close();
+        }
+        ui.separator();
+        let a = &mut self.cfg.appearance;
+        let mut top = a.level == Level::OnTop;
+        if ui.checkbox(&mut top, "Always on top").changed() {
+            a.level = if top { Level::OnTop } else { Level::Normal };
+        }
+        let mut bottom = a.level == Level::OnBottom;
+        if ui.checkbox(&mut bottom, "Pin to desktop (stay below)").changed() {
+            a.level = if bottom { Level::OnBottom } else { Level::Normal };
+        }
+        ui.checkbox(&mut a.borderless, "Borderless");
+        if ui.checkbox(&mut a.click_through, "Click-through (undo from tray)").changed() {
+            ui.close();
+        }
+        ui.horizontal(|ui| {
+            ui.label("Background");
+            ui.add(egui::Slider::new(&mut a.bg_opacity, 0.0..=1.0).show_value(false));
+        });
+        ui.separator();
+        if ui.button("Hide to tray").clicked() {
+            win::hide(self.hwnd);
+            ui.close();
+        }
+        if ui.button("Quit").clicked() {
+            self.quit();
+        }
+    }
+}
+
+fn opts_of(cfg: &Config, generation: u32) -> SourceOpts {
+    SourceOpts {
+        hwinfo: cfg.sources.hwinfo,
+        nvml: cfg.sources.nvml,
+        gpu_counters: cfg.sources.gpu_counters,
+        lhm: cfg.sources.lhm,
+        lhm_generation: generation,
+    }
+}
+
+impl eframe::App for MapulseApp {
+    fn clear_color(&self, _v: &egui::Visuals) -> [f32; 4] {
+        if self.pending_hide > 0 {
+            return [0.0; 4];
+        }
+        let a = self.cfg.appearance.bg_opacity;
+        // premultiplied black: rgb stays 0
+        let g = 8.0 / 255.0 * a;
+        [g, g, g * 1.2, a]
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_actions(ctx);
+
+        // Close button -> tray (if enabled)
+        if ctx.input(|i| i.viewport().close_requested()) && self.cfg.behavior.close_to_tray && self.tray.is_some() {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            win::hide(self.hwnd);
+        }
+        if self.cfg.behavior.minimize_to_tray && win::is_minimized(self.hwnd) && win::is_visible(self.hwnd) {
+            win::hide(self.hwnd);
+        }
+        if self.pending_hide == 1 {
+            win::hide(self.hwnd);
+            self.pending_hide = 0;
+        }
+
+        // The heart of the "no work when hidden" rule.
+        let shown = win::is_shown(self.hwnd) && self.pending_hide == 0;
+        if shown != self.active {
+            self.active = shown;
+            self.sampler.set_active(shown);
+            if shown {
+                self.last_frame = Instant::now();
+                self.shown_at = Instant::now();
+            } else {
+                // Hand RAM back to Windows while we sit in the tray.
+                win::trim_working_set();
+            }
+        }
+        self.sampler.set_interval(Duration::from_millis(self.cfg.behavior.refresh_ms as u64));
+        self.sampler.set_opts(opts_of(&self.cfg, self.lhm_generation));
+        self.sync_window(ctx);
+        self.track_geometry(ctx);
+        self.maybe_save();
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.frames += 1;
+        if self.pending_hide > 0 {
+            // first frame must be painted for eframe to finish init; keep it empty
+            self.pending_hide = 1;
+            ctx.request_repaint();
+            return;
+        }
+        let now = Instant::now();
+        self.anim.dt = (now - self.last_frame).as_secs_f32();
+        self.last_frame = now;
+        self.anim.fps = self.cfg.behavior.anim_fps;
+        self.anim.animating = false;
+
+        let full = ui.max_rect();
+        let origin = full.min + vec2(PAD, PAD);
+        let painter = ui.painter().clone();
+
+        // ---- borderless window resizing via edges ---------------------------
+        let mut edge_hit = false;
+        if self.cfg.appearance.borderless && !self.edit {
+            if let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) {
+                let m = 6.0;
+                let (l, r, t, b) = (pos.x < full.left() + m, pos.x > full.right() - m, pos.y < full.top() + m, pos.y > full.bottom() - m);
+                let dir = match (l, r, t, b) {
+                    (true, _, true, _) => Some((ResizeDirection::NorthWest, CursorIcon::ResizeNorthWest)),
+                    (_, true, true, _) => Some((ResizeDirection::NorthEast, CursorIcon::ResizeNorthEast)),
+                    (true, _, _, true) => Some((ResizeDirection::SouthWest, CursorIcon::ResizeSouthWest)),
+                    (_, true, _, true) => Some((ResizeDirection::SouthEast, CursorIcon::ResizeSouthEast)),
+                    (true, ..) => Some((ResizeDirection::West, CursorIcon::ResizeWest)),
+                    (_, true, ..) => Some((ResizeDirection::East, CursorIcon::ResizeEast)),
+                    (_, _, true, _) => Some((ResizeDirection::North, CursorIcon::ResizeNorth)),
+                    (.., true) => Some((ResizeDirection::South, CursorIcon::ResizeSouth)),
+                    _ => None,
+                };
+                if let Some((d, icon)) = dir {
+                    edge_hit = true;
+                    ctx.set_cursor_icon(icon);
+                    if ctx.input(|i| i.pointer.primary_pressed()) {
+                        ctx.send_viewport_cmd(ViewportCommand::BeginResize(d));
+                    }
+                }
+            }
+        }
+
+        // ---- background: drag window, context menu ---------------------------
+        let bg = ui.interact(full, Id::unique("bg"), Sense::click_and_drag());
+        if bg.drag_started() && !edge_hit {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+        bg.context_menu(|ui| self.main_menu(ui));
+
+        if self.edit {
+            let g = self.cfg.appearance.grid;
+            let dot = Color32::from_white_alpha(26);
+            let mut y = origin.y;
+            while y < full.bottom() {
+                let mut x = origin.x;
+                while x < full.right() {
+                    painter.circle_filled(pos2(x, y), 1.0, dot);
+                    x += g;
+                }
+                y += g;
+            }
+        }
+
+        // ---- tiles ------------------------------------------------------------
+        let store = self.sampler.store();
+        let a = self.cfg.appearance.clone();
+        let tile_bg = Color32::from_rgba_unmultiplied(22, 22, 28, (a.tile_opacity * 255.0) as u8);
+        let border = Color32::from_white_alpha(if a.tile_border { 16 } else { 0 });
+        let radius = a.radius.clamp(0.0, 40.0) as u8;
+        let mut remove: Option<u64> = None;
+        let mut edit_tile: Option<u64> = None;
+        let mut moved: Option<(u64, (i32, i32, i32, i32))> = None;
+        let mut start_drag: Option<Drag> = None;
+        let mut stop_drag = false;
+        let mut drag_delta = egui::Vec2::ZERO;
+        let mut menu_for: Option<u64> = None;
+        let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
+
+        for t in &self.cfg.tiles {
+            let rect = self.tile_rect(origin, t);
+            if !rect.intersects(full) {
+                continue;
+            }
+            let resp = ui.interact(rect, Id::unique(("tile", t.id)), Sense::click_and_drag());
+            painter.rect_filled(rect, radius, tile_bg);
+            if border.a() > 0 {
+                painter.rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
+            }
+            let tp = painter.with_clip_rect(rect.intersect(full));
+            let mut c = tiles::Ctx { cfg: &self.cfg, store: &store, anim: &mut self.anim, logo: self.logo.as_ref().map(|t| t.id()) };
+            let hint = tiles::paint(&tp, rect, t, &mut c);
+
+            if resp.hovered() && scroll != 0.0 {
+                let s = self.anim.scroll.entry(t.id).or_insert(0.0);
+                *s = (*s - scroll / 19.0).max(0.0);
+            }
+
+            if self.edit {
+                let accent = theme::ACCENT;
+                painter.rect_stroke(rect, radius, Stroke::new(1.5, accent.gamma_multiply(0.8)), StrokeKind::Inside);
+                // resize grip
+                let grip = Rect::from_min_max(rect.max - vec2(16.0, 16.0), rect.max);
+                for k in 0..3 {
+                    let o = 4.0 + k as f32 * 4.0;
+                    painter.line_segment([pos2(rect.right() - o, rect.bottom() - 3.0), pos2(rect.right() - 3.0, rect.bottom() - o)], Stroke::new(1.5, accent));
+                }
+                // buttons
+                let close = Rect::from_center_size(pos2(rect.right() - 14.0, rect.top() + 14.0), vec2(20.0, 20.0));
+                let gear = Rect::from_center_size(pos2(rect.right() - 38.0, rect.top() + 14.0), vec2(20.0, 20.0));
+                let cr = ui.interact(close, Id::unique(("close", t.id)), Sense::click());
+                let gr = ui.interact(gear, Id::unique(("gear", t.id)), Sense::click());
+                painter.circle_filled(close.center(), 10.0, if cr.hovered() { CRIT } else { Color32::from_black_alpha(200) });
+                painter.text(close.center(), Align2::CENTER_CENTER, "✖", ui_font(10.0), TEXT);
+                painter.circle_filled(gear.center(), 10.0, if gr.hovered() { accent } else { Color32::from_black_alpha(200) });
+                painter.text(gear.center(), Align2::CENTER_CENTER, "⚙", ui_font(12.0), TEXT);
+                if cr.clicked() {
+                    remove = Some(t.id);
+                }
+                if gr.clicked() || resp.double_clicked() {
+                    edit_tile = Some(t.id);
+                }
+                if resp.drag_started() {
+                    let p = resp.interact_pointer_pos().unwrap_or(rect.center());
+                    let mode = if grip.expand(4.0).contains(p) { DragMode::Resize } else { DragMode::Move };
+                    start_drag = Some(Drag { id: t.id, mode, orig: (t.x, t.y, t.w, t.h), acc: egui::Vec2::ZERO });
+                    ctx.set_cursor_icon(CursorIcon::Grabbing);
+                }
+                if resp.dragged() {
+                    drag_delta = resp.drag_delta();
+                }
+                if resp.drag_stopped() {
+                    stop_drag = true;
+                }
+                if resp.hovered() {
+                    let p = ctx.input(|i| i.pointer.hover_pos()).unwrap_or_default();
+                    ctx.set_cursor_icon(if grip.expand(4.0).contains(p) { CursorIcon::ResizeNwSe } else { CursorIcon::Grab });
+                }
+            } else {
+                if resp.drag_started() && !edge_hit {
+                    ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                }
+                if let Some(h) = hint {
+                    if !h.is_empty() {
+                        resp.clone().on_hover_text(h);
+                    }
+                }
+            }
+            if resp.secondary_clicked() {
+                menu_for = Some(t.id);
+            }
+            resp.context_menu(|ui| {
+                if ui.button("⚙ Edit this tile…").clicked() {
+                    edit_tile = Some(t.id);
+                    ui.close();
+                }
+                if ui.button("✖ Remove this tile").clicked() {
+                    remove = Some(t.id);
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button(if self.edit { "✔ Done editing" } else { "✏ Edit layout" }).clicked() {
+                    self.edit = !self.edit;
+                    ui.close();
+                }
+                if ui.button("⚙ Settings…").clicked() {
+                    self.settings_open = true;
+                    ui.close();
+                }
+                if ui.button("Hide to tray").clicked() {
+                    win::hide(self.hwnd);
+                    ui.close();
+                }
+            });
+        }
+        let _ = menu_for;
+        drop(store);
+
+        // apply drag (snap to grid live)
+        if let Some(d) = start_drag {
+            self.drag = Some(d);
+        }
+        if let Some(d) = &mut self.drag {
+            d.acc += drag_delta;
+            let g = self.cfg.appearance.grid;
+            let (dx, dy) = ((d.acc.x / g).round() as i32, (d.acc.y / g).round() as i32);
+            let (x, y, w, h) = d.orig;
+            let n = match d.mode {
+                DragMode::Move => ((x + dx).max(0), (y + dy).max(0), w, h),
+                DragMode::Resize => (x, y, (w + dx).max(2), (h + dy).max(2)),
+            };
+            moved = Some((d.id, n));
+        }
+        if let Some((id, (x, y, w, h))) = moved {
+            if let Some(t) = self.cfg.tiles.iter_mut().find(|t| t.id == id) {
+                (t.x, t.y, t.w, t.h) = (x, y, w, h);
+            }
+        }
+        if stop_drag {
+            self.drag = None;
+        }
+        if let Some(id) = remove {
+            self.cfg.tiles.retain(|t| t.id != id);
+            if self.editing_tile == Some(id) {
+                self.editing_tile = None;
+            }
+        }
+        if let Some(id) = edit_tile {
+            self.editing_tile = Some(id);
+        }
+
+        // ---- edit toolbar -------------------------------------------------------
+        if self.edit {
+            let width = full.width();
+            egui::Area::new(Id::unique("edit_bar")).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -10.0)).show(&ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.menu_button("➕ Add tile", |ui| {
+                            for k in ALL_KINDS {
+                                if ui.button(k.label()).clicked() {
+                                    let id = self.add_tile(*k, Vec::new(), width);
+                                    if matches!(k, TileKind::Sensor | TileKind::List) {
+                                        self.editing_tile = Some(id);
+                                    }
+                                    ui.close();
+                                }
+                            }
+                        });
+                        if ui.button("↺ Reset layout").clicked() {
+                            self.cfg.tiles = layout::default_tiles();
+                        }
+                        if ui.button("⚙ Settings").clicked() {
+                            self.settings_open = true;
+                        }
+                        if ui.button("✔ Done").clicked() {
+                            self.edit = false;
+                        }
+                    });
+                    ui.label(egui::RichText::new("drag to move · drag corner to resize · double-click to configure").small().color(DIM));
+                });
+            });
+        }
+
+        if self.settings_open {
+            self.settings_window(&ctx, full.width());
+        }
+        if self.editing_tile.is_some() {
+            self.tile_window(&ctx);
+        }
+
+        // ---- debug: MAPULSE_SNAPSHOT=<file> dumps our own frame (RGBA) once
+        if self.active && self.snapshot.is_some() && self.shown_at.elapsed() > Duration::from_secs(4) {
+            let path = self.snapshot.take().unwrap();
+            ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
+                let mut out = format!("{} {}\n", img.size[0], img.size[1]).into_bytes();
+                for c in &img.pixels {
+                    out.extend_from_slice(&c.to_array());
+                }
+                let _ = std::fs::write(&path, out);
+            })));
+            ctx.request_repaint();
+        }
+
+        // ---- debug: MAPULSE_DUMP=<file> writes sources + all sensors once
+        if self.active && self.dump.is_some() && self.shown_at.elapsed() > Duration::from_secs(5) {
+            let path = self.dump.take().unwrap();
+            let st = self.sampler.store();
+            let mut out = String::new();
+            for x in &st.sources {
+                out += &format!("[source] {} {:?}: {}\n", x.name, x.state, x.detail);
+            }
+            for x in st.fresh() {
+                out += &format!("{}\t{}\t{}\t{:?}\t{}\n", x.id, x.group, x.name, x.kind, fmt_value(&self.cfg, x));
+            }
+            let _ = std::fs::write(path, out);
+        }
+
+        // ---- repaint policy ----------------------------------------------------
+        // Data-driven repaints come from the sampler thread. Only spinning fans
+        // need extra frames, capped at the configured fps.
+        if self.active && self.anim.animating && self.cfg.behavior.anim_fps > 0 {
+            ctx.request_repaint_after(Duration::from_secs_f32(1.0 / self.cfg.behavior.anim_fps as f32));
+        }
+    }
+}
+
+// ------------------------------------------------------------------ windows
+
+impl MapulseApp {
+    fn settings_window(&mut self, ctx: &egui::Context, width: f32) {
+        let mut open = self.settings_open;
+        egui::Window::new("Settings")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_size([400.0, 520.0])
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    self.settings_ui(ui, width);
+                });
+            });
+        self.settings_open = open;
+    }
+
+    fn settings_ui(&mut self, ui: &mut egui::Ui, width: f32) {
+        egui::CollapsingHeader::new("Appearance").default_open(true).show(ui, |ui| {
+            let a = &mut self.cfg.appearance;
+            ui.add(egui::Slider::new(&mut a.bg_opacity, 0.0..=1.0).text("Window background"));
+            ui.add(egui::Slider::new(&mut a.tile_opacity, 0.0..=1.0).text("Tile background"));
+            ui.checkbox(&mut a.borderless, "Borderless (hide title bar and frame)");
+            ui.horizontal(|ui| {
+                ui.label("Window level");
+                ui.selectable_value(&mut a.level, Level::Normal, "Normal");
+                ui.selectable_value(&mut a.level, Level::OnTop, "On top");
+                ui.selectable_value(&mut a.level, Level::OnBottom, "Desktop");
+            });
+            ui.checkbox(&mut a.click_through, "Click-through (turn off again from the tray menu)");
+            ui.checkbox(&mut a.show_in_taskbar, "Show in taskbar (applies after restart)");
+            ui.checkbox(&mut a.tile_titles, "Tile titles");
+            ui.checkbox(&mut a.tile_border, "Tile borders");
+            ui.add(egui::Slider::new(&mut a.ui_scale, 0.6..=2.0).text("UI scale"));
+            ui.add(egui::Slider::new(&mut a.grid, 12.0..=48.0).step_by(1.0).text("Grid cell (px)"));
+            ui.add(egui::Slider::new(&mut a.gap, 0.0..=16.0).step_by(1.0).text("Tile gap"));
+            ui.add(egui::Slider::new(&mut a.radius, 0.0..=24.0).step_by(1.0).text("Corner radius"));
+        });
+        egui::CollapsingHeader::new("Behavior").default_open(true).show(ui, |ui| {
+            let b = &mut self.cfg.behavior;
+            ui.add(egui::Slider::new(&mut b.refresh_ms, 250..=5000).step_by(250.0).text("Refresh (ms)"));
+            ui.add(egui::Slider::new(&mut b.anim_fps, 0..=60).text("Fan animation fps (0 = off)"));
+            ui.checkbox(&mut b.close_to_tray, "Close button hides to tray");
+            ui.checkbox(&mut b.minimize_to_tray, "Minimize hides to tray");
+            ui.checkbox(&mut b.start_hidden, "Start hidden in tray");
+            if ui.checkbox(&mut self.autostart, "Start with Windows").changed() {
+                win::set_autostart(self.autostart);
+                self.autostart = win::autostart_enabled();
+            }
+            ui.label(egui::RichText::new("While hidden or minimized Mapulse reads no sensors and draws nothing.").small().color(DIM));
+        });
+        egui::CollapsingHeader::new("Units & colors").show(ui, |ui| {
+            ui.checkbox(&mut self.cfg.fahrenheit, "Fahrenheit");
+            let t = &mut self.cfg.thresholds;
+            ui.add(egui::Slider::new(&mut t.temp_cool, 20.0..=70.0).text("Cool below °C"));
+            ui.add(egui::Slider::new(&mut t.temp_warm, 40.0..=95.0).text("Warm from °C"));
+            ui.add(egui::Slider::new(&mut t.temp_hot, 50.0..=110.0).text("Hot from °C"));
+            ui.add(egui::Slider::new(&mut t.load_warn, 30.0..=95.0).text("Load warning %"));
+            ui.add(egui::Slider::new(&mut t.load_crit, 50.0..=100.0).text("Load critical %"));
+        });
+        egui::CollapsingHeader::new("Sensor sources").default_open(true).show(ui, |ui| {
+            let s = &mut self.cfg.sources;
+            ui.checkbox(&mut s.hwinfo, "Use HWiNFO shared memory when available (cheapest, most sensors)");
+            ui.checkbox(&mut s.nvml, "NVIDIA GPU via NVML");
+            ui.checkbox(&mut s.gpu_counters, "Generic GPU usage via Windows counters (AMD/Intel)");
+            ui.label("Admin sensors (CPU/board temps, fans, voltages) via LibreHardwareMonitor:");
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut s.lhm, LhmMode::Off, "Off");
+                ui.selectable_value(&mut s.lhm, LhmMode::Auto, "Only if already admin");
+                ui.selectable_value(&mut s.lhm, LhmMode::Admin, "Ask for admin");
+            });
+            if ui.button("Restart sensor helper").clicked() {
+                self.lhm_generation += 1;
+            }
+            let store = self.sampler.store();
+            if !store.info.pawnio_installed {
+                ui.label(egui::RichText::new("PawnIO driver not installed: admin sensors can't read CPU/board temps (pawnio.eu).").small().color(WARM));
+            }
+            ui.add_space(4.0);
+            for x in &store.sources {
+                let col = match x.state {
+                    SourceState::Active => GOOD,
+                    SourceState::Waiting => WARM,
+                    SourceState::Off => DIM,
+                    SourceState::Unavailable => CRIT,
+                };
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(col, "●");
+                    ui.label(egui::RichText::new(x.name).strong());
+                    ui.label(egui::RichText::new(&x.detail).small().color(DIM));
+                });
+            }
+        });
+        let mut add: Option<String> = None;
+        egui::CollapsingHeader::new("All sensors").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Filter");
+                ui.text_edit_singleline(&mut self.filter);
+            });
+            let store = self.sampler.store();
+            let f = self.filter.to_lowercase();
+            let mut last_group = "";
+            egui::Grid::new("sensors").num_columns(3).striped(true).show(ui, |ui| {
+                for s in store.fresh() {
+                    if !f.is_empty() && !s.name.to_lowercase().contains(&f) && !s.group.to_lowercase().contains(&f) {
+                        continue;
+                    }
+                    if s.group != last_group {
+                        ui.label(egui::RichText::new(&s.group).strong().color(ACCENT));
+                        ui.label("");
+                        ui.label("");
+                        ui.end_row();
+                        last_group = &s.group;
+                    }
+                    ui.label(&s.name).on_hover_text(&s.id);
+                    ui.colored_label(sensor_color(&self.cfg, s), fmt_value(&self.cfg, s));
+                    if ui.small_button("+ tile").clicked() {
+                        add = Some(s.id.clone());
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+        if let Some(id) = add {
+            self.add_tile(TileKind::Sensor, vec![id], width);
+        }
+        egui::CollapsingHeader::new("About").show(ui, |ui| {
+            ui.label(format!("Mapulse {}", env!("CARGO_PKG_VERSION")));
+            ui.label(format!("Config: {}", crate::config::path().display()));
+            if ui.button("Open config folder").clicked() {
+                let _ = std::process::Command::new("explorer").arg(crate::config::dir()).spawn();
+            }
+            if ui.button("Reset all settings").clicked() {
+                self.cfg = Config::default();
+            }
+        });
+    }
+
+    fn tile_window(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.editing_tile else { return };
+        let Some(idx) = self.cfg.tiles.iter().position(|t| t.id == id) else {
+            self.editing_tile = None;
+            return;
+        };
+        let mut open = true;
+        let mut remove = false;
+        let store = self.sampler.store();
+        let view_cfg = self.cfg.clone();
+        let t = &mut self.cfg.tiles[idx];
+        egui::Window::new("Tile").id(Id::unique("tile_editor")).open(&mut open).collapsible(false).default_size([360.0, 420.0]).show(ctx, |ui| {
+            egui::Grid::new("tile_props").num_columns(2).show(ui, |ui| {
+                ui.label("Type");
+                egui::ComboBox::from_id_salt("kind").selected_text(t.kind.label()).show_ui(ui, |ui| {
+                    for k in ALL_KINDS {
+                        ui.selectable_value(&mut t.kind, *k, k.label());
+                    }
+                });
+                ui.end_row();
+                ui.label("Title");
+                ui.add(egui::TextEdit::singleline(&mut t.title).hint_text("automatic"));
+                ui.end_row();
+                ui.label("Size");
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut t.w).range(2..=80).prefix("w "));
+                    ui.add(egui::DragValue::new(&mut t.h).range(2..=80).prefix("h "));
+                });
+                ui.end_row();
+                if t.kind == TileKind::Sensor {
+                    ui.label("Style");
+                    egui::ComboBox::from_id_salt("style").selected_text(format!("{:?}", t.style)).show_ui(ui, |ui| {
+                        for s in [SensorStyle::Auto, SensorStyle::Ring, SensorStyle::Graph, SensorStyle::Number] {
+                            ui.selectable_value(&mut t.style, s, format!("{s:?}"));
+                        }
+                    });
+                    ui.end_row();
+                }
+            });
+            let picks = matches!(t.kind, TileKind::Sensor | TileKind::List | TileKind::Temps | TileKind::Fans);
+            if picks {
+                ui.separator();
+                let single = t.kind == TileKind::Sensor;
+                ui.label(match t.kind {
+                    TileKind::Sensor => "Sensor",
+                    TileKind::List => "Sensors to show",
+                    _ => "Only show these (none = all)",
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Filter");
+                    ui.text_edit_singleline(&mut self.filter);
+                });
+                let f = self.filter.to_lowercase();
+                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                    for s in store.fresh() {
+                        let kind_ok = match t.kind {
+                            TileKind::Temps => s.kind == Kind::Temperature,
+                            TileKind::Fans => matches!(s.kind, Kind::Fan | Kind::Control),
+                            _ => true,
+                        };
+                        if !kind_ok {
+                            continue;
+                        }
+                        if !f.is_empty() && !s.name.to_lowercase().contains(&f) && !s.group.to_lowercase().contains(&f) {
+                            continue;
+                        }
+                        let mut on = t.sensors.iter().any(|x| x == &s.id);
+                        let label = format!("{} · {}  ({})", s.group, s.name, fmt_value(&view_cfg, s));
+                        if ui.checkbox(&mut on, label).changed() {
+                            if single {
+                                t.sensors = if on { vec![s.id.clone()] } else { vec![] };
+                            } else if on {
+                                t.sensors.push(s.id.clone());
+                            } else {
+                                t.sensors.retain(|x| x != &s.id);
+                            }
+                        }
+                    }
+                });
+            }
+            ui.separator();
+            if ui.button("✖ Remove tile").clicked() {
+                remove = true;
+            }
+        });
+        drop(store);
+        if remove {
+            self.cfg.tiles.retain(|t| t.id != id);
+            open = false;
+        }
+        if !open {
+            self.editing_tile = None;
+        }
+    }
+}

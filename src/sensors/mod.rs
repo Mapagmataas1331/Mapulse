@@ -1,0 +1,562 @@
+//! Sensor model, the sampling thread and the backends that feed it.
+//!
+//! Design: one background thread owns every backend. It sleeps on a condvar
+//! while the window is hidden/minimised (zero CPU, zero sensor I/O) and polls
+//! all backends once per refresh interval while visible. Backends push values
+//! into a reusable [`Batch`] (no allocations in steady state), which is merged
+//! into the shared [`Store`] under a short lock.
+
+pub mod hwinfo;
+pub mod lhm;
+pub mod native;
+pub mod nvml;
+pub mod sysinfo;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+pub const HIST: usize = 120;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Kind {
+    Temperature,
+    Fan,
+    Load,
+    Clock,
+    Power,
+    Voltage,
+    Current,
+    /// bytes
+    Data,
+    /// bytes per second
+    Throughput,
+    /// fan control %
+    Control,
+    /// seconds
+    Duration,
+    /// free-form unit (see Sensor::unit)
+    Other,
+}
+
+#[allow(dead_code)]
+impl Kind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Temperature => "Temperature",
+            Kind::Fan => "Fan",
+            Kind::Load => "Load",
+            Kind::Clock => "Clock",
+            Kind::Power => "Power",
+            Kind::Voltage => "Voltage",
+            Kind::Current => "Current",
+            Kind::Data => "Data",
+            Kind::Throughput => "Throughput",
+            Kind::Control => "Fan control",
+            Kind::Duration => "Time",
+            Kind::Other => "Other",
+        }
+    }
+}
+
+/// Well known, source independent metrics. Tiles use these so the default
+/// layout works no matter which backend supplied the value.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[repr(usize)]
+pub enum Role {
+    CpuLoad,
+    CpuTemp,
+    CpuClock,
+    CpuPower,
+    CpuFan,
+    GpuLoad,
+    GpuTemp,
+    GpuHotspot,
+    GpuMemTemp,
+    GpuClock,
+    GpuMemClock,
+    GpuPower,
+    GpuFanRpm,
+    GpuFanPct,
+    GpuVramUsed,
+    GpuVramTotal,
+    GpuMemCtrlLoad,
+    RamLoad,
+    RamUsed,
+    RamTotal,
+    CommitUsed,
+    CommitLimit,
+    NetDown,
+    NetUp,
+    DiskRead,
+    DiskWrite,
+    DiskActive,
+    MbTemp,
+    Uptime,
+    Processes,
+    Threads,
+}
+
+pub const ROLES: &[(Role, &str)] = &[
+    (Role::CpuLoad, "cpu.load"),
+    (Role::CpuTemp, "cpu.temp"),
+    (Role::CpuClock, "cpu.clock"),
+    (Role::CpuPower, "cpu.power"),
+    (Role::CpuFan, "cpu.fan"),
+    (Role::GpuLoad, "gpu.load"),
+    (Role::GpuTemp, "gpu.temp"),
+    (Role::GpuHotspot, "gpu.hotspot"),
+    (Role::GpuMemTemp, "gpu.memtemp"),
+    (Role::GpuClock, "gpu.clock"),
+    (Role::GpuMemClock, "gpu.memclock"),
+    (Role::GpuPower, "gpu.power"),
+    (Role::GpuFanRpm, "gpu.fan.rpm"),
+    (Role::GpuFanPct, "gpu.fan.pct"),
+    (Role::GpuVramUsed, "gpu.vram.used"),
+    (Role::GpuVramTotal, "gpu.vram.total"),
+    (Role::GpuMemCtrlLoad, "gpu.memctrl"),
+    (Role::RamLoad, "ram.load"),
+    (Role::RamUsed, "ram.used"),
+    (Role::RamTotal, "ram.total"),
+    (Role::CommitUsed, "commit.used"),
+    (Role::CommitLimit, "commit.limit"),
+    (Role::NetDown, "net.down"),
+    (Role::NetUp, "net.up"),
+    (Role::DiskRead, "disk.read"),
+    (Role::DiskWrite, "disk.write"),
+    (Role::DiskActive, "disk.active"),
+    (Role::MbTemp, "mb.temp"),
+    (Role::Uptime, "uptime"),
+    (Role::Processes, "processes"),
+    (Role::Threads, "threads"),
+];
+pub const ROLE_COUNT: usize = 31;
+
+#[allow(dead_code)]
+impl Role {
+    pub fn key(self) -> &'static str {
+        ROLES[self as usize].1
+    }
+    pub fn from_key(s: &str) -> Option<Role> {
+        ROLES.iter().find(|(_, k)| *k == s).map(|(r, _)| *r)
+    }
+}
+
+/// Fixed-size ring buffer of recent values.
+#[derive(Clone)]
+pub struct History {
+    buf: [f32; HIST],
+    head: usize,
+    len: usize,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self { buf: [0.0; HIST], head: 0, len: 0 }
+    }
+}
+
+impl History {
+    pub fn push(&mut self, v: f32) {
+        self.buf[self.head] = v;
+        self.head = (self.head + 1) % HIST;
+        self.len = (self.len + 1).min(HIST);
+    }
+    pub fn len(&self) -> usize {
+        self.len
+    }
+    /// Oldest to newest.
+    pub fn iter(&self) -> impl Iterator<Item = f32> + '_ {
+        let start = (self.head + HIST - self.len) % HIST;
+        (0..self.len).map(move |i| self.buf[(start + i) % HIST])
+    }
+    pub fn max(&self) -> f32 {
+        self.iter().fold(0.0, f32::max)
+    }
+}
+
+#[derive(Clone)]
+pub struct Sensor {
+    pub id: String,
+    pub group: String,
+    pub name: String,
+    pub unit: String,
+    pub kind: Kind,
+    pub value: f32,
+    pub min: f32,
+    pub max: f32,
+    pub hist: History,
+    pub fresh: bool,
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Default)]
+pub struct Info {
+    pub cpu_name: String,
+    pub gpu_name: String,
+    pub os: String,
+    pub host: String,
+    pub logical_cpus: u32,
+    pub elevated: bool,
+    pub pawnio_installed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SourceState {
+    Off,
+    Active,
+    Waiting,
+    Unavailable,
+}
+
+#[derive(Clone, Debug)]
+pub struct SourceStatus {
+    pub name: &'static str,
+    pub state: SourceState,
+    pub detail: String,
+}
+
+#[derive(Default)]
+pub struct Store {
+    pub sensors: Vec<Sensor>,
+    index: HashMap<String, usize>,
+    roles: [Option<usize>; ROLE_COUNT],
+    pub info: Info,
+    pub sources: Vec<SourceStatus>,
+    pub tick: u64,
+    map: Vec<usize>,
+}
+
+impl Store {
+    /// `key` is either a sensor id or `@role.key`.
+    pub fn get(&self, key: &str) -> Option<&Sensor> {
+        if let Some(r) = key.strip_prefix('@') {
+            return Role::from_key(r).and_then(|r| self.role(r));
+        }
+        self.index.get(key).map(|&i| &self.sensors[i]).filter(|s| s.fresh)
+    }
+    pub fn role(&self, r: Role) -> Option<&Sensor> {
+        self.roles[r as usize].map(|i| &self.sensors[i])
+    }
+    pub fn val(&self, r: Role) -> Option<f32> {
+        self.role(r).map(|s| s.value)
+    }
+    pub fn fresh(&self) -> impl Iterator<Item = &Sensor> {
+        self.sensors.iter().filter(|s| s.fresh)
+    }
+    pub fn source(&self, name: &str) -> Option<&SourceStatus> {
+        self.sources.iter().find(|s| s.name == name)
+    }
+
+    fn clear(&mut self) {
+        self.sensors.clear();
+        self.index.clear();
+        self.roles = [None; ROLE_COUNT];
+    }
+
+    fn apply(&mut self, b: &Batch) {
+        for s in &mut self.sensors {
+            s.fresh = false;
+        }
+        self.roles = [None; ROLE_COUNT];
+        self.map.clear();
+        for it in &b.items[..b.n] {
+            let idx = match self.index.get(it.id.as_str()) {
+                Some(&i) => i,
+                None => {
+                    self.sensors.push(Sensor {
+                        id: it.id.clone(),
+                        group: it.group.clone(),
+                        name: it.name.clone(),
+                        unit: it.unit.clone(),
+                        kind: it.kind,
+                        value: it.value,
+                        min: it.value,
+                        max: it.value,
+                        hist: History::default(),
+                        fresh: false,
+                    });
+                    let i = self.sensors.len() - 1;
+                    self.index.insert(it.id.clone(), i);
+                    i
+                }
+            };
+            let s = &mut self.sensors[idx];
+            if !s.fresh {
+                s.value = it.value;
+                s.min = s.min.min(it.value);
+                s.max = s.max.max(it.value);
+                s.hist.push(it.value);
+                s.fresh = true;
+            }
+            self.map.push(idx);
+        }
+        for &(role, item) in &b.roles {
+            if self.roles[role as usize].is_none() {
+                self.roles[role as usize] = Some(self.map[item]);
+            }
+        }
+        self.sources.clone_from(&b.sources);
+        self.tick += 1;
+    }
+}
+
+#[derive(Default)]
+struct Item {
+    id: String,
+    group: String,
+    name: String,
+    unit: String,
+    kind: Kind,
+    value: f32,
+}
+
+impl Default for Kind {
+    fn default() -> Self {
+        Kind::Other
+    }
+}
+
+/// Reusable collection buffer that backends write into.
+#[derive(Default)]
+pub struct Batch {
+    items: Vec<Item>,
+    n: usize,
+    roles: Vec<(Role, usize)>,
+    pub sources: Vec<SourceStatus>,
+}
+
+impl Batch {
+    fn reset(&mut self) {
+        self.n = 0;
+        self.roles.clear();
+        self.sources.clear();
+    }
+
+    /// Push a reading. Returns its index in this batch.
+    pub fn push(&mut self, id: &str, group: &str, name: &str, kind: Kind, value: f32) -> usize {
+        if !value.is_finite() {
+            return usize::MAX;
+        }
+        if self.n == self.items.len() {
+            self.items.push(Item::default());
+        }
+        let it = &mut self.items[self.n];
+        set(&mut it.id, id);
+        set(&mut it.group, group);
+        set(&mut it.name, name);
+        it.unit.clear();
+        it.kind = kind;
+        it.value = value;
+        self.n += 1;
+        self.n - 1
+    }
+
+    pub fn push_unit(&mut self, id: &str, group: &str, name: &str, unit: &str, value: f32) {
+        if self.push(id, group, name, Kind::Other, value) != usize::MAX {
+            set(&mut self.items[self.n - 1].unit, unit);
+        }
+    }
+
+    /// Push and claim a role (first claimer in backend order wins).
+    pub fn push_role(&mut self, role: Role, id: &str, group: &str, name: &str, kind: Kind, value: f32) {
+        let i = self.push(id, group, name, kind, value);
+        if i != usize::MAX {
+            self.roles.push((role, i));
+        }
+    }
+
+    /// Claim a role for the most recently pushed item.
+    pub fn role_last(&mut self, role: Role) {
+        if self.n > 0 {
+            self.roles.push((role, self.n - 1));
+        }
+    }
+
+    pub fn status(&mut self, name: &'static str, state: SourceState, detail: impl Into<String>) {
+        self.sources.push(SourceStatus { name, state, detail: detail.into() });
+    }
+}
+
+fn set(s: &mut String, v: &str) {
+    if s != v {
+        s.clear();
+        s.push_str(v);
+    }
+}
+
+/// Which optional backends the user enabled.
+#[derive(Clone, PartialEq, Debug)]
+pub struct SourceOpts {
+    pub hwinfo: bool,
+    pub nvml: bool,
+    pub gpu_counters: bool,
+    pub lhm: crate::config::LhmMode,
+    /// bumping this restarts the LHM helper (e.g. after the user retries elevation)
+    pub lhm_generation: u32,
+}
+
+pub trait Backend: Send {
+    fn poll(&mut self, out: &mut Batch);
+}
+
+struct Ctl {
+    active: bool,
+    quit: bool,
+    interval: Duration,
+    opts: SourceOpts,
+    opts_dirty: bool,
+}
+
+struct Shared {
+    ctl: Mutex<Ctl>,
+    cv: Condvar,
+    store: Mutex<Store>,
+}
+
+#[derive(Clone)]
+pub struct Sampler {
+    sh: Arc<Shared>,
+}
+
+impl Sampler {
+    pub fn spawn(ctx: egui::Context, interval: Duration, opts: SourceOpts) -> Self {
+        let sh = Arc::new(Shared {
+            ctl: Mutex::new(Ctl { active: false, quit: false, interval, opts, opts_dirty: true }),
+            cv: Condvar::new(),
+            store: Mutex::new(Store::default()),
+        });
+        let s2 = sh.clone();
+        std::thread::Builder::new()
+            .name("mapulse-sampler".into())
+            .stack_size(512 * 1024)
+            .spawn(move || run(s2, ctx))
+            .expect("spawn sampler");
+        Self { sh }
+    }
+
+    pub fn set_active(&self, active: bool) {
+        let mut c = self.sh.ctl.lock().unwrap();
+        if c.active != active {
+            c.active = active;
+            self.sh.cv.notify_all();
+        }
+    }
+
+    pub fn set_interval(&self, d: Duration) {
+        let mut c = self.sh.ctl.lock().unwrap();
+        if c.interval != d {
+            c.interval = d;
+            self.sh.cv.notify_all();
+        }
+    }
+
+    pub fn set_opts(&self, o: SourceOpts) {
+        let mut c = self.sh.ctl.lock().unwrap();
+        if c.opts != o {
+            c.opts = o;
+            c.opts_dirty = true;
+            self.sh.cv.notify_all();
+        }
+    }
+
+    pub fn shutdown(&self) {
+        let mut c = self.sh.ctl.lock().unwrap();
+        c.quit = true;
+        self.sh.cv.notify_all();
+    }
+
+    pub fn store(&self) -> std::sync::MutexGuard<'_, Store> {
+        self.sh.store.lock().unwrap()
+    }
+}
+
+struct Backends {
+    list: Vec<Box<dyn Backend>>,
+    using_hwinfo: bool,
+}
+
+fn build(opts: &SourceOpts, info: &Info) -> Backends {
+    let mut list: Vec<Box<dyn Backend>> = Vec::new();
+    let hw = if opts.hwinfo { hwinfo::HwInfo::open() } else { None };
+    let using_hwinfo = hw.is_some();
+    let nv = if opts.nvml && !using_hwinfo { nvml::Nv::new() } else { None };
+    let have_nv = nv.is_some();
+    // Cheap native counters always run first (loads, memory, disks, network).
+    list.push(Box::new(native::Native::new(opts.gpu_counters && !have_nv && !using_hwinfo)));
+    if let Some(nv) = nv {
+        list.push(Box::new(nv));
+    } else if !using_hwinfo {
+        list.push(Box::new(nvml::Missing(opts.nvml)));
+    }
+    match hw {
+        Some(h) => list.push(Box::new(h)),
+        None => list.push(Box::new(hwinfo::Missing(opts.hwinfo))),
+    }
+    list.push(Box::new(lhm::Lhm::new(opts.lhm, using_hwinfo, have_nv, info.elevated)));
+    Backends { list, using_hwinfo }
+}
+
+fn run(sh: Arc<Shared>, ctx: egui::Context) {
+    let mut batch = Batch::default();
+    let mut backends: Option<Backends> = None;
+    let mut info: Option<Info> = None;
+    let mut probe = 0u32;
+    loop {
+        // --- idle: block until visible -------------------------------------
+        let (interval, rebuild, opts) = {
+            let mut c = sh.ctl.lock().unwrap();
+            while !c.active && !c.quit {
+                c = sh.cv.wait(c).unwrap();
+            }
+            if c.quit {
+                break;
+            }
+            let rebuild = std::mem::take(&mut c.opts_dirty);
+            (c.interval, rebuild, c.opts.clone())
+        };
+        let t0 = Instant::now();
+
+        if info.is_none() {
+            let i = sysinfo::collect();
+            sh.store.lock().unwrap().info = i.clone();
+            info = Some(i);
+        }
+        // Re-check every ~15 polls whether HWiNFO shared memory appeared/vanished.
+        probe += 1;
+        let mut need = rebuild || backends.is_none();
+        if !need && opts.hwinfo && probe % 15 == 0 {
+            let present = hwinfo::HwInfo::available();
+            if backends.as_ref().is_some_and(|b| b.using_hwinfo != present) {
+                need = true;
+            }
+        }
+        if need {
+            drop(backends.take()); // drop old ones first (stops helper processes)
+            backends = Some(build(&opts, info.as_ref().unwrap()));
+            sh.store.lock().unwrap().clear();
+        }
+
+        batch.reset();
+        for b in &mut backends.as_mut().unwrap().list {
+            b.poll(&mut batch);
+        }
+        sh.store.lock().unwrap().apply(&batch);
+        ctx.request_repaint();
+
+        // --- wait for the next tick (wakes early on hide / settings change) --
+        let deadline = t0 + interval;
+        let mut c = sh.ctl.lock().unwrap();
+        loop {
+            if !c.active || c.quit || c.opts_dirty {
+                break;
+            }
+            let now = Instant::now();
+            if now >= deadline || c.interval != interval {
+                break;
+            }
+            c = sh.cv.wait_timeout(c, deadline - now).unwrap().0;
+        }
+    }
+    drop(backends);
+}

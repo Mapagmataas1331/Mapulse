@@ -1,0 +1,5 @@
+/target
+/dist
+sensord/bin
+sensord/obj
+*.user
