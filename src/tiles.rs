@@ -12,7 +12,8 @@ use std::collections::HashMap;
 /// Animation + per-tile UI state that survives frames.
 #[derive(Default)]
 pub struct Anim {
-    pub phases: HashMap<String, f32>,
+    /// per fan: (blade angle rad, current angular speed rad/s)
+    pub fans: HashMap<String, (f32, f32)>,
     pub dt: f32,
     pub fps: u32,
     /// set while painting when something wants to keep moving
@@ -22,20 +23,51 @@ pub struct Anim {
     pub debug_spin: bool,
 }
 
+/// Real fans turn 10–50 times a second, far too fast to draw. The icon turns
+/// at the real speed slowed down by this factor, so it stays *proportional*:
+/// 600 rpm → 0.33 turns/s, 1200 → 0.67, 1800 → 1, 3000 → 1.67.
+pub const FAN_SLOWDOWN: f32 = 30.0;
+/// how quickly the icon follows a speed change (spin-up / spin-down), seconds
+const FAN_TAU: f32 = 0.6;
+/// duty-only fans (no tachometer): treat 100 % as this many rpm
+pub const DUTY_TO_RPM: f32 = 20.0;
+
+/// Target angular speed of the icon for a fan at `rpm`, in rad/s. Capped just
+/// below the point where a 7-blade icon would appear to spin backwards at the
+/// given frame rate (≈ 3500 rpm at 30 fps, ≈ 7000 rpm at 60 fps).
+pub fn fan_omega(rpm: f32, fps: u32) -> f32 {
+    if rpm < 1.0 || fps == 0 {
+        return 0.0;
+    }
+    let omega = rpm / 60.0 / FAN_SLOWDOWN * std::f32::consts::TAU;
+    let cap = fps as f32 * (std::f32::consts::TAU / 7.0) * 0.45;
+    omega.min(cap)
+}
+
 impl Anim {
-    /// Rotation angle for a fan. Visual speed grows sub-linearly with RPM and
-    /// is capped below the blade-aliasing limit for the configured frame rate.
+    /// Blade angle for a fan. Speed is proportional to RPM and eases toward a
+    /// new RPM (smooth spin-up / spin-down); 0 rpm coasts to a stop.
     pub fn fan_angle(&mut self, id: &str, rpm: f32) -> f32 {
         let rpm = if self.debug_spin { rpm.max(1200.0) } else { rpm };
-        if self.fps == 0 || rpm < 1.0 {
-            return self.phases.get(id).copied().unwrap_or(0.0);
+        let target = fan_omega(rpm, self.fps);
+        let dt = self.dt.clamp(0.0, 0.25);
+        let e = match self.fans.get_mut(id) {
+            Some(e) => e,
+            None => self.fans.entry(id.to_owned()).or_insert((0.0, target)),
+        };
+        if self.fps == 0 {
+            return e.0;
         }
-        self.animating = true;
-        let cap = self.fps as f32 * (std::f32::consts::TAU / 7.0) * 0.45; // rad/s
-        let speed = cap * (1.0 - (-rpm / 1400.0).exp());
-        let ph = self.phases.entry(id.to_owned()).or_insert(0.0);
-        *ph = (*ph + speed * self.dt.min(0.25)) % std::f32::consts::TAU;
-        *ph
+        let k = 1.0 - (-dt / FAN_TAU).exp();
+        e.1 += (target - e.1) * k;
+        if (e.1 - target).abs() < 0.02 {
+            e.1 = target;
+        }
+        if e.1 > 0.0 {
+            e.0 = (e.0 + e.1 * dt) % std::f32::consts::TAU;
+            self.animating = true;
+        }
+        e.0
     }
 }
 
@@ -248,12 +280,13 @@ fn missing_temp_hint(s: &Store) -> String {
     if hw {
         return "HWiNFO does not report this sensor".into();
     }
-    if !s.info.elevated && s.source("LibreHardwareMonitor").is_none_or(|x| x.state != SourceState::Active) {
-        "CPU/board temperatures and fans need either HWiNFO (with Shared Memory Support on) or 'Admin sensors' in Settings → Sensor sources.".into()
-    } else if !s.info.pawnio_installed {
-        "Admin sensors are running, but the PawnIO driver is not installed, so CPU/board temperatures can't be read. Install PawnIO (pawnio.eu) or use HWiNFO.".into()
-    } else {
-        "This sensor is not reported by the available sources.".into()
+    match s.source("Driver sensors") {
+        Some(x) if x.state == SourceState::Off => "Driver sensors are off (Settings → Sensor sources).".into(),
+        _ if s.setup_needed.is_some() => {
+            "CPU/board temperatures and fans need the one-time sensor setup (PawnIO driver + Mapulse Sensor Service). Settings → Sensor sources → Set up.".into()
+        }
+        Some(x) if x.state != SourceState::Active => format!("Driver sensors: {}", x.detail),
+        _ => "This sensor is not reported by your hardware.".into(),
     }
 }
 
@@ -313,7 +346,7 @@ fn gpu(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         rows.push(r);
     } else if let Some(f) = s.role(Role::GpuFanPct) {
         let mut r = Row::new("Fan", format!("{:.0}%", f.value), sensor_color(c.cfg, f));
-        r.fan = Some((f.id.clone(), f.value * 30.0));
+        r.fan = Some((f.id.clone(), f.value * DUTY_TO_RPM));
         rows.push(r);
     }
     let foot = match s.role(Role::GpuLoad) {
@@ -415,13 +448,25 @@ fn fan_list<'a>(s: &'a Store, t: &Tile) -> Vec<&'a Sensor> {
     if !t.sensors.is_empty() {
         return t.sensors.iter().filter_map(|k| s.get(k)).collect();
     }
-    let mut v: Vec<&Sensor> = s.fresh().filter(|x| x.kind == Kind::Fan && (x.value > 0.0 || x.max > 0.0)).collect();
-    if !v.iter().any(|x| x.group == s.role(Role::GpuLoad).map(|g| g.group.as_str()).unwrap_or("")) {
-        if let Some(g) = s.role(Role::GpuFanPct) {
+    // every fan that is (or has been) turning, plus the GPU fan even when it is
+    // parked at 0 rpm (zero-fan mode) so it is visibly stopped
+    let gpu = s.role(Role::GpuFanRpm).or_else(|| s.role(Role::GpuFanPct));
+    let mut v: Vec<&Sensor> = s.fresh().filter(|x| x.kind == Kind::Fan && (x.target > 0.0 || x.max > 0.0)).collect();
+    if let Some(g) = gpu {
+        if !v.iter().any(|x| x.id == g.id) {
             v.push(g);
         }
     }
     v
+}
+
+fn fan_name(s: &Store, f: &Sensor) -> String {
+    let gpu = [Role::GpuFanRpm, Role::GpuFanPct].iter().any(|r| s.role(*r).is_some_and(|g| g.id == f.id));
+    if gpu {
+        "GPU".into()
+    } else {
+        f.name.replace("Fan #", "Fan ").replace(" Fan", "")
+    }
 }
 
 fn fans(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
@@ -446,7 +491,7 @@ fn fans(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
         let r = ((ch - text_h) * 0.5).min(cw * 0.32).max(4.0);
         let center = pos2(cell.center().x, cell.top() + r + 2.0);
         let (rpm, label, col) = if f.kind == Kind::Control {
-            (f.value * 30.0, format!("{:.0}%", f.value), sensor_color(c.cfg, f))
+            (f.value * DUTY_TO_RPM, format!("{:.0}%", f.value), sensor_color(c.cfg, f))
         } else {
             (f.value, format!("{:.0}", f.value), fan_color(f.value, f.max))
         };
@@ -455,7 +500,7 @@ fn fans(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
         let ty = center.y + r + 3.0;
         p.text(pos2(cell.center().x, ty), Align2::CENTER_TOP, &label, num_font(13.0), TEXT);
         if text_h > 20.0 {
-            let name = f.name.replace("Fan #", "Fan ").replace(" Fan", "");
+            let name = fan_name(c.store, f);
             widgets::text_fit(p, pos2(cell.center().x, ty + 14.0), Align2::CENTER_TOP, &name, ui_font(10.0), DIM, cw - 4.0);
         }
     }
@@ -510,7 +555,18 @@ fn short_group(g: &str) -> String {
 fn temps(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
     let s = c.store;
     let items: Vec<&Sensor> = if t.sensors.is_empty() {
-        s.fresh().filter(|x| x.kind == Kind::Temperature && x.value > -50.0 && x.value < 150.0 && x.value != 0.0).collect()
+        // key temperatures first, then the rest; skip LHM's "distance to TjMax"
+        // helpers which are not temperatures anyone wants to read
+        let key: Vec<&str> = [Role::CpuTemp, Role::GpuTemp, Role::GpuHotspot, Role::MbTemp]
+            .iter()
+            .filter_map(|r| s.role(*r).map(|x| x.id.as_str()))
+            .collect();
+        let mut v: Vec<&Sensor> = s
+            .fresh()
+            .filter(|x| x.kind == Kind::Temperature && x.target > -50.0 && x.target < 150.0 && x.target != 0.0 && !x.name.contains("Distance to TjMax"))
+            .collect();
+        v.sort_by_key(|x| key.iter().position(|k| *k == x.id).unwrap_or(usize::MAX));
+        v
     } else {
         t.sensors.iter().filter_map(|k| s.get(k)).collect()
     };
@@ -568,7 +624,7 @@ fn sensor(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
             let fs = (body.height() * if style == SensorStyle::Graph { 0.38 } else { 0.55 }).clamp(14.0, 64.0);
             if s.kind == Kind::Fan || s.kind == Kind::Control {
                 let r = fs * 0.5;
-                let rpm = if s.kind == Kind::Control { s.value * 30.0 } else { s.value };
+                let rpm = if s.kind == Kind::Control { s.value * DUTY_TO_RPM } else { s.value };
                 let ang = c.anim.fan_angle(&s.id, rpm);
                 widgets::fan(p, pos2(x + r, body.top() + fs * 0.55), r, ang, color, FAINT);
                 x += r * 2.0 + 8.0;
@@ -672,3 +728,45 @@ fn system(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
 
 #[allow(dead_code)]
 fn _unused(_: Pos2) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Simulate `secs` of 30 fps frames and return how many turns the icon made.
+    fn turns(rpm: f32, secs: f32) -> f32 {
+        let mut a = Anim { fps: 30, dt: 1.0 / 30.0, ..Default::default() };
+        let mut total = 0.0;
+        let mut last = a.fan_angle("f", rpm);
+        for _ in 0..(secs * 30.0) as usize {
+            let ang = a.fan_angle("f", rpm);
+            total += (ang - last).rem_euclid(std::f32::consts::TAU);
+            last = ang;
+        }
+        total / std::f32::consts::TAU
+    }
+
+    #[test]
+    fn fan_speed_is_proportional_to_rpm() {
+        assert_eq!(turns(0.0, 2.0), 0.0);
+        let t600 = turns(600.0, 6.0) / 6.0;
+        let t1200 = turns(1200.0, 6.0) / 6.0;
+        let t1800 = turns(1800.0, 6.0) / 6.0;
+        assert!((t600 - 600.0 / 60.0 / FAN_SLOWDOWN).abs() < 0.01, "{t600}");
+        assert!((t1200 / t600 - 2.0).abs() < 0.02, "{t1200} {t600}");
+        assert!((t1800 / t600 - 3.0).abs() < 0.03, "{t1800} {t600}");
+    }
+
+    #[test]
+    fn fan_speed_eases() {
+        let mut a = Anim { fps: 30, dt: 1.0 / 30.0, ..Default::default() };
+        a.fan_angle("f", 600.0);
+        a.fan_angle("f", 1800.0);
+        let w = a.fans["f"].1;
+        assert!(w > fan_omega(600.0, 30) && w < fan_omega(1800.0, 30));
+        for _ in 0..150 {
+            a.fan_angle("f", 1800.0);
+        }
+        assert_eq!(a.fans["f"].1, fan_omega(1800.0, 30));
+    }
+}

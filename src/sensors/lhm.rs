@@ -1,55 +1,39 @@
 //! Driver-level sensors (CPU package/core temps, motherboard Super I/O temps,
-//! fans and voltages, drive SMART temps, AMD/Intel GPU) via a small helper
-//! process, `mapulse-sensord.exe`, that hosts LibreHardwareMonitorLib.
+//! fans and voltages, drive SMART temps, AMD/Intel GPU) via a small helper,
+//! `mapulse-sensord.exe`, that hosts LibreHardwareMonitorLib.
 //!
-//! Why a helper process?
-//! * reading MSRs / Super I/O needs admin + a kernel driver (PawnIO). Keeping
-//!   that in a separate process lets the UI run un-elevated; only the helper
-//!   is elevated (one UAC prompt) and it can't take the UI down with it.
-//! * it is request/response over a named pipe: the helper does *nothing*
-//!   until Mapulse asks for a reading, so when the window is hidden the helper
-//!   is blocked in ReadFile = 0% CPU.
-//! * it exits on its own when Mapulse exits (watches the parent PID).
+//! How it is reached, in order:
+//! 1. the **Mapulse Sensor Service** (installed once by `--setup` with a single
+//!    UAC prompt, together with the PawnIO driver). It is demand-start, runs as
+//!    SYSTEM from %ProgramFiles%\Mapulse, interactive users may start it, and it
+//!    stops itself ~15 s after Mapulse disconnects. Starting it needs no prompt.
+//! 2. a child process, when Mapulse itself already runs elevated.
+//! 3. otherwise the UI is told setup is needed (`Batch::setup_needed`).
+//!
+//! It is request/response over a named pipe: the helper does *nothing* until
+//! Mapulse asks, so while Mapulse is hidden it sits blocked in ReadFile = 0% CPU.
 
 use super::{Backend, Batch, Kind, Role, SourceState};
 use crate::config::LhmMode;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
+use std::os::windows::io::AsRawHandle;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
-use windows::Win32::System::Threading::{GetExitCodeProcess, TerminateProcess};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
+use windows::Win32::System::Services::{
+    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS,
+    SERVICE_RUNNING, SERVICE_START, SERVICE_STATUS_PROCESS, SERVICE_STOPPED, StartServiceW,
+};
+use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
 use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
-use windows::core::{HSTRING, w};
+use windows::core::{HSTRING, PCWSTR, w};
 
-enum Proc {
-    Child(std::process::Child),
-    Shell(HANDLE),
-}
-
-impl Proc {
-    fn alive(&mut self) -> bool {
-        match self {
-            Proc::Child(c) => matches!(c.try_wait(), Ok(None)),
-            Proc::Shell(h) => {
-                let mut code = 0u32;
-                unsafe { GetExitCodeProcess(*h, &mut code) }.is_ok() && code == 259
-            }
-        }
-    }
-    fn kill(&mut self) {
-        match self {
-            Proc::Child(c) => {
-                let _ = c.kill();
-                let _ = c.wait();
-            }
-            Proc::Shell(h) => unsafe {
-                let _ = TerminateProcess(*h, 0);
-                let _ = CloseHandle(*h);
-            },
-        }
-    }
-}
+/// Must match `Program.Proto` in sensord/Program.cs. A service reporting an
+/// older version gets updated by re-running setup.
+pub const PROTO: u32 = 3;
+const SERVICE_PIPE: &str = r"\\.\pipe\mapulse-sensord";
 
 #[derive(PartialEq)]
 enum St {
@@ -57,23 +41,30 @@ enum St {
     NotStarted,
     Starting(Instant),
     Connected,
+    NeedSetup(&'static str),
     Failed(String),
+}
+
+#[derive(PartialEq, Clone, Copy)]
+enum Via {
+    Service,
+    Child,
 }
 
 pub struct Lhm {
     st: St,
-    proc_: Option<Proc>,
+    via: Via,
+    child: Option<std::process::Child>,
     pipe: Option<BufReader<File>>,
     pipe_name: String,
     gpu: bool,
     elevated: bool,
     line: String,
     pawnio: Option<bool>,
+    version: u32,
     last_error: String,
     count: usize,
 }
-
-unsafe impl Send for Lhm {}
 
 pub fn helper_path() -> Option<PathBuf> {
     let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
@@ -82,84 +73,176 @@ pub fn helper_path() -> Option<PathBuf> {
         .find(|p| p.exists())
 }
 
+// ------------------------------------------------------------------ service
+
+/// State + PID of the sensor service, or None if it is not installed.
+pub fn service_status() -> Option<(u32, u32)> {
+    unsafe {
+        let scm = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT).ok()?;
+        let svc = OpenServiceW(scm, w!("MapulseSensord"), SERVICE_QUERY_STATUS);
+        let _ = CloseServiceHandle(scm);
+        let svc = svc.ok()?;
+        let mut st = SERVICE_STATUS_PROCESS::default();
+        let mut need = 0u32;
+        let buf = std::slice::from_raw_parts_mut(&mut st as *mut _ as *mut u8, std::mem::size_of::<SERVICE_STATUS_PROCESS>());
+        let ok = QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, Some(buf), &mut need).is_ok();
+        let _ = CloseServiceHandle(svc);
+        ok.then_some((st.dwCurrentState.0, st.dwProcessId))
+    }
+}
+
+fn start_service() -> Result<(), String> {
+    unsafe {
+        let scm = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT).map_err(|e| e.message())?;
+        let svc = OpenServiceW(scm, w!("MapulseSensord"), SERVICE_START);
+        let _ = CloseServiceHandle(scm);
+        let svc = svc.map_err(|e| e.message())?;
+        let r = StartServiceW(svc, None);
+        let _ = CloseServiceHandle(svc);
+        match r {
+            Ok(()) => Ok(()),
+            Err(e) if e.code().0 as u32 == 0x8007_0420 => Ok(()), // already running
+            Err(e) => Err(e.message()),
+        }
+    }
+}
+
+/// Run `mapulse-sensord.exe --setup` (or `--uninstall`) elevated and wait.
+/// This is the one UAC prompt: it installs PawnIO if missing and registers the
+/// sensor service. Blocking: call from a worker thread.
+pub fn run_setup(uninstall: bool) -> Result<String, SetupError> {
+    let exe = helper_path().ok_or_else(|| SetupError::Failed("mapulse-sensord.exe is missing next to mapulse.exe".into()))?;
+    let file = HSTRING::from(exe.as_os_str());
+    let params = HSTRING::from(if uninstall { "--uninstall" } else { "--setup" });
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(params.as_ptr()),
+        nShow: 0,
+        ..Default::default()
+    };
+    if let Err(e) = unsafe { ShellExecuteExW(&mut sei) } {
+        return Err(if e.code().0 as u32 == 0x8007_04C7 { SetupError::Declined } else { SetupError::Failed(e.message()) });
+    }
+    if sei.hProcess.is_invalid() {
+        return Err(SetupError::Failed("setup did not start".into()));
+    }
+    let mut code = 0u32;
+    unsafe {
+        if WaitForSingleObject(sei.hProcess, INFINITE) == WAIT_OBJECT_0 {
+            let _ = GetExitCodeProcess(sei.hProcess, &mut code);
+        }
+        let _ = CloseHandle(sei.hProcess);
+    }
+    let log = || {
+        let p = std::env::var_os("ProgramFiles").map(PathBuf::from).unwrap_or_default().join(r"Mapulse\setup.log");
+        std::fs::read_to_string(p).ok().and_then(|s| s.lines().last().map(|l| l.to_string())).unwrap_or_default()
+    };
+    match code {
+        0 if uninstall => Ok("Sensor service removed.".into()),
+        0 => Ok("Sensor driver and service are ready.".into()),
+        3010 => Ok("Sensor driver installed. Windows asks for a restart before it can be used.".into()),
+        5 => Err(SetupError::Failed("setup needs administrator rights".into())),
+        20 => Err(SetupError::Failed(format!("couldn't download the PawnIO driver installer (offline?) {}", log()))),
+        21 => Err(SetupError::Failed("PawnIO installer failed its integrity check; nothing was installed".into())),
+        22 => Err(SetupError::Failed(format!("PawnIO driver installer failed. {}", log()))),
+        c => Err(SetupError::Failed(format!("setup failed (code {c}). {}", log()))),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SetupError {
+    Declined,
+    Failed(String),
+}
+
+// ------------------------------------------------------------------ backend
+
 impl Lhm {
     pub fn new(mode: LhmMode, using_hwinfo: bool, have_nvml: bool, elevated: bool) -> Self {
         let st = if using_hwinfo {
             St::Off("HWiNFO is providing these sensors")
+        } else if mode == LhmMode::Off {
+            St::Off("disabled in settings")
         } else {
-            match mode {
-                LhmMode::Off => St::Off("disabled in settings"),
-                LhmMode::Auto if !elevated => St::Off("needs admin: enable 'Admin sensors' in Settings"),
-                _ => St::NotStarted,
-            }
+            St::NotStarted
         };
         Self {
             st,
-            proc_: None,
+            via: Via::Service,
+            child: None,
             pipe: None,
-            pipe_name: format!("mapulse-sensord-{}", std::process::id()),
+            pipe_name: SERVICE_PIPE.into(),
             gpu: !have_nvml,
             elevated,
             line: String::new(),
             pawnio: None,
+            version: 0,
             last_error: String::new(),
             count: 0,
         }
     }
 
     fn launch(&mut self) -> Result<(), String> {
-        let exe = helper_path().ok_or("mapulse-sensord.exe not found next to mapulse.exe")?;
-        let sid = crate::win::current_user_sid().unwrap_or_default();
-        let mut args = format!("--pipe {} --parent {} --client-sid {}", self.pipe_name, std::process::id(), sid);
-        if self.gpu {
-            args.push_str(" --gpu");
-        }
-        // MAPULSE_HELPER_NO_ELEVATE=1: start un-elevated (debugging; LHM then sees no driver data)
-        let no_elevate = std::env::var_os("MAPULSE_HELPER_NO_ELEVATE").is_some();
-        if self.elevated || no_elevate {
-            use std::os::windows::process::CommandExt;
-            let c = std::process::Command::new(&exe)
-                .args(args.split(' '))
-                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-                .spawn()
-                .map_err(|e| e.to_string())?;
-            self.proc_ = Some(Proc::Child(c));
-        } else {
-            let file = HSTRING::from(exe.as_os_str());
-            let params = HSTRING::from(args.as_str());
-            let mut sei = SHELLEXECUTEINFOW {
-                cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-                fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
-                lpVerb: w!("runas"),
-                lpFile: windows::core::PCWSTR(file.as_ptr()),
-                lpParameters: windows::core::PCWSTR(params.as_ptr()),
-                nShow: 0, // SW_HIDE
-                ..Default::default()
-            };
-            unsafe { ShellExecuteExW(&mut sei) }.map_err(|e| {
-                if e.code().0 as u32 == 0x800704C7 {
-                    "admin prompt was declined".to_string()
-                } else {
-                    e.message()
-                }
-            })?;
-            if sei.hProcess.is_invalid() {
-                return Err("helper did not start".into());
+        if let Some((state, _)) = service_status() {
+            self.via = Via::Service;
+            self.pipe_name = SERVICE_PIPE.into();
+            if state != SERVICE_RUNNING.0 {
+                start_service()?;
             }
-            self.proc_ = Some(Proc::Shell(sei.hProcess));
+            return Ok(());
         }
+        if !self.elevated {
+            self.st = St::NeedSetup("sensor service not installed yet");
+            return Ok(());
+        }
+        // already elevated (e.g. started as admin): no service needed
+        let exe = helper_path().ok_or("mapulse-sensord.exe not found next to mapulse.exe")?;
+        self.via = Via::Child;
+        self.pipe_name = format!(r"\\.\pipe\mapulse-sensord-{}", std::process::id());
+        let sid = crate::win::current_user_sid().unwrap_or_default();
+        let name = self.pipe_name.trim_start_matches(r"\\.\pipe\").to_string();
+        let pid = std::process::id().to_string();
+        let mut args = vec!["--pipe", name.as_str(), "--parent", pid.as_str(), "--client-sid", sid.as_str()];
+        if self.gpu {
+            args.push("--gpu");
+        }
+        use std::os::windows::process::CommandExt;
+        let c = std::process::Command::new(&exe)
+            .args(args)
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        self.child = Some(c);
         Ok(())
     }
 
     fn connect(&mut self) -> bool {
-        let path = format!(r"\\.\pipe\{}", self.pipe_name);
-        match std::fs::OpenOptions::new().read(true).write(true).open(path) {
-            Ok(f) => {
-                self.pipe = Some(BufReader::with_capacity(32 * 1024, f));
-                true
+        let Ok(f) = std::fs::OpenOptions::new().read(true).write(true).open(&self.pipe_name) else {
+            return false;
+        };
+        if self.via == Via::Service {
+            // make sure we talk to the real service, not some process squatting the name
+            let mut server = 0u32;
+            let h = HANDLE(f.as_raw_handle());
+            let ok = unsafe { GetNamedPipeServerProcessId(h, &mut server) }.is_ok();
+            let svc_pid = service_status().map(|s| s.1).unwrap_or(0);
+            if !ok || server == 0 || server != svc_pid {
+                return false;
             }
-            Err(_) => false,
         }
+        let mut r = BufReader::with_capacity(32 * 1024, f);
+        if self.gpu && self.via == Via::Service {
+            // ask the shared service to include GPUs (we have no NVML)
+            let mut l = String::new();
+            if r.get_mut().write_all(b"G\n").is_err() || r.read_line(&mut l).is_err() {
+                return false;
+            }
+        }
+        self.pipe = Some(r);
+        true
     }
 
     fn request(&mut self, b: &mut Batch) -> std::io::Result<()> {
@@ -183,6 +266,7 @@ impl Lhm {
                 match id {
                     "pawnio" => self.pawnio = Some(group == "1"),
                     "error" => self.last_error = group.to_string(),
+                    "version" => self.version = group.parse().unwrap_or(0),
                     _ => {}
                 }
                 continue;
@@ -224,6 +308,13 @@ impl Lhm {
         }
         Ok(())
     }
+
+    fn alive(&mut self) -> bool {
+        match self.via {
+            Via::Child => self.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))),
+            Via::Service => service_status().is_some_and(|s| s.0 != SERVICE_STOPPED.0),
+        }
+    }
 }
 
 fn role_for(id: &str, name: &str, kind: Kind) -> Option<Role> {
@@ -251,7 +342,7 @@ fn role_for(id: &str, name: &str, kind: Kind) -> Option<Role> {
 
 impl Backend for Lhm {
     fn poll(&mut self, b: &mut Batch) {
-        const NAME: &str = "LibreHardwareMonitor";
+        const NAME: &str = "Driver sensors";
         match &self.st {
             St::Off(why) => {
                 b.status(NAME, SourceState::Off, *why);
@@ -261,8 +352,14 @@ impl Backend for Lhm {
                 b.status(NAME, SourceState::Unavailable, e.clone());
                 return;
             }
+            St::NeedSetup(why) => {
+                b.setup_needed = Some(why);
+                b.status(NAME, SourceState::Unavailable, *why);
+                return;
+            }
             St::NotStarted => match self.launch() {
-                Ok(()) => self.st = St::Starting(Instant::now()),
+                Ok(()) if self.st == St::NotStarted => self.st = St::Starting(Instant::now()),
+                Ok(()) => return self.poll(b),
                 Err(e) => {
                     self.st = St::Failed(e.clone());
                     b.status(NAME, SourceState::Unavailable, e);
@@ -275,24 +372,29 @@ impl Backend for Lhm {
             if self.connect() {
                 self.st = St::Connected;
             } else {
-                let dead = self.proc_.as_mut().is_some_and(|p| !p.alive());
+                let dead = t0.elapsed() > Duration::from_secs(3) && !self.alive();
                 if dead || t0.elapsed() > Duration::from_secs(60) {
-                    self.st = St::Failed("helper exited before connecting".into());
+                    self.st = St::Failed("sensor helper did not start".into());
                 } else {
-                    b.status(NAME, SourceState::Waiting, "starting helper…");
+                    b.status(NAME, SourceState::Waiting, "starting…");
                 }
                 return;
             }
         }
         if let Err(e) = self.request(b) {
             self.pipe = None;
-            self.st = St::Failed(format!("helper disconnected: {e}"));
-            b.status(NAME, SourceState::Unavailable, "helper disconnected");
+            // the service stops itself when idle (e.g. after sleep): reconnect once
+            self.st = if self.via == Via::Service { St::NotStarted } else { St::Failed(format!("helper disconnected: {e}")) };
+            b.status(NAME, SourceState::Waiting, "reconnecting…");
             return;
         }
-        let mut detail = format!("{} readings", self.count);
+        let mut detail = format!("{} readings via {}", self.count, if self.via == Via::Service { "Mapulse Sensor Service" } else { "helper" });
         if self.pawnio == Some(false) {
-            detail.push_str(" · PawnIO driver not installed: no CPU/board temps");
+            detail.push_str(" · PawnIO driver missing: no CPU/board temps");
+            b.setup_needed = Some("PawnIO driver missing");
+        } else if self.via == Via::Service && self.version != PROTO {
+            detail.push_str(" · service is from an older Mapulse");
+            b.setup_needed = Some("sensor service needs an update");
         }
         if !self.last_error.is_empty() {
             detail.push_str(" · ");
@@ -304,25 +406,22 @@ impl Backend for Lhm {
 
 impl Drop for Lhm {
     fn drop(&mut self) {
-        if let Some(p) = self.pipe.as_mut() {
-            let _ = p.get_mut().write_all(b"Q\n");
+        // Closing the pipe is enough: the service stops itself when idle.
+        if self.via == Via::Child {
+            if let Some(p) = self.pipe.as_mut() {
+                let _ = p.get_mut().write_all(b"Q\n");
+            }
         }
         self.pipe = None;
-        if let Some(mut p) = self.proc_.take() {
-            // give it a moment to exit by itself, then make sure
+        if let Some(mut c) = self.child.take() {
             for _ in 0..20 {
-                if !p.alive() {
-                    break;
+                if matches!(c.try_wait(), Ok(Some(_))) {
+                    return;
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
-            if p.alive() {
-                p.kill();
-            } else if let Proc::Shell(h) = p {
-                unsafe {
-                    let _ = CloseHandle(h);
-                }
-            }
+            let _ = c.kill();
+            let _ = c.wait();
         }
     }
 }

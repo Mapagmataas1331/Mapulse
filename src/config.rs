@@ -6,13 +6,13 @@ use std::path::PathBuf;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum LhmMode {
-    /// never start the driver helper
+    /// never use the driver sensor service
     Off,
-    /// start it only if Mapulse itself already runs elevated (no prompt)
+    /// use the Mapulse sensor service; set it up (PawnIO + service, one UAC
+    /// prompt) the first time it is needed
     #[default]
+    #[serde(alias = "Admin")]
     Auto,
-    /// always start it, asking for admin (UAC) when needed
-    Admin,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -83,6 +83,8 @@ pub struct Behavior {
     pub refresh_ms: u32,
     /// fan animation frame rate; 0 disables animation
     pub anim_fps: u32,
+    /// how long bars/numbers take to glide to a new reading; 0 = jump
+    pub smooth_ms: u32,
     pub close_to_tray: bool,
     pub minimize_to_tray: bool,
     pub start_hidden: bool,
@@ -90,7 +92,7 @@ pub struct Behavior {
 
 impl Default for Behavior {
     fn default() -> Self {
-        Self { refresh_ms: 1000, anim_fps: 30, close_to_tray: true, minimize_to_tray: false, start_hidden: false }
+        Self { refresh_ms: 1000, anim_fps: 30, smooth_ms: 350, close_to_tray: true, minimize_to_tray: false, start_hidden: false }
     }
 }
 
@@ -117,11 +119,14 @@ pub struct Sources {
     pub nvml: bool,
     pub gpu_counters: bool,
     pub lhm: LhmMode,
+    /// the user said "no" to the one-time sensor setup prompt; don't ask again
+    /// automatically (Settings still has the button)
+    pub setup_declined: bool,
 }
 
 impl Default for Sources {
     fn default() -> Self {
-        Self { hwinfo: true, nvml: true, gpu_counters: true, lhm: LhmMode::Auto }
+        Self { hwinfo: true, nvml: true, gpu_counters: true, lhm: LhmMode::Auto, setup_declined: false }
     }
 }
 
@@ -194,6 +199,7 @@ impl Config {
         let b = &mut self.behavior;
         b.refresh_ms = b.refresh_ms.clamp(250, 10_000);
         b.anim_fps = b.anim_fps.min(60);
+        b.smooth_ms = b.smooth_ms.min(2000);
         let a = &mut self.appearance;
         a.bg_opacity = a.bg_opacity.clamp(0.0, 1.0);
         a.tile_opacity = a.tile_opacity.clamp(0.0, 1.0);

@@ -1,4 +1,5 @@
-# Builds Mapulse (Rust UI) + mapulse-sensord (LHM helper) into .\dist
+# Builds Mapulse (Rust UI) + mapulse-sensord (LHM helper, Native AOT) into .\dist
+# Needs: Rust (msvc), .NET 8+ SDK, VS Build Tools with C++ (for the AOT link step).
 param([switch]$NoHelper)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot

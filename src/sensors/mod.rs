@@ -182,7 +182,12 @@ pub struct Sensor {
     pub name: String,
     pub unit: String,
     pub kind: Kind,
+    /// displayed value: glides toward `target` (see `Store::ease`)
     pub value: f32,
+    /// latest raw reading
+    pub target: f32,
+    /// displayed value when the latest reading arrived (glide start)
+    from: f32,
     pub min: f32,
     pub max: f32,
     pub hist: History,
@@ -225,6 +230,11 @@ pub struct Store {
     pub sources: Vec<SourceStatus>,
     pub tick: u64,
     map: Vec<usize>,
+    /// set by the driver-sensor backend when the one-time setup (PawnIO +
+    /// sensor service) is needed; the UI thread runs it
+    pub setup_needed: Option<&'static str>,
+    /// progress 0..1 of the glide toward the latest sample
+    glide: f32,
 }
 
 impl Store {
@@ -271,6 +281,8 @@ impl Store {
                         unit: it.unit.clone(),
                         kind: it.kind,
                         value: it.value,
+                        target: it.value,
+                        from: it.value,
                         min: it.value,
                         max: it.value,
                         hist: History::default(),
@@ -283,7 +295,8 @@ impl Store {
             };
             let s = &mut self.sensors[idx];
             if !s.fresh {
-                s.value = it.value;
+                s.from = s.value;
+                s.target = it.value;
                 s.min = s.min.min(it.value);
                 s.max = s.max.max(it.value);
                 s.hist.push(it.value);
@@ -297,7 +310,34 @@ impl Store {
             }
         }
         self.sources.clone_from(&b.sources);
+        self.setup_needed = b.setup_needed;
+        self.glide = 0.0;
         self.tick += 1;
+    }
+
+    /// Glide displayed values from where they were to the latest readings
+    /// over `dur` seconds with an ease-out curve (fast start, soft landing).
+    /// All sensors share one clock because they are sampled together, so each
+    /// sample costs exactly `dur` worth of frames and then repaints stop.
+    /// Returns true while the glide is in flight. `dur` <= 0 snaps.
+    pub fn ease(&mut self, dt: f32, dur: f32) -> bool {
+        if self.glide >= 1.0 {
+            return false;
+        }
+        self.glide = if dur <= 0.0 { 1.0 } else { (self.glide + dt.clamp(0.0, 0.25) / dur).min(1.0) };
+        let t = self.glide;
+        let e = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t); // ease-out cubic
+        let mut moving = false;
+        for s in &mut self.sensors {
+            // counters like uptime / process count just tick: no gliding
+            if t >= 1.0 || s.kind == Kind::Other || s.from == s.target {
+                s.value = s.target;
+                continue;
+            }
+            s.value = s.from + (s.target - s.from) * e;
+            moving = true;
+        }
+        moving
     }
 }
 
@@ -324,11 +364,13 @@ pub struct Batch {
     n: usize,
     roles: Vec<(Role, usize)>,
     pub sources: Vec<SourceStatus>,
+    pub setup_needed: Option<&'static str>,
 }
 
 impl Batch {
     fn reset(&mut self) {
         self.n = 0;
+        self.setup_needed = None;
         self.roles.clear();
         self.sources.clear();
     }

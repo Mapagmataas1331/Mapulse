@@ -3,6 +3,7 @@
 
 use crate::config::{Config, Level, LhmMode};
 use crate::layout::{self, ALL_KINDS, SensorStyle, Tile, TileKind};
+use crate::sensors::lhm::{self, SetupError};
 use crate::sensors::{Kind, Sampler, SourceOpts, SourceState};
 use crate::theme::{self, *};
 use crate::tiles::{self, Anim};
@@ -69,6 +70,10 @@ pub struct MapulseApp {
     shown_at: Instant,
     snapshot: Option<String>,
     dump: Option<String>,
+    /// one-time sensor setup (UAC) running on a worker thread
+    setup_job: Option<std::sync::mpsc::Receiver<Result<String, SetupError>>>,
+    setup_tried: bool,
+    setup_msg: Option<(bool, String)>,
 }
 
 fn hwnd_of(cc: &eframe::CreationContext) -> isize {
@@ -129,6 +134,54 @@ impl MapulseApp {
             shown_at: Instant::now(),
             snapshot: std::env::var("MAPULSE_SNAPSHOT").ok(),
             dump: std::env::var("MAPULSE_DUMP").ok(),
+            setup_job: None,
+            // MAPULSE_NO_SETUP=1: never prompt automatically (testing)
+            setup_tried: std::env::var_os("MAPULSE_NO_SETUP").is_some(),
+            setup_msg: None,
+        }
+    }
+
+    /// Start the one-time elevated setup (PawnIO driver + sensor service).
+    fn start_setup(&mut self, uninstall: bool, ctx: &egui::Context) {
+        if self.setup_job.is_some() {
+            return;
+        }
+        self.setup_tried = true;
+        self.setup_msg = Some((true, if uninstall { "Removing sensor service…" } else { "Setting up sensors… (accept the Windows prompt)" }.into()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(lhm::run_setup(uninstall));
+            ctx.request_repaint();
+        });
+        self.setup_job = Some(rx);
+    }
+
+    fn poll_setup(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.setup_job {
+            if let Ok(r) = rx.try_recv() {
+                self.setup_job = None;
+                match r {
+                    Ok(msg) => {
+                        self.cfg.sources.setup_declined = false;
+                        self.setup_msg = Some((true, msg));
+                    }
+                    Err(SetupError::Declined) => {
+                        self.cfg.sources.setup_declined = true;
+                        self.setup_msg = Some((false, "Setup was cancelled. CPU/board temperatures stay unavailable until you run it.".into()));
+                    }
+                    Err(SetupError::Failed(e)) => self.setup_msg = Some((false, e)),
+                }
+                self.lhm_generation += 1; // reconnect with whatever is installed now
+            }
+            return;
+        }
+        // first need: ask once (single UAC prompt), only while the window is visible
+        if self.active && !self.setup_tried && !self.cfg.sources.setup_declined && self.cfg.sources.lhm == LhmMode::Auto && self.shown_at.elapsed() > Duration::from_secs(2) {
+            let need = self.sampler.store().setup_needed.is_some();
+            if need {
+                self.start_setup(false, ctx);
+            }
         }
     }
 
@@ -333,6 +386,7 @@ impl eframe::App for MapulseApp {
             }
         }
         self.sampler.set_interval(Duration::from_millis(self.cfg.behavior.refresh_ms as u64));
+        self.poll_setup(ctx);
         self.sampler.set_opts(opts_of(&self.cfg, self.lhm_generation));
         self.sync_window(ctx);
         self.track_geometry(ctx);
@@ -349,7 +403,9 @@ impl eframe::App for MapulseApp {
             return;
         }
         let now = Instant::now();
-        self.anim.dt = (now - self.last_frame).as_secs_f32();
+        // after an idle stretch (no frames between samples) start the glide
+        // from a normal frame step instead of jumping most of the way at once
+        self.anim.dt = (now - self.last_frame).as_secs_f32().min(0.05);
         self.last_frame = now;
         self.anim.fps = self.cfg.behavior.anim_fps;
         self.anim.animating = false;
@@ -407,7 +463,10 @@ impl eframe::App for MapulseApp {
         }
 
         // ---- tiles ------------------------------------------------------------
-        let store = self.sampler.store();
+        let mut store = self.sampler.store();
+        if store.ease(self.anim.dt, self.cfg.behavior.smooth_ms as f32 / 1000.0) {
+            self.anim.animating = true;
+        }
         let a = self.cfg.appearance.clone();
         let tile_bg = Color32::from_rgba_unmultiplied(22, 22, 28, (a.tile_opacity * 255.0) as u8);
         let border = Color32::from_white_alpha(if a.tile_border { 16 } else { 0 });
@@ -620,10 +679,12 @@ impl eframe::App for MapulseApp {
         }
 
         // ---- repaint policy ----------------------------------------------------
-        // Data-driven repaints come from the sampler thread. Only spinning fans
-        // need extra frames, capped at the configured fps.
-        if self.active && self.anim.animating && self.cfg.behavior.anim_fps > 0 {
-            ctx.request_repaint_after(Duration::from_secs_f32(1.0 / self.cfg.behavior.anim_fps as f32));
+        // Data-driven repaints come from the sampler thread. Extra frames are
+        // only requested while something moves (spinning fans, values gliding
+        // to a new reading) and stop as soon as everything has settled.
+        if self.active && self.anim.animating {
+            let fps = if self.cfg.behavior.anim_fps > 0 { self.cfg.behavior.anim_fps } else { 30 };
+            ctx.request_repaint_after(Duration::from_secs_f32(1.0 / fps as f32));
         }
     }
 }
@@ -670,7 +731,8 @@ impl MapulseApp {
         egui::CollapsingHeader::new("Behavior").default_open(true).show(ui, |ui| {
             let b = &mut self.cfg.behavior;
             ui.add(egui::Slider::new(&mut b.refresh_ms, 250..=5000).step_by(250.0).text("Refresh (ms)"));
-            ui.add(egui::Slider::new(&mut b.anim_fps, 0..=60).text("Fan animation fps (0 = off)"));
+            ui.add(egui::Slider::new(&mut b.anim_fps, 0..=60).text("Animation fps (0 = fans don't spin)"));
+            ui.add(egui::Slider::new(&mut b.smooth_ms, 0..=1000).step_by(50.0).text("Smooth value changes, ms (0 = jump)"));
             ui.checkbox(&mut b.close_to_tray, "Close button hides to tray");
             ui.checkbox(&mut b.minimize_to_tray, "Minimize hides to tray");
             ui.checkbox(&mut b.start_hidden, "Start hidden in tray");
@@ -694,19 +756,35 @@ impl MapulseApp {
             ui.checkbox(&mut s.hwinfo, "Use HWiNFO shared memory when available (cheapest, most sensors)");
             ui.checkbox(&mut s.nvml, "NVIDIA GPU via NVML");
             ui.checkbox(&mut s.gpu_counters, "Generic GPU usage via Windows counters (AMD/Intel)");
-            ui.label("Admin sensors (CPU/board temps, fans, voltages) via LibreHardwareMonitor:");
             ui.horizontal(|ui| {
+                ui.label("Driver sensors (CPU/board temps, fans, voltages):");
+                ui.selectable_value(&mut s.lhm, LhmMode::Auto, "On");
                 ui.selectable_value(&mut s.lhm, LhmMode::Off, "Off");
-                ui.selectable_value(&mut s.lhm, LhmMode::Auto, "Only if already admin");
-                ui.selectable_value(&mut s.lhm, LhmMode::Admin, "Ask for admin");
             });
-            if ui.button("Restart sensor helper").clicked() {
-                self.lhm_generation += 1;
+            let installed = lhm::service_status().is_some();
+            let store_needs = self.sampler.store().setup_needed;
+            ui.horizontal_wrapped(|ui| {
+                let busy = self.setup_job.is_some();
+                let label = if installed { "Repair / update sensor service" } else { "Set up sensors (one admin prompt)" };
+                if ui.add_enabled(!busy, egui::Button::new(label)).on_hover_text(
+                    "Installs the PawnIO driver (official signed installer, downloaded from its GitHub release and verified) if it is missing, \
+                     and the small Mapulse Sensor Service. After that Mapulse reads CPU/board sensors without any prompt.").clicked() {
+                    self.start_setup(false, ui.ctx());
+                }
+                if installed && ui.add_enabled(!busy, egui::Button::new("Remove sensor service")).clicked() {
+                    self.start_setup(true, ui.ctx());
+                }
+                if ui.button("Reconnect").clicked() {
+                    self.lhm_generation += 1;
+                }
+            });
+            if let Some(why) = store_needs {
+                ui.label(egui::RichText::new(format!("Needed: {why}.")).small().color(WARM));
+            }
+            if let Some((ok, m)) = &self.setup_msg {
+                ui.label(egui::RichText::new(m).small().color(if *ok { GOOD } else { CRIT }));
             }
             let store = self.sampler.store();
-            if !store.info.pawnio_installed {
-                ui.label(egui::RichText::new("PawnIO driver not installed: admin sensors can't read CPU/board temps (pawnio.eu).").small().color(WARM));
-            }
             ui.add_space(4.0);
             for x in &store.sources {
                 let col = match x.state {

@@ -4,12 +4,11 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
-    <RollForward>Major</RollForward>
-    <Nullable>enable</Nullable>
+        <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>mapulse-sensord</AssemblyName>
     <RootNamespace>Mapulse.Sensord</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.3.0</Version>
     <InvariantGlobalization>true</InvariantGlobalization>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <ServerGarbageCollection>false</ServerGarbageCollection>
@@ -17,9 +16,18 @@
     <UseSystemResourceKeys>true</UseSystemResourceKeys>
     <ApplicationIcon>..\assets\mapulse.ico</ApplicationIcon>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <SelfContained>false</SelfContained>
-    <PublishSingleFile>true</PublishSingleFile>
-    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Native AOT: one self-contained exe, no .NET install needed on the user's PC,
+         ~19 MB working set instead of ~45 MB with the JIT runtime. Needs the MSVC
+         linker (VS Build Tools "Desktop development with C++") on the build machine. -->
+    <PublishAot>true</PublishAot>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+    <EventSourceSupport>false</EventSourceSupport>
+    <DebuggerSupport>false</DebuggerSupport>
+    <StackTraceSupport>false</StackTraceSupport>
+    <OptimizationPreference>Size</OptimizationPreference>
     <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
