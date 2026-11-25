@@ -28,8 +28,18 @@ pub struct Tray {
 static WHITE: &[u8] = include_bytes!("../assets/logo_white_32.rgba");
 static BLACK: &[u8] = include_bytes!("../assets/logo_black_32.rgba");
 
-pub fn create(hwnd: isize, ctx: egui::Context, actions: Actions, ontop: bool, click: bool) -> Option<Tray> {
-    let rgba = if win::taskbar_is_light() { BLACK } else { WHITE };
+pub fn create(
+    hwnd: isize,
+    ctx: egui::Context,
+    actions: Actions,
+    ontop: bool,
+    click: bool,
+) -> Option<Tray> {
+    let rgba = if win::taskbar_is_light() {
+        BLACK
+    } else {
+        WHITE
+    };
     let icon = Icon::from_rgba(rgba.to_vec(), 32, 32).ok()?;
 
     let menu = Menu::new();
@@ -62,7 +72,12 @@ pub fn create(hwnd: isize, ctx: egui::Context, actions: Actions, ontop: bool, cl
     {
         let ctx = ctx.clone();
         TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = e
+            {
                 win::toggle(hwnd);
                 ctx.request_repaint();
             }
@@ -92,5 +107,9 @@ pub fn create(hwnd: isize, ctx: egui::Context, actions: Actions, ontop: bool, cl
             ctx.request_repaint();
         })));
     }
-    Some(Tray { _icon: icon, ontop: ontop_i, click: click_i })
+    Some(Tray {
+        _icon: icon,
+        ontop: ontop_i,
+        click: click_i,
+    })
 }

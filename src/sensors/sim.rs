@@ -18,12 +18,40 @@ impl Backend for Sim {
         self.t += 1.0;
         let wobble = (self.t * 0.7).sin();
         // an AIO cooler as LHM reports it: pump channel + radiator fans
-        b.push("sim/aio/pump", "Simulated AIO cooler", "Pump", Kind::Fan, 2650.0 + wobble * 12.0);
-        b.push("sim/aio/fan/1", "Simulated AIO cooler", "Fan #1", Kind::Fan, 1050.0 + wobble * 90.0);
-        b.push("sim/aio/temp", "Simulated AIO cooler", "Liquid temperature", Kind::Temperature, 31.5 + wobble * 0.4);
+        b.push(
+            "sim/aio/pump",
+            "Simulated AIO cooler",
+            "Pump",
+            Kind::Fan,
+            2650.0 + wobble * 12.0,
+        );
+        b.push(
+            "sim/aio/fan/1",
+            "Simulated AIO cooler",
+            "Fan #1",
+            Kind::Fan,
+            1050.0 + wobble * 90.0,
+        );
+        b.push(
+            "sim/aio/temp",
+            "Simulated AIO cooler",
+            "Liquid temperature",
+            Kind::Temperature,
+            31.5 + wobble * 0.4,
+        );
         // a pump on an unnamed board header: steady high rpm, suggestion only
-        b.push("sim/board/fan7", "Simulated board", "Fan #7", Kind::Fan, 3100.0 + (self.t * 1.3).sin() * 15.0);
-        b.status("Simulated pump", SourceState::Active, "MAPULSE_SIM_PUMP test sensors");
+        b.push(
+            "sim/board/fan7",
+            "Simulated board",
+            "Fan #7",
+            Kind::Fan,
+            3100.0 + (self.t * 1.3).sin() * 15.0,
+        );
+        b.status(
+            "Simulated pump",
+            SourceState::Active,
+            "MAPULSE_SIM_PUMP test sensors",
+        );
     }
 }
 
@@ -44,7 +72,10 @@ mod tests {
             store.apply(&b);
         }
         let mut cfg = Config::default();
-        let pumps: Vec<&str> = fans::pumps(&cfg, &store).iter().map(|s| s.id.as_str()).collect();
+        let pumps: Vec<&str> = fans::pumps(&cfg, &store)
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect();
         assert_eq!(pumps, ["sim/aio/pump"]);
         let rad = store.get("sim/aio/fan/1").unwrap();
         assert_eq!(fans::role(&cfg, &store, rad), FanRole::Radiator);

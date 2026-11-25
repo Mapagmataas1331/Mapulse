@@ -17,8 +17,24 @@ use crate::sensors::{Kind, Role, Sensor, Store};
 
 /// AIO / custom-loop controllers (group = device name in LHM / HWiNFO).
 const AIO_GROUPS: &[&str] = &[
-    "kraken", "nzxt", "corsair h", "icue h", "hydro", "commander", "d5 next", "aquastream", "aquaero", "octo", "quadro",
-    "high flow", "farbwerk", "lian li galahad", "asetek", "ek-", "liquid", "aio",
+    "kraken",
+    "nzxt",
+    "corsair h",
+    "icue h",
+    "hydro",
+    "commander",
+    "d5 next",
+    "aquastream",
+    "aquaero",
+    "octo",
+    "quadro",
+    "high flow",
+    "farbwerk",
+    "lian li galahad",
+    "asetek",
+    "ek-",
+    "liquid",
+    "aio",
 ];
 
 /// Detected role of a fan sensor from its names alone.
@@ -33,7 +49,13 @@ pub fn detect(group: &str, name: &str, id: &str) -> FanRole {
     if aio {
         return FanRole::Radiator;
     }
-    if g.contains("geforce") || g.contains("radeon") || g.contains("nvidia") || g.contains("gpu") || n.starts_with("gpu") || i.starts_with("nvml/") {
+    if g.contains("geforce")
+        || g.contains("radeon")
+        || g.contains("nvidia")
+        || g.contains("gpu")
+        || n.starts_with("gpu")
+        || i.starts_with("nvml/")
+    {
         return FanRole::Gpu;
     }
     if n.contains("cpu") {
@@ -61,7 +83,9 @@ pub fn pump_like(s: &Sensor) -> Option<f32> {
 }
 
 fn is_gpu_fan(st: &Store, s: &Sensor) -> bool {
-    [Role::GpuFanRpm, Role::GpuFanPct].iter().any(|r| st.role(*r).is_some_and(|g| g.id == s.id))
+    [Role::GpuFanRpm, Role::GpuFanPct]
+        .iter()
+        .any(|r| st.role(*r).is_some_and(|g| g.id == s.id))
 }
 
 /// What `Auto` resolves to for this sensor.
@@ -108,9 +132,17 @@ pub fn auto_name(st: &Store, s: &Sensor) -> String {
     if is_gpu_fan(st, s) {
         return "GPU".into();
     }
-    let n = s.name.replace("Fan #", "Fan ").replace(" Fan", "").replace('_', " ");
+    let n = s
+        .name
+        .replace("Fan #", "Fan ")
+        .replace(" Fan", "")
+        .replace('_', " ");
     let n = n.trim();
-    if n.is_empty() { s.name.clone() } else { n.to_string() }
+    if n.is_empty() {
+        s.name.clone()
+    } else {
+        n.to_string()
+    }
 }
 
 pub fn name(cfg: &Config, st: &Store, s: &Sensor) -> String {
@@ -126,31 +158,52 @@ pub fn hidden(cfg: &Config, id: &str) -> bool {
 
 /// Every fan-like sensor (tachometers, the GPU fan, duty-only GPU fan),
 /// including stopped ones that have turned before. Not filtered by `hidden`.
-pub fn all<'a>(st: &'a Store) -> Vec<&'a Sensor> {
-    let gpu = st.role(Role::GpuFanRpm).or_else(|| st.role(Role::GpuFanPct));
-    let mut v: Vec<&Sensor> = st.fresh().filter(|x| x.kind == Kind::Fan && (x.target > 0.0 || x.max > 0.0 || detect(&x.group, &x.name, &x.id) == FanRole::Pump)).collect();
-    if let Some(g) = gpu {
-        if !v.iter().any(|x| x.id == g.id) {
-            v.push(g);
-        }
+pub fn all(st: &Store) -> Vec<&Sensor> {
+    let gpu = st
+        .role(Role::GpuFanRpm)
+        .or_else(|| st.role(Role::GpuFanPct));
+    let mut v: Vec<&Sensor> = st
+        .fresh()
+        .filter(|x| {
+            x.kind == Kind::Fan
+                && (x.target > 0.0
+                    || x.max > 0.0
+                    || detect(&x.group, &x.name, &x.id) == FanRole::Pump)
+        })
+        .collect();
+    if let Some(g) = gpu
+        && !v.iter().any(|x| x.id == g.id)
+    {
+        v.push(g);
     }
     v
 }
 
 /// The fan shown in the CPU tile: the user's pick, else a fan with role CPU.
 pub fn cpu_fan<'a>(cfg: &Config, st: &'a Store) -> Option<&'a Sensor> {
-    if !cfg.fans.cpu_fan.is_empty() {
-        if let Some(s) = st.get(&cfg.fans.cpu_fan) {
-            return Some(s);
-        }
+    if !cfg.fans.cpu_fan.is_empty()
+        && let Some(s) = st.get(&cfg.fans.cpu_fan)
+    {
+        return Some(s);
     }
     st.role(Role::CpuFan)
-        .filter(|s| cfg.fans.get(&s.id).is_none_or(|f| f.role == FanRole::Auto || f.role == FanRole::Cpu))
-        .or_else(|| all(st).into_iter().find(|s| role(cfg, st, s) == FanRole::Cpu))
+        .filter(|s| {
+            cfg.fans
+                .get(&s.id)
+                .is_none_or(|f| f.role == FanRole::Auto || f.role == FanRole::Cpu)
+        })
+        .or_else(|| {
+            all(st)
+                .into_iter()
+                .find(|s| role(cfg, st, s) == FanRole::Cpu)
+        })
 }
 
 pub fn pumps<'a>(cfg: &Config, st: &'a Store) -> Vec<&'a Sensor> {
-    all(st).into_iter().filter(|s| role(cfg, st, s) == FanRole::Pump).collect()
+    all(st)
+        .into_iter()
+        .filter(|s| role(cfg, st, s) == FanRole::Pump)
+        .collect()
 }
 
 #[cfg(test)]
@@ -159,22 +212,52 @@ mod tests {
 
     #[test]
     fn pump_names() {
-        for n in ["PUMP", "AIO_PUMP", "W_PUMP", "W_PUMP+", "Pump Fan", "AIO Pump", "Fan #7 (Pump)"] {
-            assert_eq!(detect("ASUS ROG STRIX Z790-E", n, "lhm/x"), FanRole::Pump, "{n}");
+        for n in [
+            "PUMP",
+            "AIO_PUMP",
+            "W_PUMP",
+            "W_PUMP+",
+            "Pump Fan",
+            "AIO Pump",
+            "Fan #7 (Pump)",
+        ] {
+            assert_eq!(
+                detect("ASUS ROG STRIX Z790-E", n, "lhm/x"),
+                FanRole::Pump,
+                "{n}"
+            );
         }
-        assert_eq!(detect("NZXT Kraken X63", "Pump", "lhm/kraken/fan/0"), FanRole::Pump);
-        assert_eq!(detect("Corsair H150i Elite", "Pump", "lhm/x"), FanRole::Pump);
+        assert_eq!(
+            detect("NZXT Kraken X63", "Pump", "lhm/kraken/fan/0"),
+            FanRole::Pump
+        );
+        assert_eq!(
+            detect("Corsair H150i Elite", "Pump", "lhm/x"),
+            FanRole::Pump
+        );
         assert_eq!(detect("D5 Next", "Pump Speed", "lhm/x"), FanRole::Pump);
     }
 
     #[test]
     fn other_roles() {
         assert_eq!(detect("NZXT Kraken X63", "Fan", "lhm/x"), FanRole::Radiator);
-        assert_eq!(detect("Corsair H100i", "Fan #1", "lhm/x"), FanRole::Radiator);
+        assert_eq!(
+            detect("Corsair H100i", "Fan #1", "lhm/x"),
+            FanRole::Radiator
+        );
         assert_eq!(detect("Nuvoton NCT6798D", "CPU Fan", "lhm/x"), FanRole::Cpu);
-        assert_eq!(detect("Nuvoton NCT6798D", "SYS_FAN1", "lhm/x"), FanRole::Case);
-        assert_eq!(detect("Nuvoton NCT6798D", "Chassis Fan #2", "lhm/x"), FanRole::Case);
-        assert_eq!(detect("NVIDIA GeForce RTX 5070 Ti", "GPU Fan 1", "lhm/x"), FanRole::Gpu);
+        assert_eq!(
+            detect("Nuvoton NCT6798D", "SYS_FAN1", "lhm/x"),
+            FanRole::Case
+        );
+        assert_eq!(
+            detect("Nuvoton NCT6798D", "Chassis Fan #2", "lhm/x"),
+            FanRole::Case
+        );
+        assert_eq!(
+            detect("NVIDIA GeForce RTX 5070 Ti", "GPU Fan 1", "lhm/x"),
+            FanRole::Gpu
+        );
         assert_eq!(detect("Nuvoton NCT6798D", "Fan #3", "lhm/x"), FanRole::Auto);
     }
 

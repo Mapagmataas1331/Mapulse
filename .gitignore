@@ -1,5 +1,12 @@
+# build output
 /target
 /dist
 sensord/bin
 sensord/obj
+
+# local test / profiling artefacts
+/*.rgba
+/*.png
+prof*.txt
 *.user
+.vs/

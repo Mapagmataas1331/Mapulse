@@ -35,7 +35,12 @@ pub struct WindowCfg {
 
 impl Default for WindowCfg {
     fn default() -> Self {
-        Self { x: None, y: None, w: 760.0, h: 500.0 }
+        Self {
+            x: None,
+            y: None,
+            w: 760.0,
+            h: 500.0,
+        }
     }
 }
 
@@ -101,7 +106,14 @@ pub struct Behavior {
 
 impl Default for Behavior {
     fn default() -> Self {
-        Self { refresh_ms: 1000, anim_fps: 30, smooth_ms: 350, close_to_tray: true, minimize_to_tray: false, start_hidden: false }
+        Self {
+            refresh_ms: 1000,
+            anim_fps: 30,
+            smooth_ms: 350,
+            close_to_tray: true,
+            minimize_to_tray: false,
+            start_hidden: false,
+        }
     }
 }
 
@@ -117,7 +129,13 @@ pub struct Thresholds {
 
 impl Default for Thresholds {
     fn default() -> Self {
-        Self { temp_cool: 45.0, temp_warm: 70.0, temp_hot: 85.0, load_warn: 70.0, load_crit: 90.0 }
+        Self {
+            temp_cool: 45.0,
+            temp_warm: 70.0,
+            temp_hot: 85.0,
+            load_warn: 70.0,
+            load_crit: 90.0,
+        }
     }
 }
 
@@ -135,7 +153,13 @@ pub struct Sources {
 
 impl Default for Sources {
     fn default() -> Self {
-        Self { hwinfo: true, nvml: true, gpu_counters: true, lhm: LhmMode::Auto, setup_declined: false }
+        Self {
+            hwinfo: true,
+            nvml: true,
+            gpu_counters: true,
+            lhm: LhmMode::Auto,
+            setup_declined: false,
+        }
     }
 }
 
@@ -154,7 +178,15 @@ pub enum FanRole {
 }
 
 impl FanRole {
-    pub const ALL: [FanRole; 7] = [FanRole::Auto, FanRole::Cpu, FanRole::Case, FanRole::Gpu, FanRole::Pump, FanRole::Radiator, FanRole::Custom];
+    pub const ALL: [FanRole; 7] = [
+        FanRole::Auto,
+        FanRole::Cpu,
+        FanRole::Case,
+        FanRole::Gpu,
+        FanRole::Pump,
+        FanRole::Radiator,
+        FanRole::Custom,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             FanRole::Auto => "Auto",
@@ -179,7 +211,12 @@ pub enum FanIcon {
 }
 
 impl FanIcon {
-    pub const ALL: [FanIcon; 4] = [FanIcon::Auto, FanIcon::Fan, FanIcon::Pump, FanIcon::Radiator];
+    pub const ALL: [FanIcon; 4] = [
+        FanIcon::Auto,
+        FanIcon::Fan,
+        FanIcon::Pump,
+        FanIcon::Radiator,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             FanIcon::Auto => "Auto",
@@ -204,7 +241,10 @@ pub struct FanCfg {
 
 impl FanCfg {
     pub fn is_default(&self) -> bool {
-        self.name.is_empty() && self.role == FanRole::Auto && self.icon == FanIcon::Auto && !self.hidden
+        self.name.is_empty()
+            && self.role == FanRole::Auto
+            && self.icon == FanIcon::Auto
+            && !self.hidden
     }
 }
 
@@ -221,7 +261,11 @@ pub struct Fans {
 
 impl Default for Fans {
     fn default() -> Self {
-        Self { cpu_fan: String::new(), pump_in_cpu_tile: true, list: Vec::new() }
+        Self {
+            cpu_fan: String::new(),
+            pump_in_cpu_tile: true,
+            list: Vec::new(),
+        }
     }
 }
 
@@ -233,7 +277,10 @@ impl Fans {
         match self.list.iter().position(|f| f.id == id) {
             Some(i) => &mut self.list[i],
             None => {
-                self.list.push(FanCfg { id: id.to_owned(), ..Default::default() });
+                self.list.push(FanCfg {
+                    id: id.to_owned(),
+                    ..Default::default()
+                });
                 self.list.last_mut().unwrap()
             }
         }
@@ -284,7 +331,9 @@ impl Config {
 }
 
 pub fn dir() -> PathBuf {
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
     base.join("Mapulse")
 }
 

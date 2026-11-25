@@ -53,7 +53,15 @@ pub fn temp_color(t: &Thresholds, c: f32) -> Color32 {
 }
 
 pub fn load_color(t: &Thresholds, pct: f32) -> Color32 {
-    gradient(&[(0.0, COOL), (t.load_warn * 0.6, GOOD), (t.load_warn, WARM), (t.load_crit, CRIT)], pct)
+    gradient(
+        &[
+            (0.0, COOL),
+            (t.load_warn * 0.6, GOOD),
+            (t.load_warn, WARM),
+            (t.load_crit, CRIT),
+        ],
+        pct,
+    )
 }
 
 /// Colour for any sensor based on its kind.
@@ -61,7 +69,13 @@ pub fn sensor_color(cfg: &Config, s: &Sensor) -> Color32 {
     match s.kind {
         Kind::Temperature => temp_color(&cfg.thresholds, s.value),
         Kind::Load => load_color(&cfg.thresholds, s.value),
-        Kind::Control => if s.value < 0.5 { DIM } else { load_color(&cfg.thresholds, s.value) },
+        Kind::Control => {
+            if s.value < 0.5 {
+                DIM
+            } else {
+                load_color(&cfg.thresholds, s.value)
+            }
+        }
         Kind::Fan => fan_color(s.value, s.max),
         Kind::Power => ACCENT,
         Kind::Clock => COOL,
@@ -73,7 +87,13 @@ pub fn sensor_color(cfg: &Config, s: &Sensor) -> Color32 {
 /// Pumps run at a fixed high speed, so rpm says little about heat: any
 /// running pump is "good" (cool cyan); a stopped pump is critical.
 pub fn pump_color(rpm: f32) -> Color32 {
-    if rpm < 1.0 { CRIT } else if rpm < 600.0 { WARM } else { COOL }
+    if rpm < 1.0 {
+        CRIT
+    } else if rpm < 600.0 {
+        WARM
+    } else {
+        COOL
+    }
 }
 
 pub fn fan_color(rpm: f32, max: f32) -> Color32 {
@@ -117,15 +137,29 @@ pub fn fmt_rate(b: f32) -> String {
 pub fn fmt_duration(s: f32) -> String {
     let s = s.max(0.0) as u64;
     let (d, h, m) = (s / 86400, (s / 3600) % 24, (s / 60) % 60);
-    if d > 0 { format!("{d}d {h}h {m}m") } else if h > 0 { format!("{h}h {m}m") } else { format!("{m}m {}s", s % 60) }
+    if d > 0 {
+        format!("{d}d {h}h {m}m")
+    } else if h > 0 {
+        format!("{h}h {m}m")
+    } else {
+        format!("{m}m {}s", s % 60)
+    }
 }
 
 pub fn fmt_temp(cfg: &Config, c: f32) -> String {
-    if cfg.fahrenheit { format!("{:.0}°F", c * 1.8 + 32.0) } else { format!("{:.0}°C", c) }
+    if cfg.fahrenheit {
+        format!("{:.0}°F", c * 1.8 + 32.0)
+    } else {
+        format!("{:.0}°C", c)
+    }
 }
 
 pub fn fmt_clock(mhz: f32) -> String {
-    if mhz >= 1000.0 { format!("{:.2} GHz", mhz / 1000.0) } else { format!("{:.0} MHz", mhz) }
+    if mhz >= 1000.0 {
+        format!("{:.2} GHz", mhz / 1000.0)
+    } else {
+        format!("{:.0} MHz", mhz)
+    }
 }
 
 pub fn fmt_value(cfg: &Config, s: &Sensor) -> String {
@@ -136,7 +170,11 @@ pub fn fmt_value(cfg: &Config, s: &Sensor) -> String {
         Kind::Load | Kind::Control => format!("{:.0}%", v),
         Kind::Clock => fmt_clock(v),
         Kind::Power => {
-            if v < 10.0 { format!("{:.1} W", v) } else { format!("{:.0} W", v) }
+            if v < 10.0 {
+                format!("{:.1} W", v)
+            } else {
+                format!("{:.0} W", v)
+            }
         }
         Kind::Voltage => format!("{:.3} V", v),
         Kind::Current => format!("{:.2} A", v),
@@ -144,8 +182,16 @@ pub fn fmt_value(cfg: &Config, s: &Sensor) -> String {
         Kind::Throughput => fmt_rate(v),
         Kind::Duration => fmt_duration(v),
         Kind::Other => {
-            let n = if v.abs() >= 100.0 || v.fract() == 0.0 { format!("{:.0}", v) } else { format!("{:.2}", v) };
-            if s.unit.is_empty() { n } else { format!("{n} {}", s.unit) }
+            let n = if v.abs() >= 100.0 || v.fract() == 0.0 {
+                format!("{:.0}", v)
+            } else {
+                format!("{:.2}", v)
+            };
+            if s.unit.is_empty() {
+                n
+            } else {
+                format!("{n} {}", s.unit)
+            }
         }
     }
 }
@@ -175,16 +221,30 @@ pub fn install_fonts(ctx: &egui::Context) {
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
     let load = |f: &str| std::fs::read(format!("{windir}\\Fonts\\{f}")).ok();
     if let Some(b) = load("segoeui.ttf") {
-        fonts.font_data.insert("segoe".into(), FontData::from_owned(b).into());
-        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "segoe".into());
+        fonts
+            .font_data
+            .insert("segoe".into(), FontData::from_owned(b).into());
+        fonts
+            .families
+            .entry(FontFamily::Proportional)
+            .or_default()
+            .insert(0, "segoe".into());
     }
     let num = FontFamily::Name("num".into());
     let mut num_list = Vec::new();
     if let Some(b) = load("bahnschrift.ttf") {
-        fonts.font_data.insert("bahn".into(), FontData::from_owned(b).into());
+        fonts
+            .font_data
+            .insert("bahn".into(), FontData::from_owned(b).into());
         num_list.push("bahn".to_string());
     }
-    num_list.extend(fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default());
+    num_list.extend(
+        fonts
+            .families
+            .get(&FontFamily::Proportional)
+            .cloned()
+            .unwrap_or_default(),
+    );
     fonts.families.insert(num, num_list);
     ctx.set_fonts(fonts);
 }

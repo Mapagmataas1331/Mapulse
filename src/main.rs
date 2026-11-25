@@ -3,8 +3,8 @@
 
 mod app;
 mod config;
-mod layout;
 mod fans;
+mod layout;
 mod render;
 mod sensors;
 mod shell;
@@ -13,7 +13,6 @@ mod tiles;
 mod tray;
 mod widgets;
 mod win;
-
 
 static BADGE: &[u8] = include_bytes!("../assets/logo_badge_64.rgba");
 
@@ -25,7 +24,10 @@ fn main() {
     let mut cfg = config::Config::load();
     // test/screenshot overrides (nothing is saved while they are set):
     // MAPULSE_SIZE=WxH, MAPULSE_BORDERLESS=1
-    if let Some((w, h)) = std::env::var("MAPULSE_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))) {
+    if let Some((w, h)) = std::env::var("MAPULSE_SIZE").ok().and_then(|v| {
+        v.split_once('x')
+            .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+    }) {
         cfg.window.w = w;
         cfg.window.h = h;
     }
@@ -59,7 +61,10 @@ fn main() {
     win::prof("fonts installed");
     theme::apply_visuals(&ctx);
     shell::run(
-        shell::Options { attrs, show: !start_hidden },
+        shell::Options {
+            attrs,
+            show: !start_hidden,
+        },
         ctx,
         Box::new(move |ctx, hwnd| {
             if click_through {

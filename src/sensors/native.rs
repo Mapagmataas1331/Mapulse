@@ -6,7 +6,9 @@
 use super::{Backend, Batch, Kind, Role, SourceState};
 use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives};
 use windows::Win32::System::Performance::*;
-use windows::Win32::System::SystemInformation::{GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows::Win32::System::SystemInformation::{
+    GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+};
 use windows::core::{HSTRING, PCWSTR};
 
 const FMT: PDH_FMT = PDH_FMT(PDH_FMT_DOUBLE.0 | 0x0000_8000); // DOUBLE | NOCAP100
@@ -87,7 +89,9 @@ fn array(c: Option<PDH_HCOUNTER>, buf: &mut Vec<u64>, out: Option<&mut Vec<(Stri
     let mut out = out;
     for i in 0..count as usize {
         let it = unsafe { &*ptr.add(i) };
-        if it.FmtValue.CStatus != PDH_CSTATUS_VALID_DATA && it.FmtValue.CStatus != PDH_CSTATUS_NEW_DATA {
+        if it.FmtValue.CStatus != PDH_CSTATUS_VALID_DATA
+            && it.FmtValue.CStatus != PDH_CSTATUS_NEW_DATA
+        {
             continue;
         }
         let v = unsafe { it.FmtValue.Anonymous.doubleValue };
@@ -119,7 +123,10 @@ impl Native {
             cpu_total: add(q, "\\Processor Information(_Total)\\% Processor Utility"),
             cpu_inst: add(q, "\\Processor Information(*)\\% Processor Utility"),
             cpu_freq: add(q, "\\Processor Information(_Total)\\Processor Frequency"),
-            cpu_perf: add(q, "\\Processor Information(_Total)\\% Processor Performance"),
+            cpu_perf: add(
+                q,
+                "\\Processor Information(_Total)\\% Processor Performance",
+            ),
             disk_r: add(q, "\\PhysicalDisk(*)\\Disk Read Bytes/sec"),
             disk_w: add(q, "\\PhysicalDisk(*)\\Disk Write Bytes/sec"),
             disk_idle: add(q, "\\PhysicalDisk(*)\\% Idle Time"),
@@ -137,7 +144,10 @@ impl Native {
             vols: Vec::new(),
             tick: 0,
             gpu_vram_total: g.first().and_then(|g| g.vram).map(|v| v as f32),
-            gpu_name: g.first().map(|g| g.name.clone()).unwrap_or_else(|| "GPU".into()),
+            gpu_name: g
+                .first()
+                .map(|g| g.name.clone())
+                .unwrap_or_else(|| "GPU".into()),
         };
         unsafe {
             PdhCollectQueryData(q); // prime rate counters
@@ -154,7 +164,9 @@ impl Native {
             }
             let letter = (b'A' + i as u8) as char;
             let root = HSTRING::from(format!("{letter}:\\"));
-            if unsafe { GetDriveTypeW(&root) } != windows::Win32::System::WindowsProgramming::DRIVE_FIXED {
+            if unsafe { GetDriveTypeW(&root) }
+                != windows::Win32::System::WindowsProgramming::DRIVE_FIXED
+            {
                 continue;
             }
             self.vols.push(Vol {
@@ -180,9 +192,22 @@ impl Drop for Native {
 
 fn is_virtual_nic(name: &str) -> bool {
     let l = name.to_ascii_lowercase();
-    ["isatap", "teredo", "loopback", "pseudo", "vethernet", "hyper-v", "virtual", "vmware", "virtualbox", "tap-", "wan miniport", "6to4"]
-        .iter()
-        .any(|k| l.contains(k))
+    [
+        "isatap",
+        "teredo",
+        "loopback",
+        "pseudo",
+        "vethernet",
+        "hyper-v",
+        "virtual",
+        "vmware",
+        "virtualbox",
+        "tap-",
+        "wan miniport",
+        "6to4",
+    ]
+    .iter()
+    .any(|k| l.contains(k))
 }
 
 impl Backend for Native {
@@ -195,10 +220,24 @@ impl Backend for Native {
 
         // ---- CPU ------------------------------------------------------------
         if let Some(v) = single(self.cpu_total) {
-            b.push_role(Role::CpuLoad, "native/cpu/load", "CPU", "Total load", Kind::Load, v.min(100.0) as f32);
+            b.push_role(
+                Role::CpuLoad,
+                "native/cpu/load",
+                "CPU",
+                "Total load",
+                Kind::Load,
+                v.min(100.0) as f32,
+            );
         }
         if let (Some(f), Some(p)) = (single(self.cpu_freq), single(self.cpu_perf)) {
-            b.push_role(Role::CpuClock, "native/cpu/clock", "CPU", "Effective clock", Kind::Clock, (f * p / 100.0) as f32);
+            b.push_role(
+                Role::CpuClock,
+                "native/cpu/clock",
+                "CPU",
+                "Effective clock",
+                Kind::Clock,
+                (f * p / 100.0) as f32,
+            );
         }
         self.names.clear();
         array(self.cpu_inst, &mut self.buf, Some(&mut self.names));
@@ -220,12 +259,36 @@ impl Backend for Native {
         }
 
         // ---- memory -----------------------------------------------------------
-        let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        let mut m = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
         if unsafe { GlobalMemoryStatusEx(&mut m) }.is_ok() {
             let used = (m.ullTotalPhys - m.ullAvailPhys) as f32;
-            b.push_role(Role::RamLoad, "native/ram/load", "Memory", "Load", Kind::Load, used / m.ullTotalPhys as f32 * 100.0);
-            b.push_role(Role::RamUsed, "native/ram/used", "Memory", "Used", Kind::Data, used);
-            b.push_role(Role::RamTotal, "native/ram/total", "Memory", "Total", Kind::Data, m.ullTotalPhys as f32);
+            b.push_role(
+                Role::RamLoad,
+                "native/ram/load",
+                "Memory",
+                "Load",
+                Kind::Load,
+                used / m.ullTotalPhys as f32 * 100.0,
+            );
+            b.push_role(
+                Role::RamUsed,
+                "native/ram/used",
+                "Memory",
+                "Used",
+                Kind::Data,
+                used,
+            );
+            b.push_role(
+                Role::RamTotal,
+                "native/ram/total",
+                "Memory",
+                "Total",
+                Kind::Data,
+                m.ullTotalPhys as f32,
+            );
             b.push(
                 "native/ram/avail",
                 "Memory",
@@ -234,8 +297,22 @@ impl Backend for Native {
                 m.ullAvailPhys as f32,
             );
             let cu = (m.ullTotalPageFile - m.ullAvailPageFile) as f32;
-            b.push_role(Role::CommitUsed, "native/commit/used", "Memory", "Committed", Kind::Data, cu);
-            b.push_role(Role::CommitLimit, "native/commit/limit", "Memory", "Commit limit", Kind::Data, m.ullTotalPageFile as f32);
+            b.push_role(
+                Role::CommitUsed,
+                "native/commit/used",
+                "Memory",
+                "Committed",
+                Kind::Data,
+                cu,
+            );
+            b.push_role(
+                Role::CommitLimit,
+                "native/commit/limit",
+                "Memory",
+                "Commit limit",
+                Kind::Data,
+                m.ullTotalPageFile as f32,
+            );
         }
 
         // ---- disks ------------------------------------------------------------
@@ -249,20 +326,67 @@ impl Backend for Native {
         array(self.disk_idle, &mut self.buf, Some(&mut idle));
         let mut max_active = 0.0f32;
         for (name, r) in &reads {
-            let w = writes.iter().find(|(n, _)| n == name).map(|x| x.1).unwrap_or(0.0);
-            let act = idle.iter().find(|(n, _)| n == name).map(|x| (100.0 - x.1).clamp(0.0, 100.0)).unwrap_or(0.0) as f32;
+            let w = writes
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|x| x.1)
+                .unwrap_or(0.0);
+            let act = idle
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|x| (100.0 - x.1).clamp(0.0, 100.0))
+                .unwrap_or(0.0) as f32;
             if name == "_Total" {
-                b.push_role(Role::DiskRead, "native/disk/total/read", "Disks", "Read", Kind::Throughput, *r as f32);
-                b.push_role(Role::DiskWrite, "native/disk/total/write", "Disks", "Write", Kind::Throughput, w as f32);
+                b.push_role(
+                    Role::DiskRead,
+                    "native/disk/total/read",
+                    "Disks",
+                    "Read",
+                    Kind::Throughput,
+                    *r as f32,
+                );
+                b.push_role(
+                    Role::DiskWrite,
+                    "native/disk/total/write",
+                    "Disks",
+                    "Write",
+                    Kind::Throughput,
+                    w as f32,
+                );
                 continue;
             }
             max_active = max_active.max(act);
             let group = format!("Disk {name}");
-            b.push(&format!("native/disk/{name}/read"), &group, "Read", Kind::Throughput, *r as f32);
-            b.push(&format!("native/disk/{name}/write"), &group, "Write", Kind::Throughput, w as f32);
-            b.push(&format!("native/disk/{name}/active"), &group, "Active time", Kind::Load, act);
+            b.push(
+                &format!("native/disk/{name}/read"),
+                &group,
+                "Read",
+                Kind::Throughput,
+                *r as f32,
+            );
+            b.push(
+                &format!("native/disk/{name}/write"),
+                &group,
+                "Write",
+                Kind::Throughput,
+                w as f32,
+            );
+            b.push(
+                &format!("native/disk/{name}/active"),
+                &group,
+                "Active time",
+                Kind::Load,
+                act,
+            );
         }
-        b.push_role(Role::DiskActive, "native/disk/active", "Disks", "Active time (busiest)", Kind::Load, max_active);
+        b.push_role(
+            Role::DiskActive,
+            "native/disk/active",
+            "Disks",
+            "Active time (busiest)",
+            Kind::Load,
+            max_active,
+        );
         self.names = reads;
         self.tmp = writes;
 
@@ -273,7 +397,10 @@ impl Backend for Native {
         if self.tick % 10 == 1 {
             for v in &mut self.vols {
                 let (mut free, mut total) = (0u64, 0u64);
-                if unsafe { GetDiskFreeSpaceExW(&v.root, Some(&mut free), Some(&mut total), None) }.is_ok() && total > 0 {
+                if unsafe { GetDiskFreeSpaceExW(&v.root, Some(&mut free), Some(&mut total), None) }
+                    .is_ok()
+                    && total > 0
+                {
                     v.used = (total - free) as f32;
                     v.total = total as f32;
                 }
@@ -282,7 +409,13 @@ impl Backend for Native {
         for v in &self.vols {
             if v.total > 0.0 {
                 let g = format!("Volume {}:", v.letter);
-                b.push(&v.id_pct, &g, "Used space", Kind::Load, v.used / v.total * 100.0);
+                b.push(
+                    &v.id_pct,
+                    &g,
+                    "Used space",
+                    Kind::Load,
+                    v.used / v.total * 100.0,
+                );
                 b.push(&v.id_used, &g, "Used", Kind::Data, v.used);
                 b.push(&v.id_total, &g, "Size", Kind::Data, v.total);
             }
@@ -298,29 +431,81 @@ impl Backend for Native {
             if is_virtual_nic(name) {
                 continue;
             }
-            let t = self.tmp.iter().find(|(n, _)| n == name).map(|x| x.1).unwrap_or(0.0);
+            let t = self
+                .tmp
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|x| x.1)
+                .unwrap_or(0.0);
             rx += r;
             tx += t;
             any = true;
-            b.push(&format!("native/net/{name}/down"), &format!("NIC {name}"), "Download", Kind::Throughput, *r as f32);
-            b.push(&format!("native/net/{name}/up"), &format!("NIC {name}"), "Upload", Kind::Throughput, t as f32);
+            b.push(
+                &format!("native/net/{name}/down"),
+                &format!("NIC {name}"),
+                "Download",
+                Kind::Throughput,
+                *r as f32,
+            );
+            b.push(
+                &format!("native/net/{name}/up"),
+                &format!("NIC {name}"),
+                "Upload",
+                Kind::Throughput,
+                t as f32,
+            );
         }
         if !any {
             rx = self.names.iter().map(|x| x.1).sum();
             tx = self.tmp.iter().map(|x| x.1).sum();
         }
-        b.push_role(Role::NetDown, "native/net/down", "Network", "Download", Kind::Throughput, rx as f32);
-        b.push_role(Role::NetUp, "native/net/up", "Network", "Upload", Kind::Throughput, tx as f32);
+        b.push_role(
+            Role::NetDown,
+            "native/net/down",
+            "Network",
+            "Download",
+            Kind::Throughput,
+            rx as f32,
+        );
+        b.push_role(
+            Role::NetUp,
+            "native/net/up",
+            "Network",
+            "Upload",
+            Kind::Throughput,
+            tx as f32,
+        );
 
         // ---- generic GPU (AMD / Intel / any WDDM GPU when NVML is absent) ------
         if self.gpu3d.is_some() {
             let u = array(self.gpu3d, &mut self.buf, None).min(100.0) as f32;
             let name = self.gpu_name.clone();
-            b.push_role(Role::GpuLoad, "native/gpu/load3d", &name, "3D load", Kind::Load, u);
+            b.push_role(
+                Role::GpuLoad,
+                "native/gpu/load3d",
+                &name,
+                "3D load",
+                Kind::Load,
+                u,
+            );
             let used = array(self.gpumem, &mut self.buf, None) as f32;
-            b.push_role(Role::GpuVramUsed, "native/gpu/vram/used", &name, "VRAM used", Kind::Data, used);
+            b.push_role(
+                Role::GpuVramUsed,
+                "native/gpu/vram/used",
+                &name,
+                "VRAM used",
+                Kind::Data,
+                used,
+            );
             if let Some(t) = self.gpu_vram_total {
-                b.push_role(Role::GpuVramTotal, "native/gpu/vram/total", &name, "VRAM total", Kind::Data, t);
+                b.push_role(
+                    Role::GpuVramTotal,
+                    "native/gpu/vram/total",
+                    &name,
+                    "VRAM total",
+                    Kind::Data,
+                    t,
+                );
             }
         }
 
@@ -330,18 +515,45 @@ impl Backend for Native {
         for (name, k) in &self.names {
             if *k > 200.0 && *k < 400.0 {
                 let short = name.rsplit('.').next().unwrap_or(name);
-                b.push(&format!("native/acpi/{name}"), "ACPI", &format!("Thermal zone {short}"), Kind::Temperature, (*k - 273.15) as f32);
+                b.push(
+                    &format!("native/acpi/{name}"),
+                    "ACPI",
+                    &format!("Thermal zone {short}"),
+                    Kind::Temperature,
+                    (*k - 273.15) as f32,
+                );
             }
         }
 
         // ---- system -------------------------------------------------------------
         let up = unsafe { GetTickCount64() } as f32 / 1000.0;
-        b.push_role(Role::Uptime, "native/uptime", "System", "Uptime", Kind::Duration, up);
+        b.push_role(
+            Role::Uptime,
+            "native/uptime",
+            "System",
+            "Uptime",
+            Kind::Duration,
+            up,
+        );
         if let Some(p) = single(self.procs) {
-            b.push_role(Role::Processes, "native/procs", "System", "Processes", Kind::Other, p as f32);
+            b.push_role(
+                Role::Processes,
+                "native/procs",
+                "System",
+                "Processes",
+                Kind::Other,
+                p as f32,
+            );
         }
         if let Some(t) = single(self.threads) {
-            b.push_role(Role::Threads, "native/threads", "System", "Threads", Kind::Other, t as f32);
+            b.push_role(
+                Role::Threads,
+                "native/threads",
+                "System",
+                "Threads",
+                Kind::Other,
+                t as f32,
+            );
         }
     }
 }

@@ -1,7 +1,11 @@
 //! Thin Win32 helpers (window visibility, registry, elevation, single instance).
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LocalFree, HLOCAL};
-use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HLOCAL, HWND, LocalFree,
+};
+use windows::Win32::Security::{
+    GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
+};
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::{CreateMutexW, GetCurrentProcess, OpenProcessToken};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -51,11 +55,7 @@ pub fn hide(h: isize) {
 }
 
 pub fn toggle(h: isize) {
-    if is_shown(h) {
-        hide(h)
-    } else {
-        show(h)
-    }
+    if is_shown(h) { hide(h) } else { show(h) }
 }
 
 /// Returns false if another instance is already running (and activates it).
@@ -109,7 +109,13 @@ pub fn current_user_sid() -> Option<String> {
         OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok).ok()?;
         let mut buf = vec![0u64; 64];
         let mut len = 0u32;
-        let r = GetTokenInformation(tok, TokenUser, Some(buf.as_mut_ptr() as *mut _), (buf.len() * 8) as u32, &mut len);
+        let r = GetTokenInformation(
+            tok,
+            TokenUser,
+            Some(buf.as_mut_ptr() as *mut _),
+            (buf.len() * 8) as u32,
+            &mut len,
+        );
         let _ = CloseHandle(tok);
         r.ok()?;
         let tu = &*(buf.as_ptr() as *const TOKEN_USER);
@@ -167,17 +173,6 @@ pub fn reg_u64(root: HKEY, sub: &str, name: &str) -> Option<u64> {
     }
 }
 
-pub fn reg_key_exists(root: HKEY, sub: &str) -> bool {
-    unsafe {
-        let mut k = HKEY::default();
-        let ok = RegOpenKeyExW(root, &HSTRING::from(sub), None, KEY_READ, &mut k).is_ok();
-        if ok {
-            let _ = RegCloseKey(k);
-        }
-        ok
-    }
-}
-
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
 pub fn autostart_enabled() -> bool {
@@ -187,7 +182,9 @@ pub fn autostart_enabled() -> bool {
 pub fn set_autostart(enable: bool) -> bool {
     unsafe {
         if enable {
-            let Ok(exe) = std::env::current_exe() else { return false };
+            let Ok(exe) = std::env::current_exe() else {
+                return false;
+            };
             let cmd = format!("\"{}\" --tray", exe.display());
             let w: Vec<u16> = cmd.encode_utf16().chain(Some(0)).collect();
             RegSetKeyValueW(
@@ -200,7 +197,11 @@ pub fn set_autostart(enable: bool) -> bool {
             )
             .is_ok()
         } else {
-            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(RUN_KEY), &HSTRING::from("Mapulse"));
+            let _ = RegDeleteKeyValueW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(RUN_KEY),
+                &HSTRING::from("Mapulse"),
+            );
             true
         }
     }
@@ -217,11 +218,9 @@ pub fn taskbar_is_light() -> bool {
         != 0
 }
 
-#[allow(dead_code)]
 pub struct LocalTime {
     pub hour: u16,
     pub minute: u16,
-    pub second: u16,
     pub day: u16,
     pub month: u16,
     pub year: u16,
@@ -233,7 +232,6 @@ pub fn local_time() -> LocalTime {
     LocalTime {
         hour: t.wHour,
         minute: t.wMinute,
-        second: t.wSecond,
         day: t.wDay,
         month: t.wMonth,
         year: t.wYear,
@@ -250,10 +248,19 @@ pub fn trim_working_set() {
 
 /// Private bytes of this process (for MAPULSE_PROFILE).
 pub fn private_bytes() -> usize {
-    use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+    use windows::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+    };
     unsafe {
-        let mut c = PROCESS_MEMORY_COUNTERS_EX { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
-        let _ = K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS, c.cb);
+        let mut c = PROCESS_MEMORY_COUNTERS_EX {
+            cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+            ..Default::default()
+        };
+        let _ = K32GetProcessMemoryInfo(
+            GetCurrentProcess(),
+            &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS,
+            c.cb,
+        );
         c.PrivateUsage
     }
 }
@@ -262,10 +269,18 @@ pub fn private_bytes() -> usize {
 pub fn prof(line: impl AsRef<str>) {
     use std::io::Write;
     static PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    if let Some(p) = PATH.get_or_init(|| std::env::var("MAPULSE_PROFILE").ok()) {
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
-            let _ = writeln!(f, "{} | private {:.1} MB", line.as_ref(), private_bytes() as f64 / 1048576.0);
-        }
+    if let Some(p) = PATH.get_or_init(|| std::env::var("MAPULSE_PROFILE").ok())
+        && let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(p)
+    {
+        let _ = writeln!(
+            f,
+            "{} | private {:.1} MB",
+            line.as_ref(),
+            private_bytes() as f64 / 1048576.0
+        );
     }
 }
 
@@ -274,14 +289,30 @@ pub fn prof(line: impl AsRef<str>) {
 /// off so nothing but our own pixels is visible (no-op on Windows 10).
 pub fn set_frameless(hwnd: isize, on: bool) {
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_DONOTROUND, DwmSetWindowAttribute};
+    use windows::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_DONOTROUND,
+        DwmSetWindowAttribute,
+    };
     const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
     const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
     let h = HWND(hwnd as *mut _);
-    let color: u32 = if on { DWMWA_COLOR_NONE } else { DWMWA_COLOR_DEFAULT };
-    let corner = if on { DWMWCP_DONOTROUND } else { DWMWCP_DEFAULT };
+    let color: u32 = if on {
+        DWMWA_COLOR_NONE
+    } else {
+        DWMWA_COLOR_DEFAULT
+    };
+    let corner = if on {
+        DWMWCP_DONOTROUND
+    } else {
+        DWMWCP_DEFAULT
+    };
     unsafe {
         let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &color as *const u32 as *const _, 4);
-        let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as *const _, 4);
+        let _ = DwmSetWindowAttribute(
+            h,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const _ as *const _,
+            4,
+        );
     }
 }

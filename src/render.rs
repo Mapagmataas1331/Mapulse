@@ -35,13 +35,27 @@ impl IRect {
         self.x1 <= self.x0 || self.y1 <= self.y0
     }
     fn intersect(&self, o: &IRect) -> IRect {
-        IRect { x0: self.x0.max(o.x0), y0: self.y0.max(o.y0), x1: self.x1.min(o.x1), y1: self.y1.min(o.y1) }
+        IRect {
+            x0: self.x0.max(o.x0),
+            y0: self.y0.max(o.y0),
+            x1: self.x1.min(o.x1),
+            y1: self.y1.min(o.y1),
+        }
     }
     fn union(&self, o: &IRect) -> IRect {
-        IRect { x0: self.x0.min(o.x0), y0: self.y0.min(o.y0), x1: self.x1.max(o.x1), y1: self.y1.max(o.y1) }
+        IRect {
+            x0: self.x0.min(o.x0),
+            y0: self.y0.min(o.y0),
+            x1: self.x1.max(o.x1),
+            y1: self.y1.max(o.y1),
+        }
     }
     fn area(&self) -> i64 {
-        if self.is_empty() { 0 } else { (self.x1 - self.x0) as i64 * (self.y1 - self.y0) as i64 }
+        if self.is_empty() {
+            0
+        } else {
+            (self.x1 - self.x0) as i64 * (self.y1 - self.y0) as i64
+        }
     }
     fn overlaps(&self, o: &IRect) -> bool {
         !self.intersect(o).is_empty()
@@ -88,10 +102,19 @@ impl Renderer {
             for delta in deltas {
                 let ImageData::Color(img) = &delta.image;
                 let [w, h] = img.size;
-                let linear = delta.options.magnification == TextureFilter::Linear && !matches!(id, TextureId::Managed(0));
+                let linear = delta.options.magnification == TextureFilter::Linear
+                    && !matches!(id, TextureId::Managed(0));
                 match delta.pos {
                     None => {
-                        self.tex.insert(*id, Tex { w, h, px: img.pixels.iter().map(|c| c.to_array()).collect(), linear });
+                        self.tex.insert(
+                            *id,
+                            Tex {
+                                w,
+                                h,
+                                px: img.pixels.iter().map(|c| c.to_array()).collect(),
+                                linear,
+                            },
+                        );
                     }
                     Some([x, y]) => {
                         if let Some(t) = self.tex.get_mut(id) {
@@ -125,8 +148,19 @@ impl Renderer {
     }
 
     /// Draw a frame. Returns the damaged rectangles that must be blitted.
-    pub fn render(&mut self, t: &mut Target, prims: &[ClippedPrimitive], ppp: f32, clear: [f32; 4]) -> Vec<IRect> {
-        let screen = IRect { x0: 0, y0: 0, x1: t.w, y1: t.h };
+    pub fn render(
+        &mut self,
+        t: &mut Target,
+        prims: &[ClippedPrimitive],
+        ppp: f32,
+        clear: [f32; 4],
+    ) -> Vec<IRect> {
+        let screen = IRect {
+            x0: 0,
+            y0: 0,
+            x1: t.w,
+            y1: t.h,
+        };
         let clear_px = pack(
             (clear[0] * 255.0).round() as u32,
             (clear[1] * 255.0).round() as u32,
@@ -142,7 +176,9 @@ impl Renderer {
         // bar moves; chunks of CHUNK triangles keep the damage to the bar.
         self.cur.clear();
         for p in prims {
-            let Primitive::Mesh(m) = &p.primitive else { continue };
+            let Primitive::Mesh(m) = &p.primitive else {
+                continue;
+            };
             if m.indices.is_empty() {
                 continue;
             }
@@ -154,9 +190,12 @@ impl Renderer {
                 clip.y0.hash(&mut h);
                 clip.x1.hash(&mut h);
                 clip.y1.hash(&mut h);
-                let (mut minx, mut miny, mut maxx, mut maxy) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                let (mut minx, mut miny, mut maxx, mut maxy) =
+                    (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
                 for &i in tris {
-                    let Some(v) = m.vertices.get(i as usize) else { continue };
+                    let Some(v) = m.vertices.get(i as usize) else {
+                        continue;
+                    };
                     h.write_u32(v.pos.x.to_bits());
                     h.write_u32(v.pos.y.to_bits());
                     h.write_u32(v.uv.x.to_bits());
@@ -173,7 +212,10 @@ impl Renderer {
                     x1: (maxx * ppp).ceil() as i32 + 1,
                     y1: (maxy * ppp).ceil() as i32 + 1,
                 };
-                self.cur.push(Prim { hash: h.finish(), bbox: bb.intersect(&clip) });
+                self.cur.push(Prim {
+                    hash: h.finish(),
+                    bbox: bb.intersect(&clip),
+                });
             }
         }
 
@@ -218,7 +260,9 @@ impl Renderer {
             }
             let mut ci = 0;
             for p in prims {
-                let Primitive::Mesh(m) = &p.primitive else { continue };
+                let Primitive::Mesh(m) = &p.primitive else {
+                    continue;
+                };
                 if m.indices.is_empty() {
                     continue;
                 }
@@ -231,7 +275,11 @@ impl Renderer {
                         continue;
                     }
                     for tri in tris.chunks_exact(3) {
-                        let v = [m.vertices[tri[0] as usize], m.vertices[tri[1] as usize], m.vertices[tri[2] as usize]];
+                        let v = [
+                            m.vertices[tri[0] as usize],
+                            m.vertices[tri[1] as usize],
+                            m.vertices[tri[2] as usize],
+                        ];
                         raster_tri(t, &clip, &v, ppp, tex);
                     }
                 }
@@ -364,7 +412,8 @@ fn raster_tri(t: &mut Target, clip: &IRect, v: &[Vertex; 3], ppp: f32, tex: Opti
     let xmax = p[0].0.max(p[1].0).max(p[2].0);
     let ys = ((ymin - 0.5).ceil() as i32).max(clip.y0);
     let ye = ((ymax - 0.5).ceil() as i32).min(clip.y1);
-    if ys >= ye || (xmax - 0.5).ceil() as i32 <= clip.x0 || ((xmin - 0.5).ceil() as i32) >= clip.x1 {
+    if ys >= ye || (xmax - 0.5).ceil() as i32 <= clip.x0 || ((xmin - 0.5).ceil() as i32) >= clip.x1
+    {
         return;
     }
 
@@ -375,7 +424,11 @@ fn raster_tri(t: &mut Target, clip: &IRect, v: &[Vertex; 3], ppp: f32, tex: Opti
         let dy = ((a2 - a0) * (p[1].0 - p[0].0) - (a1 - a0) * (p[2].0 - p[0].0)) * inv;
         (dx, dy)
     };
-    let c = [v[0].color.to_array(), v[1].color.to_array(), v[2].color.to_array()];
+    let c = [
+        v[0].color.to_array(),
+        v[1].color.to_array(),
+        v[2].color.to_array(),
+    ];
     let flat_color = c[0] == c[1] && c[1] == c[2];
     let flat_uv = v[0].uv == v[1].uv && v[1].uv == v[2].uv;
 
@@ -406,23 +459,31 @@ fn raster_tri(t: &mut Target, clip: &IRect, v: &[Vertex; 3], ppp: f32, tex: Opti
     } else {
         None
     };
-    if let Some((_, _, _, 0)) = solid {
-        if solid == Some((0, 0, 0, 0)) {
-            return;
-        }
+    if let Some((_, _, _, 0)) = solid
+        && solid == Some((0, 0, 0, 0))
+    {
+        return;
     }
 
     // sort by y for edge walking
     let mut s = [p[0], p[1], p[2]];
     s.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
     let edge_x = |a: (f32, f32), b: (f32, f32), y: f32| -> f32 {
-        if (b.1 - a.1).abs() < 1e-12 { a.0.min(b.0) } else { a.0 + (b.0 - a.0) * (y - a.1) / (b.1 - a.1) }
+        if (b.1 - a.1).abs() < 1e-12 {
+            a.0.min(b.0)
+        } else {
+            a.0 + (b.0 - a.0) * (y - a.1) / (b.1 - a.1)
+        }
     };
 
     for y in ys..ye {
         let yc = y as f32 + 0.5;
         let xa = edge_x(s[0], s[2], yc);
-        let xb = if yc < s[1].1 { edge_x(s[0], s[1], yc) } else { edge_x(s[1], s[2], yc) };
+        let xb = if yc < s[1].1 {
+            edge_x(s[0], s[1], yc)
+        } else {
+            edge_x(s[1], s[2], yc)
+        };
         let (xl, xr) = if xa < xb { (xa, xb) } else { (xb, xa) };
         let xs = ((xl - 0.5).ceil() as i32).max(clip.x0);
         let xe = ((xr - 0.5).ceil() as i32).min(clip.x1);
@@ -445,28 +506,31 @@ fn raster_tri(t: &mut Target, clip: &IRect, v: &[Vertex; 3], ppp: f32, tex: Opti
         }
         let fx = xs as f32 + 0.5 - p[0].0;
         let fy = yc - p[0].1;
-        if flat_color {
-            if let Some(tx) = textured.filter(|t| !t.linear) {
-                // text: constant color * nearest texel
-                let (cr, cg, cb, ca) = (c[0][0] as u32, c[0][1] as u32, c[0][2] as u32, c[0][3] as u32);
-                let mut u = v[0].uv.x + up.0 * fx + up.1 * fy;
-                let vv = v[0].uv.y + vp.0 * fx + vp.1 * fy;
-                let ty = ((vv * tx.h as f32) as isize).clamp(0, tx.h as isize - 1) as usize * tx.w;
-                let wmax = tx.w as isize - 1;
-                for d in span.iter_mut() {
-                    let tx_x = ((u * tx.w as f32) as isize).clamp(0, wmax) as usize;
-                    let tp = tx.px[ty + tx_x];
-                    u += up.0;
-                    // white premultiplied atlas: every channel scaled by its texel
-                    let m = |c: u32, t: u8| (c * t as u32 + 127) / 255;
-                    let a = m(ca, tp[3]);
-                    if a == 0 {
-                        continue;
-                    }
-                    blend(d, m(cr, tp[0]), m(cg, tp[1]), m(cb, tp[2]), a);
+        if flat_color && let Some(tx) = textured.filter(|t| !t.linear) {
+            // text: constant color * nearest texel
+            let (cr, cg, cb, ca) = (
+                c[0][0] as u32,
+                c[0][1] as u32,
+                c[0][2] as u32,
+                c[0][3] as u32,
+            );
+            let mut u = v[0].uv.x + up.0 * fx + up.1 * fy;
+            let vv = v[0].uv.y + vp.0 * fx + vp.1 * fy;
+            let ty = ((vv * tx.h as f32) as isize).clamp(0, tx.h as isize - 1) as usize * tx.w;
+            let wmax = tx.w as isize - 1;
+            for d in span.iter_mut() {
+                let tx_x = ((u * tx.w as f32) as isize).clamp(0, wmax) as usize;
+                let tp = tx.px[ty + tx_x];
+                u += up.0;
+                // white premultiplied atlas: every channel scaled by its texel
+                let m = |c: u32, t: u8| (c * t as u32 + 127) / 255;
+                let a = m(ca, tp[3]);
+                if a == 0 {
+                    continue;
                 }
-                continue;
+                blend(d, m(cr, tp[0]), m(cg, tp[1]), m(cb, tp[2]), a);
             }
+            continue;
         }
         let mut col = [0f32; 4];
         for k in 0..4 {
@@ -491,5 +555,4 @@ fn raster_tri(t: &mut Target, clip: &IRect, v: &[Vertex; 3], ppp: f32, tex: Opti
 }
 
 /// Unused-color helper so the type is referenced (keeps imports tidy).
-#[allow(dead_code)]
 fn _c(_: Color32) {}

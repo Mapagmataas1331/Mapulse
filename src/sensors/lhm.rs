@@ -23,18 +23,18 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
 use windows::Win32::System::Services::{
-    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS,
-    SERVICE_RUNNING, SERVICE_START, SERVICE_STATUS_PROCESS, SERVICE_STOPPED, StartServiceW,
+    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_MANAGER_CONNECT,
+    SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START,
+    SERVICE_STATUS_PROCESS, SERVICE_STOPPED, StartServiceW,
 };
 use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
-use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+use windows::Win32::UI::Shell::{
+    SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+};
 use windows::core::{HSTRING, PCWSTR, w};
 
-/// Must match `Program.Proto` in sensord/Program.cs. A service reporting an
-/// older version gets updated by re-running setup.
-#[allow(dead_code)]
-pub const PROTO: u32 = 3;
-/// Oldest service protocol this app still works with; only a lower version
+/// Protocol version handshake with sensord (`Program.Proto` in
+/// sensord/Program.cs, currently 3). Oldest service protocol this app still works with; only a lower version
 /// triggers the (UAC) service update. Newer service builds that only add
 /// optimisations keep PROTO_MIN so users aren't prompted for them.
 pub const PROTO_MIN: u32 = 3;
@@ -73,9 +73,12 @@ pub struct Lhm {
 
 pub fn helper_path() -> Option<PathBuf> {
     let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    [dir.join("mapulse-sensord.exe"), dir.join("sensord").join("mapulse-sensord.exe")]
-        .into_iter()
-        .find(|p| p.exists())
+    [
+        dir.join("mapulse-sensord.exe"),
+        dir.join("sensord").join("mapulse-sensord.exe"),
+    ]
+    .into_iter()
+    .find(|p| p.exists())
 }
 
 // ------------------------------------------------------------------ service
@@ -89,7 +92,10 @@ pub fn service_status() -> Option<(u32, u32)> {
         let svc = svc.ok()?;
         let mut st = SERVICE_STATUS_PROCESS::default();
         let mut need = 0u32;
-        let buf = std::slice::from_raw_parts_mut(&mut st as *mut _ as *mut u8, std::mem::size_of::<SERVICE_STATUS_PROCESS>());
+        let buf = std::slice::from_raw_parts_mut(
+            &mut st as *mut _ as *mut u8,
+            std::mem::size_of::<SERVICE_STATUS_PROCESS>(),
+        );
         let ok = QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, Some(buf), &mut need).is_ok();
         let _ = CloseServiceHandle(svc);
         ok.then_some((st.dwCurrentState.0, st.dwProcessId))
@@ -98,7 +104,8 @@ pub fn service_status() -> Option<(u32, u32)> {
 
 fn start_service() -> Result<(), String> {
     unsafe {
-        let scm = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT).map_err(|e| e.message())?;
+        let scm = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT)
+            .map_err(|e| e.message())?;
         let svc = OpenServiceW(scm, w!("MapulseSensord"), SERVICE_START);
         let _ = CloseServiceHandle(scm);
         let svc = svc.map_err(|e| e.message())?;
@@ -116,7 +123,9 @@ fn start_service() -> Result<(), String> {
 /// This is the one UAC prompt: it installs PawnIO if missing and registers the
 /// sensor service. Blocking: call from a worker thread.
 pub fn run_setup(uninstall: bool) -> Result<String, SetupError> {
-    let exe = helper_path().ok_or_else(|| SetupError::Failed("mapulse-sensord.exe is missing next to mapulse.exe".into()))?;
+    let exe = helper_path().ok_or_else(|| {
+        SetupError::Failed("mapulse-sensord.exe is missing next to mapulse.exe".into())
+    })?;
     let file = HSTRING::from(exe.as_os_str());
     let params = HSTRING::from(if uninstall { "--uninstall" } else { "--setup" });
     let mut sei = SHELLEXECUTEINFOW {
@@ -129,7 +138,11 @@ pub fn run_setup(uninstall: bool) -> Result<String, SetupError> {
         ..Default::default()
     };
     if let Err(e) = unsafe { ShellExecuteExW(&mut sei) } {
-        return Err(if e.code().0 as u32 == 0x8007_04C7 { SetupError::Declined } else { SetupError::Failed(e.message()) });
+        return Err(if e.code().0 as u32 == 0x8007_04C7 {
+            SetupError::Declined
+        } else {
+            SetupError::Failed(e.message())
+        });
     }
     if sei.hProcess.is_invalid() {
         return Err(SetupError::Failed("setup did not start".into()));
@@ -142,18 +155,39 @@ pub fn run_setup(uninstall: bool) -> Result<String, SetupError> {
         let _ = CloseHandle(sei.hProcess);
     }
     let log = || {
-        let p = std::env::var_os("ProgramFiles").map(PathBuf::from).unwrap_or_default().join(r"Mapulse\setup.log");
-        std::fs::read_to_string(p).ok().and_then(|s| s.lines().last().map(|l| l.to_string())).unwrap_or_default()
+        let p = std::env::var_os("ProgramFiles")
+            .map(PathBuf::from)
+            .unwrap_or_default()
+            .join(r"Mapulse\setup.log");
+        std::fs::read_to_string(p)
+            .ok()
+            .and_then(|s| s.lines().last().map(|l| l.to_string()))
+            .unwrap_or_default()
     };
     match code {
         0 if uninstall => Ok("Sensor service removed.".into()),
         0 => Ok("Sensor driver and service are ready.".into()),
-        3010 => Ok("Sensor driver installed. Windows asks for a restart before it can be used.".into()),
-        5 => Err(SetupError::Failed("setup needs administrator rights".into())),
-        20 => Err(SetupError::Failed(format!("couldn't download the PawnIO driver installer (offline?) {}", log()))),
-        21 => Err(SetupError::Failed("PawnIO installer failed its integrity check; nothing was installed".into())),
-        22 => Err(SetupError::Failed(format!("PawnIO driver installer failed. {}", log()))),
-        c => Err(SetupError::Failed(format!("setup failed (code {c}). {}", log()))),
+        3010 => {
+            Ok("Sensor driver installed. Windows asks for a restart before it can be used.".into())
+        }
+        5 => Err(SetupError::Failed(
+            "setup needs administrator rights".into(),
+        )),
+        20 => Err(SetupError::Failed(format!(
+            "couldn't download the PawnIO driver installer (offline?) {}",
+            log()
+        ))),
+        21 => Err(SetupError::Failed(
+            "PawnIO installer failed its integrity check; nothing was installed".into(),
+        )),
+        22 => Err(SetupError::Failed(format!(
+            "PawnIO driver installer failed. {}",
+            log()
+        ))),
+        c => Err(SetupError::Failed(format!(
+            "setup failed (code {c}). {}",
+            log()
+        ))),
     }
 }
 
@@ -210,7 +244,14 @@ impl Lhm {
         let sid = crate::win::current_user_sid().unwrap_or_default();
         let name = self.pipe_name.trim_start_matches(r"\\.\pipe\").to_string();
         let pid = std::process::id().to_string();
-        let mut args = vec!["--pipe", name.as_str(), "--parent", pid.as_str(), "--client-sid", sid.as_str()];
+        let mut args = vec![
+            "--pipe",
+            name.as_str(),
+            "--parent",
+            pid.as_str(),
+            "--client-sid",
+            sid.as_str(),
+        ];
         if self.gpu {
             args.push("--gpu");
         }
@@ -225,7 +266,11 @@ impl Lhm {
     }
 
     fn connect(&mut self) -> bool {
-        let Ok(f) = std::fs::OpenOptions::new().read(true).write(true).open(&self.pipe_name) else {
+        let Ok(f) = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&self.pipe_name)
+        else {
             return false;
         };
         if self.via == Via::Service {
@@ -264,7 +309,9 @@ impl Lhm {
                 break;
             }
             let mut it = l.split('\t');
-            let (Some(t), Some(id), Some(group), Some(name), Some(val)) = (it.next(), it.next(), it.next(), it.next(), it.next()) else {
+            let (Some(t), Some(id), Some(group), Some(name), Some(val)) =
+                (it.next(), it.next(), it.next(), it.next(), it.next())
+            else {
                 continue;
             };
             if t == "#" {
@@ -291,7 +338,10 @@ impl Lhm {
                 _ => Kind::Other,
             };
             // native counters already cover CPU/RAM loads; skip LHM duplicates
-            if kind == Kind::Load && (id.contains("cpu/") && id.contains("/load/") || id.starts_with("/ram/") || id.starts_with("/vram/"))
+            if kind == Kind::Load
+                && (id.contains("cpu/") && id.contains("/load/")
+                    || id.starts_with("/ram/")
+                    || id.starts_with("/vram/"))
                 || (kind == Kind::Data && (id.starts_with("/ram/") || id.starts_with("/vram/")))
             {
                 continue;
@@ -316,7 +366,10 @@ impl Lhm {
 
     fn alive(&mut self) -> bool {
         match self.via {
-            Via::Child => self.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))),
+            Via::Child => self
+                .child
+                .as_mut()
+                .is_some_and(|c| matches!(c.try_wait(), Ok(None))),
             Via::Service => service_status().is_some_and(|s| s.0 != SERVICE_STOPPED.0),
         }
     }
@@ -327,19 +380,42 @@ fn role_for(id: &str, name: &str, kind: Kind) -> Option<Role> {
     let gpu = id.starts_with("/gpu-");
     let lpc = id.starts_with("/lpc/");
     match kind {
-        Kind::Temperature if cpu && (name == "CPU Package" || name == "Core (Tctl/Tdie)" || name == "Core (Tctl)") => Some(Role::CpuTemp),
-        Kind::Power if cpu && name == "Package" || cpu && name == "CPU Package" => Some(Role::CpuPower),
+        Kind::Temperature
+            if cpu
+                && (name == "CPU Package"
+                    || name == "Core (Tctl/Tdie)"
+                    || name == "Core (Tctl)") =>
+        {
+            Some(Role::CpuTemp)
+        }
+        Kind::Power if cpu && name == "Package" || cpu && name == "CPU Package" => {
+            Some(Role::CpuPower)
+        }
         Kind::Temperature if gpu && name == "GPU Core" => Some(Role::GpuTemp),
         Kind::Temperature if gpu && name == "GPU Hot Spot" => Some(Role::GpuHotspot),
         Kind::Temperature if gpu && name == "GPU Memory Junction" => Some(Role::GpuMemTemp),
         Kind::Load if gpu && (name == "GPU Core" || name == "D3D 3D") => Some(Role::GpuLoad),
         Kind::Clock if gpu && name == "GPU Core" => Some(Role::GpuClock),
         Kind::Clock if gpu && name == "GPU Memory" => Some(Role::GpuMemClock),
-        Kind::Power if gpu && (name == "GPU Package" || name == "GPU Core" || name == "GPU Power") => Some(Role::GpuPower),
+        Kind::Power
+            if gpu && (name == "GPU Package" || name == "GPU Core" || name == "GPU Power") =>
+        {
+            Some(Role::GpuPower)
+        }
         Kind::Fan if gpu => Some(Role::GpuFanRpm),
-        Kind::Data if gpu && (name == "GPU Memory Used" || name == "D3D Dedicated Memory Used") => Some(Role::GpuVramUsed),
-        Kind::Data if gpu && (name == "GPU Memory Total" || name == "D3D Dedicated Memory Total") => Some(Role::GpuVramTotal),
-        Kind::Temperature if lpc && (name == "System" || name == "Motherboard" || name == "SYSTIN") => Some(Role::MbTemp),
+        Kind::Data if gpu && (name == "GPU Memory Used" || name == "D3D Dedicated Memory Used") => {
+            Some(Role::GpuVramUsed)
+        }
+        Kind::Data
+            if gpu && (name == "GPU Memory Total" || name == "D3D Dedicated Memory Total") =>
+        {
+            Some(Role::GpuVramTotal)
+        }
+        Kind::Temperature
+            if lpc && (name == "System" || name == "Motherboard" || name == "SYSTIN") =>
+        {
+            Some(Role::MbTemp)
+        }
         Kind::Fan if lpc && name.contains("CPU") => Some(Role::CpuFan),
         _ => None,
     }
@@ -389,11 +465,23 @@ impl Backend for Lhm {
         if let Err(e) = self.request(b) {
             self.pipe = None;
             // the service stops itself when idle (e.g. after sleep): reconnect once
-            self.st = if self.via == Via::Service { St::NotStarted } else { St::Failed(format!("helper disconnected: {e}")) };
+            self.st = if self.via == Via::Service {
+                St::NotStarted
+            } else {
+                St::Failed(format!("helper disconnected: {e}"))
+            };
             b.status(NAME, SourceState::Waiting, "reconnecting…");
             return;
         }
-        let mut detail = format!("{} readings via {}", self.count, if self.via == Via::Service { "Mapulse Sensor Service" } else { "helper" });
+        let mut detail = format!(
+            "{} readings via {}",
+            self.count,
+            if self.via == Via::Service {
+                "Mapulse Sensor Service"
+            } else {
+                "helper"
+            }
+        );
         if self.pawnio == Some(false) {
             detail.push_str(" · PawnIO driver missing: no CPU/board temps");
             b.setup_needed = Some("PawnIO driver missing");
@@ -412,10 +500,10 @@ impl Backend for Lhm {
 impl Drop for Lhm {
     fn drop(&mut self) {
         // Closing the pipe is enough: the service stops itself when idle.
-        if self.via == Via::Child {
-            if let Some(p) = self.pipe.as_mut() {
-                let _ = p.get_mut().write_all(b"Q\n");
-            }
+        if self.via == Via::Child
+            && let Some(p) = self.pipe.as_mut()
+        {
+            let _ = p.get_mut().write_all(b"Q\n");
         }
         self.pipe = None;
         if let Some(mut c) = self.child.take() {

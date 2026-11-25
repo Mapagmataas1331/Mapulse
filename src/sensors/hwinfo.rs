@@ -5,7 +5,9 @@
 
 use super::{Backend, Batch, Kind, Role, SourceState};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
-use windows::Win32::System::Memory::{FILE_MAP_READ, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile};
+use windows::Win32::System::Memory::{
+    FILE_MAP_READ, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile,
+};
 use windows::core::HSTRING;
 
 const NAME: &str = "Global\\HWiNFO_SENS_SM2";
@@ -55,7 +57,12 @@ impl HwInfo {
                 let _ = CloseHandle(h);
                 return None;
             }
-            let s = Self { h, view, sensors: Vec::new(), ids: Vec::new() };
+            let s = Self {
+                h,
+                view,
+                sensors: Vec::new(),
+                ids: Vec::new(),
+            };
             if rd_u32(s.base(), 0) != SIG {
                 return None;
             }
@@ -83,15 +90,30 @@ fn role_for(group: &str, label: &str, kind: Kind) -> Option<Role> {
     let is_cpu = g.starts_with("cpu [#0]") || g.contains("cpu [#0]") || g.contains("enhanced");
     let is_gpu = g.starts_with("gpu [#0]");
     match kind {
-        Kind::Temperature if is_cpu && (l == "cpu package" || l.starts_with("cpu (tctl/tdie)") || l == "core max") => Some(Role::CpuTemp),
+        Kind::Temperature
+            if is_cpu
+                && (l == "cpu package" || l.starts_with("cpu (tctl/tdie)") || l == "core max") =>
+        {
+            Some(Role::CpuTemp)
+        }
         Kind::Temperature if is_gpu && l == "gpu temperature" => Some(Role::GpuTemp),
         Kind::Temperature if is_gpu && l.contains("hot spot") => Some(Role::GpuHotspot),
         Kind::Temperature if is_gpu && l.contains("memory junction") => Some(Role::GpuMemTemp),
-        Kind::Temperature if (l == "motherboard" || l == "system" || l == "systin") && !is_cpu && !is_gpu => Some(Role::MbTemp),
+        Kind::Temperature
+            if (l == "motherboard" || l == "system" || l == "systin") && !is_cpu && !is_gpu =>
+        {
+            Some(Role::MbTemp)
+        }
         Kind::Power if is_cpu && l == "cpu package power" => Some(Role::CpuPower),
-        Kind::Power if is_gpu && (l == "gpu power" || l == "total board power (tbp)" || l == "gpu ppt") => Some(Role::GpuPower),
+        Kind::Power
+            if is_gpu && (l == "gpu power" || l == "total board power (tbp)" || l == "gpu ppt") =>
+        {
+            Some(Role::GpuPower)
+        }
         Kind::Load if l == "total cpu usage" => Some(Role::CpuLoad),
-        Kind::Load if is_gpu && (l == "gpu core load" || l == "gpu utilization") => Some(Role::GpuLoad),
+        Kind::Load if is_gpu && (l == "gpu core load" || l == "gpu utilization") => {
+            Some(Role::GpuLoad)
+        }
         Kind::Clock if is_gpu && l == "gpu clock" => Some(Role::GpuClock),
         Kind::Clock if is_gpu && l == "gpu memory clock" => Some(Role::GpuMemClock),
         Kind::Fan if is_gpu => Some(Role::GpuFanRpm),
@@ -105,7 +127,11 @@ impl Backend for HwInfo {
         let p = self.base();
         let sig = rd_u32(p, 0);
         if sig != SIG {
-            let why = if sig == SIG_DEAD { "HWiNFO closed" } else { "bad signature" };
+            let why = if sig == SIG_DEAD {
+                "HWiNFO closed"
+            } else {
+                "bad signature"
+            };
             b.status("HWiNFO", SourceState::Unavailable, why);
             return;
         }
@@ -126,11 +152,19 @@ impl Backend for HwInfo {
                 let id = rd_u32(e, 0);
                 let inst = rd_u32(e, 4);
                 let user = rd_str(e, 8 + 128, 128);
-                let name = if user.is_empty() { rd_str(e, 8, 128) } else { user };
+                let name = if user.is_empty() {
+                    rd_str(e, 8, 128)
+                } else {
+                    user
+                };
                 self.sensors.push((format!("hwi/{id:x}.{inst:x}"), name));
             }
         }
-        b.status("HWiNFO", SourceState::Active, format!("{s_num} sensors, {r_num} readings"));
+        b.status(
+            "HWiNFO",
+            SourceState::Active,
+            format!("{s_num} sensors, {r_num} readings"),
+        );
         if self.ids.len() < r_num {
             self.ids.resize(r_num, String::new());
         }
@@ -139,9 +173,15 @@ impl Backend for HwInfo {
             let ty = rd_u32(e, 0);
             let si = rd_u32(e, 4) as usize;
             let rid = rd_u32(e, 8);
-            let Some((sp, group)) = self.sensors.get(si) else { continue };
+            let Some((sp, group)) = self.sensors.get(si) else {
+                continue;
+            };
             let user = rd_str(e, 12 + 128, 128);
-            let label = if user.is_empty() { rd_str(e, 12, 128) } else { user };
+            let label = if user.is_empty() {
+                rd_str(e, 12, 128)
+            } else {
+                user
+            };
             let unit = rd_str(e, 268, 16);
             let mut v = rd_f64(e, 284) as f32;
             let kind = match ty {
@@ -177,7 +217,7 @@ impl Backend for HwInfo {
                     Kind::Throughput
                 }
                 (Kind::Load, u) if u != "%" => Kind::Other,
-                (Kind::Fan, u) if u == "%" => Kind::Control,
+                (Kind::Fan, "%") => Kind::Control,
                 (k, _) => k,
             };
             let id = &mut self.ids[i];
@@ -189,7 +229,9 @@ impl Backend for HwInfo {
             } else {
                 b.push(id, group, &label, kind, v);
             }
-            if v.is_finite() && let Some(r) = role_for(group, &label, kind) {
+            if v.is_finite()
+                && let Some(r) = role_for(group, &label, kind)
+            {
                 b.role_last(r);
             }
         }
@@ -201,7 +243,11 @@ pub struct Missing(pub bool);
 impl Backend for Missing {
     fn poll(&mut self, b: &mut Batch) {
         if self.0 {
-            b.status("HWiNFO", SourceState::Unavailable, "not running / shared memory off");
+            b.status(
+                "HWiNFO",
+                SourceState::Unavailable,
+                "not running / shared memory off",
+            );
         } else {
             b.status("HWiNFO", SourceState::Off, "disabled");
         }

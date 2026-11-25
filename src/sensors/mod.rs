@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 pub const HIST: usize = 120;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
 pub enum Kind {
     Temperature,
     Fan,
@@ -37,27 +37,8 @@ pub enum Kind {
     /// seconds
     Duration,
     /// free-form unit (see Sensor::unit)
+    #[default]
     Other,
-}
-
-#[allow(dead_code)]
-impl Kind {
-    pub fn label(self) -> &'static str {
-        match self {
-            Kind::Temperature => "Temperature",
-            Kind::Fan => "Fan",
-            Kind::Load => "Load",
-            Kind::Clock => "Clock",
-            Kind::Power => "Power",
-            Kind::Voltage => "Voltage",
-            Kind::Current => "Current",
-            Kind::Data => "Data",
-            Kind::Throughput => "Throughput",
-            Kind::Control => "Fan control",
-            Kind::Duration => "Time",
-            Kind::Other => "Other",
-        }
-    }
 }
 
 /// Well known, source independent metrics. Tiles use these so the default
@@ -133,11 +114,7 @@ pub const ROLES: &[(Role, &str)] = &[
 ];
 pub const ROLE_COUNT: usize = 31;
 
-#[allow(dead_code)]
 impl Role {
-    pub fn key(self) -> &'static str {
-        ROLES[self as usize].1
-    }
     pub fn from_key(s: &str) -> Option<Role> {
         ROLES.iter().find(|(_, k)| *k == s).map(|(r, _)| *r)
     }
@@ -153,7 +130,11 @@ pub struct History {
 
 impl Default for History {
     fn default() -> Self {
-        Self { buf: [0.0; HIST], head: 0, len: 0 }
+        Self {
+            buf: [0.0; HIST],
+            head: 0,
+            len: 0,
+        }
     }
 }
 
@@ -213,16 +194,13 @@ pub fn test_sensor(id: &str, group: &str, name: &str, kind: Kind) -> Sensor {
     }
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Default)]
 pub struct Info {
     pub cpu_name: String,
     pub gpu_name: String,
     pub os: String,
     pub host: String,
-    pub logical_cpus: u32,
     pub elevated: bool,
-    pub pawnio_installed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -262,7 +240,10 @@ impl Store {
         if let Some(r) = key.strip_prefix('@') {
             return Role::from_key(r).and_then(|r| self.role(r));
         }
-        self.index.get(key).map(|&i| &self.sensors[i]).filter(|s| s.fresh)
+        self.index
+            .get(key)
+            .map(|&i| &self.sensors[i])
+            .filter(|s| s.fresh)
     }
     pub fn role(&self, r: Role) -> Option<&Sensor> {
         self.roles[r as usize].map(|i| &self.sensors[i])
@@ -343,7 +324,11 @@ impl Store {
         if self.glide >= 1.0 {
             return false;
         }
-        self.glide = if dur <= 0.0 { 1.0 } else { (self.glide + dt.clamp(0.0, 0.25) / dur).min(1.0) };
+        self.glide = if dur <= 0.0 {
+            1.0
+        } else {
+            (self.glide + dt.clamp(0.0, 0.25) / dur).min(1.0)
+        };
         let t = self.glide;
         let e = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t); // ease-out cubic
         let mut moving = false;
@@ -368,12 +353,6 @@ struct Item {
     unit: String,
     kind: Kind,
     value: f32,
-}
-
-impl Default for Kind {
-    fn default() -> Self {
-        Kind::Other
-    }
 }
 
 /// Reusable collection buffer that backends write into.
@@ -420,7 +399,15 @@ impl Batch {
     }
 
     /// Push and claim a role (first claimer in backend order wins).
-    pub fn push_role(&mut self, role: Role, id: &str, group: &str, name: &str, kind: Kind, value: f32) {
+    pub fn push_role(
+        &mut self,
+        role: Role,
+        id: &str,
+        group: &str,
+        name: &str,
+        kind: Kind,
+        value: f32,
+    ) {
         let i = self.push(id, group, name, kind, value);
         if i != usize::MAX {
             self.roles.push((role, i));
@@ -435,7 +422,11 @@ impl Batch {
     }
 
     pub fn status(&mut self, name: &'static str, state: SourceState, detail: impl Into<String>) {
-        self.sources.push(SourceStatus { name, state, detail: detail.into() });
+        self.sources.push(SourceStatus {
+            name,
+            state,
+            detail: detail.into(),
+        });
     }
 }
 
@@ -485,7 +476,13 @@ pub struct Sampler {
 impl Sampler {
     pub fn spawn(ctx: egui::Context, interval: Duration, opts: SourceOpts) -> Self {
         let sh = Arc::new(Shared {
-            ctl: Mutex::new(Ctl { active: false, quit: false, interval, opts, opts_dirty: true }),
+            ctl: Mutex::new(Ctl {
+                active: false,
+                quit: false,
+                interval,
+                opts,
+                opts_dirty: true,
+            }),
             cv: Condvar::new(),
             store: Mutex::new(Store::default()),
         });
@@ -541,14 +538,24 @@ struct Backends {
 
 fn build(opts: &SourceOpts, info: &Info) -> Backends {
     let mut list: Vec<Box<dyn Backend>> = Vec::new();
-    let hw = if opts.hwinfo { hwinfo::HwInfo::open() } else { None };
+    let hw = if opts.hwinfo {
+        hwinfo::HwInfo::open()
+    } else {
+        None
+    };
     let using_hwinfo = hw.is_some();
     crate::win::prof("hwinfo probed");
-    let nv = if opts.nvml && !using_hwinfo { nvml::Nv::new() } else { None };
+    let nv = if opts.nvml && !using_hwinfo {
+        nvml::Nv::new()
+    } else {
+        None
+    };
     crate::win::prof("nvml init");
     let have_nv = nv.is_some();
     // Cheap native counters always run first (loads, memory, disks, network).
-    list.push(Box::new(native::Native::new(opts.gpu_counters && !have_nv && !using_hwinfo)));
+    list.push(Box::new(native::Native::new(
+        opts.gpu_counters && !have_nv && !using_hwinfo,
+    )));
     crate::win::prof("pdh init");
     if let Some(nv) = nv {
         list.push(Box::new(nv));
@@ -559,7 +566,12 @@ fn build(opts: &SourceOpts, info: &Info) -> Backends {
         Some(h) => list.push(Box::new(h)),
         None => list.push(Box::new(hwinfo::Missing(opts.hwinfo))),
     }
-    list.push(Box::new(lhm::Lhm::new(opts.lhm, using_hwinfo, have_nv, info.elevated)));
+    list.push(Box::new(lhm::Lhm::new(
+        opts.lhm,
+        using_hwinfo,
+        have_nv,
+        info.elevated,
+    )));
     if opts.sim_pump {
         list.push(Box::new(sim::Sim::new()));
     }
@@ -595,7 +607,7 @@ fn run(sh: Arc<Shared>, ctx: egui::Context) {
         // Re-check every ~15 polls whether HWiNFO shared memory appeared/vanished.
         probe += 1;
         let mut need = rebuild || backends.is_none();
-        if !need && opts.hwinfo && probe % 15 == 0 {
+        if !need && opts.hwinfo && probe.is_multiple_of(15) {
             let present = hwinfo::HwInfo::available();
             if backends.as_ref().is_some_and(|b| b.using_hwinfo != present) {
                 need = true;

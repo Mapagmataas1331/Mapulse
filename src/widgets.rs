@@ -20,11 +20,17 @@ fn arc(c: Pos2, r: f32, a0: f32, a1: f32) -> Vec<Pos2> {
 pub fn ring(p: &Painter, c: Pos2, r: f32, thick: f32, frac: f32, color: Color32, track: Color32) {
     let start = 0.75 * PI;
     let sweep = 1.5 * PI;
-    p.add(PathShape::line(arc(c, r, start, start + sweep), Stroke::new(thick, track)));
+    p.add(PathShape::line(
+        arc(c, r, start, start + sweep),
+        Stroke::new(thick, track),
+    ));
     let f = frac.clamp(0.0, 1.0);
     if f > 0.003 {
         let end = start + sweep * f;
-        p.add(PathShape::line(arc(c, r, start, end), Stroke::new(thick, color)));
+        p.add(PathShape::line(
+            arc(c, r, start, end),
+            Stroke::new(thick, color),
+        ));
         // round caps
         p.circle_filled(c + Vec2::angled(start) * r, thick * 0.5, color);
         p.circle_filled(c + Vec2::angled(end) * r, thick * 0.5, color);
@@ -60,21 +66,38 @@ pub fn sparkline(p: &Painter, rect: Rect, h: &History, max: f32, color: Color32)
     if n < 2 || rect.width() < 4.0 {
         return;
     }
-    let max = if max > 0.0 { max } else { h.max().max(1e-6) * 1.15 };
+    let max = if max > 0.0 {
+        max
+    } else {
+        h.max().max(1e-6) * 1.15
+    };
     let cap = crate::sensors::HIST;
     let dx = rect.width() / (cap - 1) as f32;
     let x0 = rect.right() - dx * (n - 1) as f32;
     let pts: Vec<Pos2> = h
         .iter()
         .enumerate()
-        .map(|(i, v)| pos2(x0 + dx * i as f32, rect.bottom() - (v / max).clamp(0.0, 1.0) * rect.height()))
+        .map(|(i, v)| {
+            pos2(
+                x0 + dx * i as f32,
+                rect.bottom() - (v / max).clamp(0.0, 1.0) * rect.height(),
+            )
+        })
         .collect();
     let mut mesh = Mesh::default();
     let top = color.gamma_multiply(0.38);
     let bot = color.gamma_multiply(0.0);
     for (i, pt) in pts.iter().enumerate() {
-        mesh.vertices.push(Vertex { pos: *pt, uv: WHITE_UV, color: top });
-        mesh.vertices.push(Vertex { pos: pos2(pt.x, rect.bottom()), uv: WHITE_UV, color: bot });
+        mesh.vertices.push(Vertex {
+            pos: *pt,
+            uv: WHITE_UV,
+            color: top,
+        });
+        mesh.vertices.push(Vertex {
+            pos: pos2(pt.x, rect.bottom()),
+            uv: WHITE_UV,
+            color: bot,
+        });
         if i > 0 {
             let b = (i as u32 - 1) * 2;
             mesh.add_triangle(b, b + 1, b + 2);
@@ -112,11 +135,22 @@ pub fn fan(p: &Painter, c: Pos2, r: f32, angle: f32, color: Color32, ring_color:
 /// Water-pump icon: a volute housing with a tangential outlet, a curved-vane
 /// impeller turning at `angle`, and (when big enough) coolant drops carried
 /// around the housing, so the flow visibly speeds up with the pump.
-pub fn pump(p: &Painter, c: Pos2, r: f32, angle: f32, color: Color32, ring_color: Color32, water: Color32) {
+pub fn pump(
+    p: &Painter,
+    c: Pos2,
+    r: f32,
+    angle: f32,
+    color: Color32,
+    ring_color: Color32,
+    water: Color32,
+) {
     let w = (r * 0.09).max(1.0);
     // outlet: a short pipe leaving the housing tangentially at the top
     let o0 = c + vec2(0.0, -r);
-    p.line_segment([o0, o0 + vec2(r * 0.62, 0.0)], Stroke::new((r * 0.24).max(2.0), ring_color));
+    p.line_segment(
+        [o0, o0 + vec2(r * 0.62, 0.0)],
+        Stroke::new((r * 0.24).max(2.0), ring_color),
+    );
     p.circle_stroke(c, r, Stroke::new(w, ring_color));
     // impeller: backward-curved vanes
     let vanes = 6;
@@ -149,13 +183,24 @@ pub fn pump(p: &Painter, c: Pos2, r: f32, angle: f32, color: Color32, ring_color
 /// Radiator fan icon: a fan inside a square radiator frame.
 pub fn radiator(p: &Painter, c: Pos2, r: f32, angle: f32, color: Color32, ring_color: Color32) {
     let rect = Rect::from_center_size(c, Vec2::splat(r * 2.0));
-    p.rect_stroke(rect, (r * 0.22) as u8, Stroke::new((r * 0.08).max(1.0), ring_color), egui::StrokeKind::Inside);
+    p.rect_stroke(
+        rect,
+        (r * 0.22) as u8,
+        Stroke::new((r * 0.08).max(1.0), ring_color),
+        egui::StrokeKind::Inside,
+    );
     // fin ticks along the top and bottom edges
     let n = 5;
     for i in 1..n {
         let x = rect.left() + rect.width() * i as f32 / n as f32;
-        for (y0, y1) in [(rect.top(), rect.top() + r * 0.14), (rect.bottom() - r * 0.14, rect.bottom())] {
-            p.line_segment([pos2(x, y0), pos2(x, y1)], Stroke::new((r * 0.05).max(0.8), ring_color));
+        for (y0, y1) in [
+            (rect.top(), rect.top() + r * 0.14),
+            (rect.bottom() - r * 0.14, rect.bottom()),
+        ] {
+            p.line_segment(
+                [pos2(x, y0), pos2(x, y1)],
+                Stroke::new((r * 0.05).max(0.8), ring_color),
+            );
         }
     }
     fan(p, c, r * 0.76, angle, color, Color32::TRANSPARENT);
@@ -178,12 +223,23 @@ pub fn icon_pencil(p: &Painter, c: Pos2, s: f32, color: Color32) {
     let base = c - d * s * 0.45;
     let top = c + d * s * 1.0;
     // body
-    p.add(Shape::convex_polygon(vec![base + n * w, top + n * w, top - n * w, base - n * w], color, Stroke::NONE));
+    p.add(Shape::convex_polygon(
+        vec![base + n * w, top + n * w, top - n * w, base - n * w],
+        color,
+        Stroke::NONE,
+    ));
     // tip
-    p.add(Shape::convex_polygon(vec![base + n * w, base - n * w, tip], color, Stroke::NONE));
+    p.add(Shape::convex_polygon(
+        vec![base + n * w, base - n * w, tip],
+        color,
+        Stroke::NONE,
+    ));
     // eraser band
     let band = top - d * s * 0.32;
-    p.line_segment([band + n * w * 1.1, band - n * w * 1.1], Stroke::new((s * 0.14).max(1.0), Color32::from_black_alpha(200)));
+    p.line_segment(
+        [band + n * w * 1.1, band - n * w * 1.1],
+        Stroke::new((s * 0.14).max(1.0), Color32::from_black_alpha(200)),
+    );
 }
 
 /// Filled status dot that sits on the text baseline of a row.
@@ -194,7 +250,15 @@ pub fn status_dot(ui: &mut egui::Ui, color: Color32) {
 }
 
 /// Paints text clipped to `max_w` by eliding with "…".
-pub fn text_fit(p: &Painter, pos: Pos2, anchor: egui::Align2, text: &str, font: egui::FontId, color: Color32, max_w: f32) -> Rect {
+pub fn text_fit(
+    p: &Painter,
+    pos: Pos2,
+    anchor: egui::Align2,
+    text: &str,
+    font: egui::FontId,
+    color: Color32,
+    max_w: f32,
+) -> Rect {
     let g = p.layout_no_wrap(text.to_owned(), font.clone(), color);
     if g.size().x <= max_w || text.chars().count() < 3 {
         let rect = anchor.anchor_size(pos, g.size());

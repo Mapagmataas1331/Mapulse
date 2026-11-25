@@ -12,8 +12,9 @@ use egui::{ViewportId, ViewportInfo};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HBITMAP, HDC,
-    HGDIOBJ, ReleaseDC, SRCCOPY, SelectObject,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HBITMAP, HDC, HGDIOBJ, ReleaseDC, SRCCOPY,
+    SelectObject,
 };
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -54,7 +55,14 @@ impl Surface {
             let mut bits = std::ptr::null_mut();
             let bmp = CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
             let old = SelectObject(dc, bmp.into());
-            Some(Self { dc, bmp, old, bits: bits as *mut u32, w, h })
+            Some(Self {
+                dc,
+                bmp,
+                old,
+                bits: bits as *mut u32,
+                w,
+                h,
+            })
         }
     }
     fn pixels(&mut self) -> &mut [u32] {
@@ -64,7 +72,17 @@ impl Surface {
         unsafe {
             let wdc = GetDC(Some(hwnd));
             for r in rects {
-                let _ = BitBlt(wdc, r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, Some(self.dc), r.x0, r.y0, SRCCOPY);
+                let _ = BitBlt(
+                    wdc,
+                    r.x0,
+                    r.y0,
+                    r.x1 - r.x0,
+                    r.y1 - r.y0,
+                    Some(self.dc),
+                    r.x0,
+                    r.y0,
+                    SRCCOPY,
+                );
             }
             ReleaseDC(Some(hwnd), wdc);
         }
@@ -108,11 +126,15 @@ struct Shell {
 }
 
 pub fn run(opts: Options, ctx: egui::Context, make: MakeApp) {
-    let el = EventLoop::<UserEvent>::with_user_event().build().expect("event loop");
+    let el = EventLoop::<UserEvent>::with_user_event()
+        .build()
+        .expect("event loop");
     let proxy = el.create_proxy();
     let p2 = proxy.clone();
     ctx.set_request_repaint_callback(move |info| {
-        let when = Instant::now().checked_add(info.delay).unwrap_or_else(|| Instant::now() + Duration::from_secs(86400));
+        let when = Instant::now()
+            .checked_add(info.delay)
+            .unwrap_or_else(|| Instant::now() + Duration::from_secs(86400));
         let _ = p2.send_event(UserEvent::Repaint(when));
     });
     let show = opts.show;
@@ -139,7 +161,11 @@ pub fn run(opts: Options, ctx: egui::Context, make: MakeApp) {
 
 impl Shell {
     fn frame(&mut self) {
-        let (Some(window), Some(state), Some(app)) = (self.window.as_ref(), self.state.as_mut(), self.app.as_mut()) else { return };
+        let (Some(window), Some(state), Some(app)) =
+            (self.window.as_ref(), self.state.as_mut(), self.app.as_mut())
+        else {
+            return;
+        };
         egui_winit::update_viewport_info(&mut self.info, &self.ctx, window, false);
         let mut raw = state.take_egui_input(window);
         raw.time = Some(self.start.elapsed().as_secs_f64());
@@ -158,9 +184,19 @@ impl Shell {
             // hidden: tick the app logic only (tray actions, visibility state)
             let out = self.ctx.run_logic(&raw, |ctx| app.logic(ctx));
             let mut actions = Vec::new();
-            let cmds = out.viewport_commands.get(&ViewportId::ROOT).cloned().unwrap_or_default();
+            let cmds = out
+                .viewport_commands
+                .get(&ViewportId::ROOT)
+                .cloned()
+                .unwrap_or_default();
             let cancel = cmds.contains(&egui::ViewportCommand::CancelClose);
-            egui_winit::process_viewport_commands(&self.ctx, &mut self.info, cmds, window, &mut actions);
+            egui_winit::process_viewport_commands(
+                &self.ctx,
+                &mut self.info,
+                cmds,
+                window,
+                &mut actions,
+            );
             if close_requested && !cancel {
                 app.quit();
             }
@@ -170,10 +206,20 @@ impl Shell {
         };
         let t_ui = t0.elapsed();
         state.handle_platform_output(window, full.platform_output);
-        let cmds = full.viewport_output.get(&ViewportId::ROOT).map(|v| v.commands.clone()).unwrap_or_default();
+        let cmds = full
+            .viewport_output
+            .get(&ViewportId::ROOT)
+            .map(|v| v.commands.clone())
+            .unwrap_or_default();
         let cancel = cmds.contains(&egui::ViewportCommand::CancelClose);
         let mut actions = Vec::new();
-        egui_winit::process_viewport_commands(&self.ctx, &mut self.info, cmds, window, &mut actions);
+        egui_winit::process_viewport_commands(
+            &self.ctx,
+            &mut self.info,
+            cmds,
+            window,
+            &mut actions,
+        );
         if close_requested && !cancel {
             app.quit();
         }
@@ -193,15 +239,26 @@ impl Shell {
             let t1 = Instant::now();
             let prims = self.ctx.tessellate(full.shapes, full.pixels_per_point);
             let t_tess = t1.elapsed();
-            let mut tgt = Target { px: surf.pixels(), w, h };
+            let mut tgt = Target {
+                px: surf.pixels(),
+                w,
+                h,
+            };
             let t2 = Instant::now();
-            let damage = self.renderer.render(&mut tgt, &prims, full.pixels_per_point, clear);
+            let damage = self
+                .renderer
+                .render(&mut tgt, &prims, full.pixels_per_point, clear);
             let t_raster = t2.elapsed();
             if let Some(path) = app.take_snapshot() {
                 let px = surf.pixels();
                 let mut out = format!("{w} {h}\n").into_bytes();
                 for p in px.iter() {
-                    out.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8]);
+                    out.extend_from_slice(&[
+                        (p >> 16) as u8,
+                        (p >> 8) as u8,
+                        *p as u8,
+                        (p >> 24) as u8,
+                    ]);
                 }
                 let _ = std::fs::write(path, out);
             }
@@ -209,8 +266,14 @@ impl Shell {
             surf.blit(self.hwnd, &damage);
             self.was_drawn = true;
             self.frames += 1;
-            if self.frames <= 3 || self.frames % 300 == 0 || std::env::var_os("MAPULSE_PROFILE_ALL").is_some() {
-                let px: i64 = damage.iter().map(|d| ((d.x1 - d.x0) as i64) * ((d.y1 - d.y0) as i64)).sum();
+            if self.frames <= 3
+                || self.frames.is_multiple_of(300)
+                || std::env::var_os("MAPULSE_PROFILE_ALL").is_some()
+            {
+                let px: i64 = damage
+                    .iter()
+                    .map(|d| ((d.x1 - d.x0) as i64) * ((d.y1 - d.y0) as i64))
+                    .sum();
                 crate::win::prof(format!(
                     "frame {} ui {:?} tess {:?} raster {:?} blit {:?} prims {} damage {} rects {} px",
                     self.frames,
@@ -239,13 +302,22 @@ impl ApplicationHandler<UserEvent> for Shell {
             return;
         }
         let Some(opts) = self.opts.take() else { return };
-        let window = el.create_window(opts.attrs.with_visible(false)).expect("create window");
+        let window = el
+            .create_window(opts.attrs.with_visible(false))
+            .expect("create window");
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         if let Ok(RawWindowHandle::Win32(h)) = window.window_handle().map(|h| h.as_raw()) {
             self.hwnd = HWND(h.hwnd.get() as *mut _);
         }
         let ppp = window.scale_factor() as f32;
-        let state = egui_winit::State::new(self.ctx.clone(), ViewportId::ROOT, el, Some(ppp), window.theme(), Some(8192));
+        let state = egui_winit::State::new(
+            self.ctx.clone(),
+            ViewportId::ROOT,
+            el,
+            Some(ppp),
+            window.theme(),
+            Some(8192),
+        );
         egui_winit::update_viewport_info(&mut self.info, &self.ctx, &window, true);
         crate::win::prof("window created");
         if let Some(make) = self.make.take() {
@@ -266,15 +338,30 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn window_event(&mut self, _el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        let (Some(window), Some(state)) = (self.window.as_ref(), self.state.as_mut()) else { return };
+        let (Some(window), Some(state)) = (self.window.as_ref(), self.state.as_mut()) else {
+            return;
+        };
         match &event {
             WindowEvent::RedrawRequested => {
                 // the OS wants pixels (expose / resize): re-blit what we have
                 if let Some(s) = &self.surface {
-                    s.blit(self.hwnd, &[IRect { x0: 0, y0: 0, x1: s.w, y1: s.h }]);
+                    s.blit(
+                        self.hwnd,
+                        &[IRect {
+                            x0: 0,
+                            y0: 0,
+                            x1: s.w,
+                            y1: s.h,
+                        }],
+                    );
                 }
                 let size = window.inner_size();
-                if !self.was_drawn || self.surface.as_ref().is_none_or(|s| s.w != size.width as i32 || s.h != size.height as i32) {
+                if !self.was_drawn
+                    || self
+                        .surface
+                        .as_ref()
+                        .is_none_or(|s| s.w != size.width as i32 || s.h != size.height as i32)
+                {
                     self.next = Some(Instant::now());
                 }
                 return;
@@ -284,7 +371,9 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.next = Some(Instant::now());
                 return;
             }
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Occluded(_) => {
+            WindowEvent::Resized(_)
+            | WindowEvent::ScaleFactorChanged { .. }
+            | WindowEvent::Occluded(_) => {
                 self.next = Some(Instant::now());
             }
             _ => {}
@@ -297,11 +386,11 @@ impl ApplicationHandler<UserEvent> for Shell {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         let now = Instant::now();
-        if let Some(n) = self.next {
-            if n <= now {
-                self.next = None;
-                self.frame();
-            }
+        if let Some(n) = self.next
+            && n <= now
+        {
+            self.next = None;
+            self.frame();
         }
         match self.next {
             Some(n) => el.set_control_flow(ControlFlow::WaitUntil(n)),
