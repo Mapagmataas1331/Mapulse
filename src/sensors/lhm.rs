@@ -32,7 +32,12 @@ use windows::core::{HSTRING, PCWSTR, w};
 
 /// Must match `Program.Proto` in sensord/Program.cs. A service reporting an
 /// older version gets updated by re-running setup.
+#[allow(dead_code)]
 pub const PROTO: u32 = 3;
+/// Oldest service protocol this app still works with; only a lower version
+/// triggers the (UAC) service update. Newer service builds that only add
+/// optimisations keep PROTO_MIN so users aren't prompted for them.
+pub const PROTO_MIN: u32 = 3;
 const SERVICE_PIPE: &str = r"\\.\pipe\mapulse-sensord";
 
 #[derive(PartialEq)]
@@ -392,7 +397,7 @@ impl Backend for Lhm {
         if self.pawnio == Some(false) {
             detail.push_str(" · PawnIO driver missing: no CPU/board temps");
             b.setup_needed = Some("PawnIO driver missing");
-        } else if self.via == Via::Service && self.version != PROTO {
+        } else if self.via == Via::Service && self.version < PROTO_MIN {
             detail.push_str(" · service is from an older Mapulse");
             b.setup_needed = Some("sensor service needs an update");
         }

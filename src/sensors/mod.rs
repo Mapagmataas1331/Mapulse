@@ -10,6 +10,7 @@ pub mod hwinfo;
 pub mod lhm;
 pub mod native;
 pub mod nvml;
+pub mod sim;
 pub mod sysinfo;
 
 use std::collections::HashMap;
@@ -192,6 +193,24 @@ pub struct Sensor {
     pub max: f32,
     pub hist: History,
     pub fresh: bool,
+}
+
+#[cfg(test)]
+pub fn test_sensor(id: &str, group: &str, name: &str, kind: Kind) -> Sensor {
+    Sensor {
+        id: id.into(),
+        group: group.into(),
+        name: name.into(),
+        unit: String::new(),
+        kind,
+        value: 0.0,
+        target: 0.0,
+        from: 0.0,
+        min: 0.0,
+        max: 0.0,
+        hist: History::default(),
+        fresh: true,
+    }
 }
 
 #[allow(dead_code)]
@@ -436,6 +455,8 @@ pub struct SourceOpts {
     pub lhm: crate::config::LhmMode,
     /// bumping this restarts the LHM helper (e.g. after the user retries elevation)
     pub lhm_generation: u32,
+    /// simulated pump sensors (testing without a pump)
+    pub sim_pump: bool,
 }
 
 pub trait Backend: Send {
@@ -522,10 +543,13 @@ fn build(opts: &SourceOpts, info: &Info) -> Backends {
     let mut list: Vec<Box<dyn Backend>> = Vec::new();
     let hw = if opts.hwinfo { hwinfo::HwInfo::open() } else { None };
     let using_hwinfo = hw.is_some();
+    crate::win::prof("hwinfo probed");
     let nv = if opts.nvml && !using_hwinfo { nvml::Nv::new() } else { None };
+    crate::win::prof("nvml init");
     let have_nv = nv.is_some();
     // Cheap native counters always run first (loads, memory, disks, network).
     list.push(Box::new(native::Native::new(opts.gpu_counters && !have_nv && !using_hwinfo)));
+    crate::win::prof("pdh init");
     if let Some(nv) = nv {
         list.push(Box::new(nv));
     } else if !using_hwinfo {
@@ -536,6 +560,9 @@ fn build(opts: &SourceOpts, info: &Info) -> Backends {
         None => list.push(Box::new(hwinfo::Missing(opts.hwinfo))),
     }
     list.push(Box::new(lhm::Lhm::new(opts.lhm, using_hwinfo, have_nv, info.elevated)));
+    if opts.sim_pump {
+        list.push(Box::new(sim::Sim::new()));
+    }
     Backends { list, using_hwinfo }
 }
 
@@ -544,6 +571,7 @@ fn run(sh: Arc<Shared>, ctx: egui::Context) {
     let mut backends: Option<Backends> = None;
     let mut info: Option<Info> = None;
     let mut probe = 0u32;
+    let mut trim_in = 0u8;
     loop {
         // --- idle: block until visible -------------------------------------
         let (interval, rebuild, opts) = {
@@ -575,13 +603,27 @@ fn run(sh: Arc<Shared>, ctx: egui::Context) {
         }
         if need {
             drop(backends.take()); // drop old ones first (stops helper processes)
+            crate::win::prof("building backends");
             backends = Some(build(&opts, info.as_ref().unwrap()));
+            crate::win::prof("backends built");
+            trim_in = 2;
             sh.store.lock().unwrap().clear();
         }
 
         batch.reset();
         for b in &mut backends.as_mut().unwrap().list {
             b.poll(&mut batch);
+        }
+        if probe <= 3 {
+            crate::win::prof(format!("poll {probe}: {:?}", t0.elapsed()));
+        }
+        // Driver/library init (NVML above all) touches tens of MB once and
+        // never again; hand those pages back after the second poll.
+        if trim_in > 0 {
+            trim_in -= 1;
+            if trim_in == 0 {
+                crate::win::trim_working_set();
+            }
         }
         sh.store.lock().unwrap().apply(&batch);
         ctx.request_repaint();

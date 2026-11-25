@@ -247,3 +247,24 @@ pub fn trim_working_set() {
         let _ = windows::Win32::System::ProcessStatus::K32EmptyWorkingSet(GetCurrentProcess());
     }
 }
+
+/// Private bytes of this process (for MAPULSE_PROFILE).
+pub fn private_bytes() -> usize {
+    use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+    unsafe {
+        let mut c = PROCESS_MEMORY_COUNTERS_EX { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
+        let _ = K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS, c.cb);
+        c.PrivateUsage
+    }
+}
+
+/// MAPULSE_PROFILE=<file>: append a line (timings, memory milestones).
+pub fn prof(line: impl AsRef<str>) {
+    use std::io::Write;
+    static PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    if let Some(p) = PATH.get_or_init(|| std::env::var("MAPULSE_PROFILE").ok()) {
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+            let _ = writeln!(f, "{} | private {:.1} MB", line.as_ref(), private_bytes() as f64 / 1048576.0);
+        }
+    }
+}

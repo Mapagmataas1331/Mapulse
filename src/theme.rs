@@ -70,6 +70,12 @@ pub fn sensor_color(cfg: &Config, s: &Sensor) -> Color32 {
     }
 }
 
+/// Pumps run at a fixed high speed, so rpm says little about heat: any
+/// running pump is "good" (cool cyan); a stopped pump is critical.
+pub fn pump_color(rpm: f32) -> Color32 {
+    if rpm < 1.0 { CRIT } else if rpm < 600.0 { WARM } else { COOL }
+}
+
 pub fn fan_color(rpm: f32, max: f32) -> Color32 {
     if rpm < 1.0 {
         return DIM;

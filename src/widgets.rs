@@ -3,7 +3,7 @@
 
 use crate::sensors::History;
 use egui::epaint::{Mesh, PathShape, Vertex, WHITE_UV};
-use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2};
+use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 use std::f32::consts::{PI, TAU};
 
 fn arc(c: Pos2, r: f32, a0: f32, a1: f32) -> Vec<Pos2> {
@@ -87,7 +87,9 @@ pub fn sparkline(p: &Painter, rect: Rect, h: &History, max: f32, color: Color32)
 
 /// Fan icon: `angle` is the current rotation (radians).
 pub fn fan(p: &Painter, c: Pos2, r: f32, angle: f32, color: Color32, ring_color: Color32) {
-    p.circle_stroke(c, r, Stroke::new((r * 0.09).max(1.0), ring_color));
+    if ring_color != Color32::TRANSPARENT {
+        p.circle_stroke(c, r, Stroke::new((r * 0.09).max(1.0), ring_color));
+    }
     let blades = 7;
     let hub = r * 0.30;
     let tip = r * 0.84;
@@ -105,6 +107,58 @@ pub fn fan(p: &Painter, c: Pos2, r: f32, angle: f32, color: Color32, ring_color:
     }
     p.circle_filled(c, hub, color);
     p.circle_filled(c, hub * 0.45, Color32::from_black_alpha(160));
+}
+
+/// Water-pump icon: a volute housing with a tangential outlet, a curved-vane
+/// impeller turning at `angle`, and (when big enough) coolant drops carried
+/// around the housing, so the flow visibly speeds up with the pump.
+pub fn pump(p: &Painter, c: Pos2, r: f32, angle: f32, color: Color32, ring_color: Color32, water: Color32) {
+    let w = (r * 0.09).max(1.0);
+    // outlet: a short pipe leaving the housing tangentially at the top
+    let o0 = c + vec2(0.0, -r);
+    p.line_segment([o0, o0 + vec2(r * 0.62, 0.0)], Stroke::new((r * 0.24).max(2.0), ring_color));
+    p.circle_stroke(c, r, Stroke::new(w, ring_color));
+    // impeller: backward-curved vanes
+    let vanes = 6;
+    let hub = r * 0.26;
+    let tip = r * 0.74;
+    let vw = (r * 0.12).max(1.0);
+    for i in 0..vanes {
+        let a = angle + i as f32 * TAU / vanes as f32;
+        let pts: Vec<Pos2> = (0..=4)
+            .map(|k| {
+                let t = k as f32 / 4.0;
+                let rad = hub + (tip - hub) * t;
+                c + Vec2::angled(a - t * 0.95) * rad
+            })
+            .collect();
+        p.add(PathShape::line(pts, Stroke::new(vw, color)));
+    }
+    p.circle_filled(c, hub, color);
+    p.circle_filled(c, hub * 0.5, Color32::from_black_alpha(160));
+    // coolant drops riding the flow inside the housing rim
+    if r >= 10.0 {
+        let fr = r * 0.87;
+        for i in 0..3 {
+            let a = angle * 0.6 + i as f32 * TAU / 3.0;
+            p.circle_filled(c + Vec2::angled(a) * fr, (r * 0.07).max(1.2), water);
+        }
+    }
+}
+
+/// Radiator fan icon: a fan inside a square radiator frame.
+pub fn radiator(p: &Painter, c: Pos2, r: f32, angle: f32, color: Color32, ring_color: Color32) {
+    let rect = Rect::from_center_size(c, Vec2::splat(r * 2.0));
+    p.rect_stroke(rect, (r * 0.22) as u8, Stroke::new((r * 0.08).max(1.0), ring_color), egui::StrokeKind::Inside);
+    // fin ticks along the top and bottom edges
+    let n = 5;
+    for i in 1..n {
+        let x = rect.left() + rect.width() * i as f32 / n as f32;
+        for (y0, y1) in [(rect.top(), rect.top() + r * 0.14), (rect.bottom() - r * 0.14, rect.bottom())] {
+            p.line_segment([pos2(x, y0), pos2(x, y1)], Stroke::new((r * 0.05).max(0.8), ring_color));
+        }
+    }
+    fan(p, c, r * 0.76, angle, color, Color32::TRANSPARENT);
 }
 
 /// Paints text clipped to `max_w` by eliding with "…".

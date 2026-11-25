@@ -4,59 +4,59 @@
 mod app;
 mod config;
 mod layout;
+mod fans;
+mod render;
 mod sensors;
+mod shell;
 mod theme;
 mod tiles;
 mod tray;
 mod widgets;
 mod win;
 
-use std::sync::Arc;
 
 static BADGE: &[u8] = include_bytes!("../assets/logo_badge_64.rgba");
 
-fn main() -> eframe::Result {
+fn main() {
     let tray_only = std::env::args().any(|a| a == "--tray" || a == "--hidden");
     if !win::single_instance() {
-        return Ok(());
+        return;
     }
     let cfg = config::Config::load();
     let start_hidden = tray_only || cfg.behavior.start_hidden;
     let a = &cfg.appearance;
 
-    let mut vp = egui::ViewportBuilder::default()
+    use winit::dpi::{LogicalPosition, LogicalSize};
+    use winit::platform::windows::WindowAttributesExtWindows;
+    let icon = winit::window::Icon::from_rgba(BADGE.to_vec(), 64, 64).ok();
+    let mut attrs = winit::window::Window::default_attributes()
         .with_title(win::WINDOW_TITLE)
-        .with_app_id("Mapulse")
-        .with_inner_size([cfg.window.w, cfg.window.h])
-        .with_min_inner_size([180.0, 110.0])
+        .with_inner_size(LogicalSize::new(cfg.window.w, cfg.window.h))
+        .with_min_inner_size(LogicalSize::new(180.0, 110.0))
         .with_transparent(true)
         .with_decorations(!a.borderless)
-        .with_taskbar(a.show_in_taskbar)
-        .with_mouse_passthrough(a.click_through)
-        .with_window_level(app::level(a.level))
-        .with_icon(Arc::new(egui::IconData { rgba: BADGE.to_vec(), width: 64, height: 64 }));
+        .with_skip_taskbar(!a.show_in_taskbar)
+        .with_window_level(app::winit_level(a.level))
+        .with_window_icon(icon.clone())
+        .with_taskbar_icon(icon);
     if let (Some(x), Some(y)) = (cfg.window.x, cfg.window.y) {
-        vp = vp.with_position([x, y]);
+        attrs = attrs.with_position(LogicalPosition::new(x, y));
     }
+    let click_through = a.click_through;
 
-    let mut opts = eframe::NativeOptions {
-        viewport: vp,
-        renderer: eframe::Renderer::Glow,
-        multisampling: 0,
-        depth_buffer: 0,
-        stencil_buffer: 0,
-        centered: cfg.window.x.is_none(),
-        ..Default::default()
-    };
-    opts.glow_options.vsync = true;
-
-    eframe::run_native(
-        "Mapulse",
-        opts,
-        Box::new(move |cc| {
-            theme::install_fonts(&cc.egui_ctx);
-            theme::apply_visuals(&cc.egui_ctx);
-            Ok(Box::new(app::MapulseApp::new(cc, cfg, start_hidden)))
+    win::prof("start");
+    let ctx = egui::Context::default();
+    theme::install_fonts(&ctx);
+    win::prof("fonts installed");
+    theme::apply_visuals(&ctx);
+    shell::run(
+        shell::Options { attrs, show: !start_hidden },
+        ctx,
+        Box::new(move |ctx, hwnd| {
+            if click_through {
+                ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(true));
+            }
+            app::MapulseApp::new(ctx, hwnd, cfg, false)
         }),
-    )
+    );
 }

@@ -1,7 +1,8 @@
 //! The application: window/tray state machine, tile canvas, edit mode,
 //! settings and tile editor windows.
 
-use crate::config::{Config, Level, LhmMode};
+use crate::config::{Config, FanIcon, FanRole, Level, LhmMode};
+use crate::fans;
 use crate::layout::{self, ALL_KINDS, SensorStyle, Tile, TileKind};
 use crate::sensors::lhm::{self, SetupError};
 use crate::sensors::{Kind, Sampler, SourceOpts, SourceState};
@@ -20,6 +21,14 @@ pub fn level(l: Level) -> egui::WindowLevel {
         Level::Normal => egui::WindowLevel::Normal,
         Level::OnTop => egui::WindowLevel::AlwaysOnTop,
         Level::OnBottom => egui::WindowLevel::AlwaysOnBottom,
+    }
+}
+
+pub fn winit_level(l: Level) -> winit::window::WindowLevel {
+    match l {
+        Level::Normal => winit::window::WindowLevel::Normal,
+        Level::OnTop => winit::window::WindowLevel::AlwaysOnTop,
+        Level::OnBottom => winit::window::WindowLevel::AlwaysOnBottom,
     }
 }
 
@@ -69,25 +78,19 @@ pub struct MapulseApp {
     frames: u64,
     shown_at: Instant,
     snapshot: Option<String>,
+    snapshot_now: Option<String>,
     dump: Option<String>,
     /// one-time sensor setup (UAC) running on a worker thread
     setup_job: Option<std::sync::mpsc::Receiver<Result<String, SetupError>>>,
     setup_tried: bool,
     setup_msg: Option<(bool, String)>,
-}
-
-fn hwnd_of(cc: &eframe::CreationContext) -> isize {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    match cc.window_handle().map(|h| h.as_raw()) {
-        Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
-        _ => 0,
-    }
+    /// expand the "Fans & pumps" settings section on the next frame
+    open_fans: bool,
 }
 
 impl MapulseApp {
-    pub fn new(cc: &eframe::CreationContext, cfg: Config, start_hidden: bool) -> Self {
-        let ctx = cc.egui_ctx.clone();
-        let hwnd = hwnd_of(cc);
+    pub fn new(ctx: &egui::Context, hwnd: isize, cfg: Config, start_hidden: bool) -> Self {
+        let ctx = ctx.clone();
         let actions: Actions = Arc::new(Mutex::new(Vec::new()));
         let tray = tray::create(
             hwnd,
@@ -119,7 +122,8 @@ impl MapulseApp {
             tray,
             actions,
             edit: false,
-            settings_open: false,
+            // MAPULSE_OPEN_SETTINGS=fans: open Settings → Fans & pumps (docs screenshots)
+            settings_open: std::env::var_os("MAPULSE_OPEN_SETTINGS").is_some(),
             editing_tile: None,
             drag: None,
             anim: Anim { debug_spin: std::env::var_os("MAPULSE_DEBUG_SPIN").is_some(), ..Default::default() },
@@ -133,11 +137,13 @@ impl MapulseApp {
             frames: 0,
             shown_at: Instant::now(),
             snapshot: std::env::var("MAPULSE_SNAPSHOT").ok(),
+            snapshot_now: None,
             dump: std::env::var("MAPULSE_DUMP").ok(),
             setup_job: None,
             // MAPULSE_NO_SETUP=1: never prompt automatically (testing)
             setup_tried: std::env::var_os("MAPULSE_NO_SETUP").is_some(),
             setup_msg: None,
+            open_fans: std::env::var("MAPULSE_OPEN_SETTINGS").is_ok_and(|v| v == "fans"),
         }
     }
 
@@ -185,7 +191,7 @@ impl MapulseApp {
         }
     }
 
-    fn quit(&mut self) {
+    pub fn quit(&mut self) {
         self.cfg.save();
         self.sampler.shutdown();
         self.tray = None; // removes the tray icon
@@ -342,11 +348,17 @@ fn opts_of(cfg: &Config, generation: u32) -> SourceOpts {
         gpu_counters: cfg.sources.gpu_counters,
         lhm: cfg.sources.lhm,
         lhm_generation: generation,
+        sim_pump: cfg.fans.simulate_pump || std::env::var_os("MAPULSE_SIM_PUMP").is_some_and(|v| v != "0"),
     }
 }
 
-impl eframe::App for MapulseApp {
-    fn clear_color(&self, _v: &egui::Visuals) -> [f32; 4] {
+impl MapulseApp {
+    /// A pending MAPULSE_SNAPSHOT path, taken by the shell right after drawing.
+    pub fn take_snapshot(&mut self) -> Option<String> {
+        self.snapshot_now.take()
+    }
+
+    pub fn clear_color(&self) -> [f32; 4] {
         if self.pending_hide > 0 {
             return [0.0; 4];
         }
@@ -356,7 +368,7 @@ impl eframe::App for MapulseApp {
         [g, g, g * 1.2, a]
     }
 
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    pub fn logic(&mut self, ctx: &egui::Context) {
         self.handle_actions(ctx);
 
         // Close button -> tray (if enabled)
@@ -393,7 +405,7 @@ impl eframe::App for MapulseApp {
         self.maybe_save();
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.frames += 1;
         if self.pending_hide > 0 {
@@ -652,15 +664,8 @@ impl eframe::App for MapulseApp {
         }
 
         // ---- debug: MAPULSE_SNAPSHOT=<file> dumps our own frame (RGBA) once
-        if self.active && self.snapshot.is_some() && self.shown_at.elapsed() > Duration::from_secs(4) {
-            let path = self.snapshot.take().unwrap();
-            ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
-                let mut out = format!("{} {}\n", img.size[0], img.size[1]).into_bytes();
-                for c in &img.pixels {
-                    out.extend_from_slice(&c.to_array());
-                }
-                let _ = std::fs::write(&path, out);
-            })));
+        if self.active && self.snapshot.is_some() && self.shown_at.elapsed() > Duration::from_secs(std::env::var("MAPULSE_SNAPSHOT_DELAY").ok().and_then(|v| v.parse().ok()).unwrap_or(4)) {
+            self.snapshot_now = self.snapshot.take();
             ctx.request_repaint();
         }
 
@@ -698,7 +703,7 @@ impl MapulseApp {
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
-            .default_size([400.0, 520.0])
+            .default_size([470.0, 520.0])
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     self.settings_ui(ui, width);
@@ -742,6 +747,7 @@ impl MapulseApp {
             }
             ui.label(egui::RichText::new("While hidden or minimized Mapulse reads no sensors and draws nothing.").small().color(DIM));
         });
+        self.fans_ui(ui);
         egui::CollapsingHeader::new("Units & colors").show(ui, |ui| {
             ui.checkbox(&mut self.cfg.fahrenheit, "Fahrenheit");
             let t = &mut self.cfg.thresholds;
@@ -845,6 +851,147 @@ impl MapulseApp {
         });
     }
 
+    /// Settings → Fans & pumps: rename, role, icon, visibility and tile
+    /// placement per fan; CPU tile fan; pump detection hints.
+    fn fans_ui(&mut self, ui: &mut egui::Ui) {
+        let mut h = egui::CollapsingHeader::new("Fans & pumps").id_salt("fans_section");
+        let jump = std::mem::take(&mut self.open_fans);
+        if jump {
+            h = h.open(Some(true));
+        }
+        let resp = h.show(ui, |ui| {
+            struct View {
+                id: String,
+                where_: String,
+                auto_name: String,
+                value: String,
+                detected: FanRole,
+                pump_like: Option<f32>,
+            }
+            let (views, all_names) = {
+                let store = self.sampler.store();
+                let list = fans::all(&store);
+                let views: Vec<View> = list
+                    .iter()
+                    .map(|s| {
+                        View {
+                            id: s.id.clone(),
+                            where_: s.group.clone(),
+                            auto_name: fans::auto_name(&store, s),
+                            value: if s.kind == Kind::Control { format!("{:.0}%", s.value) } else { format!("{:.0} rpm", s.value) },
+                            detected: fans::auto_role(&store, s),
+                            pump_like: fans::pump_like(s),
+                        }
+                    })
+                    .collect();
+                let names: Vec<(String, String)> = list.iter().map(|s| (s.id.clone(), fans::name(&self.cfg, &store, s))).collect();
+                (views, names)
+            };
+            if views.is_empty() {
+                ui.label(egui::RichText::new("No fan sensors yet. Board fans and pumps need the driver sensors (Sensor sources).").small().color(DIM));
+            }
+            let Config { fans: fcfg, tiles, .. } = &mut self.cfg;
+            ui.horizontal(|ui| {
+                ui.label("CPU tile fan");
+                let cur = if fcfg.cpu_fan.is_empty() {
+                    "Automatic".to_string()
+                } else {
+                    all_names.iter().find(|(i, _)| *i == fcfg.cpu_fan).map(|(_, n)| n.clone()).unwrap_or_else(|| "(not present)".into())
+                };
+                egui::ComboBox::from_id_salt("cpu_fan").selected_text(cur).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut fcfg.cpu_fan, String::new(), "Automatic");
+                    for (id, n) in &all_names {
+                        ui.selectable_value(&mut fcfg.cpu_fan, id.clone(), n);
+                    }
+                });
+            });
+            ui.checkbox(&mut fcfg.pump_in_cpu_tile, "Show the pump in the CPU tile");
+            ui.checkbox(&mut fcfg.simulate_pump, "Simulate a water pump (try the pump features without one)");
+            ui.add_space(4.0);
+            let fan_tiles: Vec<(u64, String)> = tiles
+                .iter()
+                .filter(|t| t.kind == TileKind::Fans)
+                .enumerate()
+                .map(|(n, t)| (t.id, if t.title.is_empty() { format!("Fans tile {}", n + 1) } else { t.title.clone() }))
+                .collect();
+            let visible_ids: Vec<String> = views.iter().filter(|v| !fcfg.get(&v.id).is_some_and(|f| f.hidden)).map(|v| v.id.clone()).collect();
+            egui::Grid::new("fans_grid").num_columns(5).spacing([8.0, 6.0]).striped(true).show(ui, |ui| {
+                for h in ["Show", "Sensor", "Name", "Role", "Icon"] {
+                    ui.label(egui::RichText::new(h).small().color(DIM));
+                }
+                ui.end_row();
+                for v in &views {
+                    let e = fcfg.entry(&v.id);
+                    let mut show = !e.hidden;
+                    if ui.checkbox(&mut show, "").on_hover_text("Show in Fans tiles").changed() {
+                        e.hidden = !show;
+                    }
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new(format!("{}  {}", v.auto_name, v.value)).strong()).on_hover_text(&v.id);
+                        ui.label(egui::RichText::new(&v.where_).small().color(DIM));
+                        if let Some(m) = v.pump_like {
+                            if e.role == FanRole::Auto && v.detected != FanRole::Pump {
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(format!("steady {m:.0} rpm: a pump?")).small().color(WARM));
+                                    if ui.small_button("Mark as pump").clicked() {
+                                        e.role = FanRole::Pump;
+                                    }
+                                });
+                            }
+                        }
+                    });
+                    ui.add_sized([92.0, 20.0], egui::TextEdit::singleline(&mut e.name).hint_text(&v.auto_name));
+                    let role_txt = |r: FanRole| if r == FanRole::Auto { format!("Auto ({})", if v.detected == FanRole::Auto { "fan" } else { v.detected.label() }) } else { r.label().to_string() };
+                    egui::ComboBox::from_id_salt(("role", &v.id)).width(118.0).selected_text(role_txt(e.role)).show_ui(ui, |ui| {
+                        for r in FanRole::ALL {
+                            ui.selectable_value(&mut e.role, r, role_txt(r));
+                        }
+                    });
+                    egui::ComboBox::from_id_salt(("icon", &v.id)).width(72.0).selected_text(e.icon.label()).show_ui(ui, |ui| {
+                        for i in FanIcon::ALL {
+                            ui.selectable_value(&mut e.icon, i, i.label());
+                        }
+                    });
+                    ui.end_row();
+                    // which Fans tiles show it (only worth asking with several)
+                    if fan_tiles.len() > 1 {
+                        ui.label("");
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new("in").small().color(DIM));
+                            for (tid, tname) in &fan_tiles {
+                                let Some(t) = tiles.iter_mut().find(|t| t.id == *tid) else { continue };
+                                let mut on = if t.sensors.is_empty() { show } else { t.sensors.contains(&v.id) };
+                                if ui.checkbox(&mut on, egui::RichText::new(tname).small()).changed() {
+                                    if t.sensors.is_empty() {
+                                        // "all fans" until now: pin the current set, then toggle
+                                        t.sensors = visible_ids.clone();
+                                    }
+                                    t.sensors.retain(|x| x != &v.id);
+                                    if on {
+                                        t.sensors.push(v.id.clone());
+                                    }
+                                }
+                            }
+                        });
+                        ui.end_row();
+                    }
+                }
+            });
+            fcfg.prune();
+            ui.label(
+                egui::RichText::new(
+                    "Pumps are found by name (PUMP, AIO_PUMP, W_PUMP…) and on AIO coolers; a fan header that runs at a steady high speed is suggested. \
+                     Any fan can be marked as a pump.",
+                )
+                .small()
+                .color(DIM),
+            );
+        });
+        if jump {
+            resp.header_response.scroll_to_me(Some(egui::Align::TOP));
+        }
+    }
+
     fn tile_window(&mut self, ctx: &egui::Context) {
         let Some(id) = self.editing_tile else { return };
         let Some(idx) = self.cfg.tiles.iter().position(|t| t.id == id) else {
@@ -853,6 +1000,7 @@ impl MapulseApp {
         };
         let mut open = true;
         let mut remove = false;
+        let mut open_fans = false;
         let store = self.sampler.store();
         let view_cfg = self.cfg.clone();
         let t = &mut self.cfg.tiles[idx];
@@ -925,12 +1073,19 @@ impl MapulseApp {
                     }
                 });
             }
+            if t.kind == TileKind::Fans && ui.button("Fan names, roles & pumps…").clicked() {
+                open_fans = true;
+            }
             ui.separator();
             if ui.button("✖ Remove tile").clicked() {
                 remove = true;
             }
         });
         drop(store);
+        if open_fans {
+            self.open_fans = true;
+            self.settings_open = true;
+        }
         if remove {
             self.cfg.tiles.retain(|t| t.id != id);
             open = false;

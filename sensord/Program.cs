@@ -49,6 +49,10 @@ static unsafe class Program
     static string error = "";
     static readonly object hwLock = new();
     static bool gpuEnabled;
+    static int updates;
+
+    [DllImport("kernel32.dll")] static extern bool K32EmptyWorkingSet(IntPtr process);
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
 
     static int Main(string[] args)
     {
@@ -148,6 +152,9 @@ static unsafe class Program
                 else if (line == "U")
                 {
                     lock (hwLock) Collect(sb);
+                    // LHM's one-time hardware detection touches many MB that
+                    // later updates never use again: give them back once.
+                    if (++updates == 2) { GC.Collect(); K32EmptyWorkingSet(GetCurrentProcess()); }
                 }
                 else continue;
                 sb.Append(".\n");

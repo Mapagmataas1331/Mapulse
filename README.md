@@ -6,7 +6,7 @@ White-on-black, (semi-)transparent, made of tiles you can move and resize, with 
 
 ![Mapulse](assets/mapulse-256.png)
 
-## Features (v0.2)
+## Features (v0.3)
 
 - **Tiles**: CPU, GPU, Memory, Network, Disks, Fans, Temperatures, Single sensor (ring, graph or number), Sensor list, Clock, System.
   Move them, resize them, add or remove them, rename them, and choose which sensors they show. The layout snaps to a grid.
@@ -19,6 +19,17 @@ White-on-black, (semi-)transparent, made of tiles you can move and resize, with 
   600 rpm → 1 turn every 3 s, 1200 rpm → 1 every 1.5 s, 1800 rpm → 1 per second. 0 rpm = standing still. Speed changes
   spin up and down smoothly. Duty-only fans (no tachometer) treat 100 % as 2000 rpm. Above ~3500 rpm (at 30 fps) the
   icon is capped so it never appears to spin backwards.
+- **Fans & pumps** (*Settings → Fans & pumps*, or "Fan names, roles & pumps…" in a Fans tile's editor): rename any
+  fan, give it a role (CPU fan, case fan, GPU fan, pump, radiator fan, custom), pick its icon (fan, pump impeller,
+  radiator), hide it, choose which Fans tiles show it, and choose the fan shown in the CPU tile. Saved under `[fans]`
+  in `config.toml`. Many fans switch the Fans tile to a compact two-column list.
+- **Water pumps** are detected by header name (`PUMP`, `AIO_PUMP`, `W_PUMP`, "Pump Fan", …) and on AIO / loop
+  controllers that LibreHardwareMonitor supports (NZXT Kraken, Corsair Hydro/iCUE, Aqua Computer D5 Next, …; their
+  other fans become radiator fans). A header that runs at a steady 1500–5000 rpm is *suggested* as a pump with a
+  one-click "Mark as pump"; any fan can be marked by hand. Pumps get an animated impeller with coolant flow (speed ∝ rpm),
+  a cyan colour while running, and turn red "STOPPED" at 0 rpm. The pump also shows in the CPU tile.
+  No pump yet? `[fans] simulate_pump = true` (or the checkbox, or `MAPULSE_SIM_PUMP=1`) adds a simulated AIO cooler
+  and a pump-like unnamed header.
 - **Window**: normal app window, or borderless (drag anywhere, resize from the edges), window/tile background opacity
   from 0 (fully transparent) to 1, always-on-top, "pin to desktop" (stays below other windows), click-through lock,
   optional taskbar entry, UI scale.
@@ -87,7 +98,10 @@ src/
   main.rs            entry, single instance, window options
   app.rs             visibility state machine, tile canvas, edit mode, settings + tile editor
   tiles.rs           painting of each tile kind (painter only, no layout widgets)
-  widgets.rs         ring gauge, bars, gradient sparkline, animated fan
+  shell.rs           window + event loop (winit), egui input/output, frame scheduling, GDI DIB present
+  render.rs          CPU rasterizer for egui meshes with damage tracking
+  fans.rs            fan/pump roles, names, icons, pump detection
+  widgets.rs         ring gauge, bars, gradient sparkline, animated fan / pump / radiator
   theme.rs           palette, status gradients, value formatting, fonts (Segoe UI + Bahnschrift)
   layout.rs          Tile model (grid cells), default layout
   config.rs          TOML settings in %APPDATA%\Mapulse
@@ -99,12 +113,13 @@ src/
     nvml.rs          NVIDIA
     hwinfo.rs        HWiNFO SM2 reader
     lhm.rs           driver-sensor client: service start, pipe, one-time elevated setup
+    sim.rs           simulated pump sensors (testing)
     sysinfo.rs       static info (CPU name, GPU names via DXGI, OS)
 sensord/             C# helper hosting LibreHardwareMonitorLib (service / setup / child modes, Native AOT)
 ```
 
 Why it's cheap:
-- **Event-driven, not a game loop.** egui/eframe only repaints when the sampler publishes new data (default 1×/s),
+- **Event-driven, not a game loop.** Mapulse only repaints when the sampler publishes new data (default 1×/s),
   during the short glide after each sample, or while a fan is actually spinning (capped at the configured animation
   fps, 30 by default, 0 = off).
 - **Hidden = zero.** The sampler thread blocks on a condvar whenever the window is hidden, minimized or tray-only.
@@ -115,9 +130,26 @@ Why it's cheap:
 - **Allocation-free polling**: backends write into a reused batch, and that batch is merged into the store under a short lock.
 - **Roles** (`cpu.temp`, `gpu.load`, …) decouple tiles from sources, so the same layout works on Intel/AMD/NVIDIA,
   and with or without HWiNFO or the helper.
-- GUI: eframe/egui with the **glow** (OpenGL) backend. Of the egui backends it is the only one with reliable
-  per-pixel transparency on Windows, it starts fast, and it pairs naturally with on-demand repaint.
-  The trade-off is RAM: the GPU vendor's OpenGL driver lives in-process (on NVIDIA that's ~60–100 MB of the total).
+- **No GPU driver in the process.** egui's meshes are rasterized on the CPU into a GDI DIB section and blitted
+  (premultiplied alpha, gamma-space blending like egui_glow, so it looks the same). Using OpenGL pulled the vendor's
+  driver into the process: ~110 MB private / ~115 MB working set on NVIDIA. The software path needs ~8 MB working set.
+  Per-pixel transparency still works: DWM honours the DIB's alpha because the window has blur-behind enabled.
+- **Damage tracking.** Every mesh is hashed in chunks of 24 triangles; only screen areas whose chunks changed are
+  cleared, re-rasterized and blitted. A spinning fan redraws a few thousand pixels, not the window.
+- After the sensor backends start (NVML's init touches ~20 MB once), the working set is trimmed once.
+- The sensor service (from this version on) also trims its working set once, after LibreHardwareMonitor's hardware
+  detection. An already installed service keeps working; the new build is installed the next time setup runs
+  (*Repair / update sensor service*). Mapulse does not force a UAC prompt for it.
+
+Measured on the dev PC (i7-9700KF, RTX 5070 Ti, Windows 11, 760×500 window, 3 spinning fans, 1 s refresh, 30 fps):
+
+| | v0.2 (OpenGL) | v0.3 (software) |
+|---|---|---|
+| Working set, visible | 115 MB | 11–13 MB |
+| Private working set (Task Manager "Memory"), visible | 77 MB | 8 MB |
+| Private bytes | 110 MB | 38 MB (mostly NVML, not resident) |
+| CPU, visible | 3–4.9 % of one core | 4.6–4.8 % of one core (≈0.6 % of the CPU) |
+| CPU / RAM, minimized or tray | 0 % / 0.5 MB pws | 0 % / 0.6–1.5 MB pws |
 
 ## Debug switches (environment variables)
 
@@ -125,3 +157,7 @@ Why it's cheap:
 - `MAPULSE_DUMP=<file>`: write all sources and sensors as text once.
 - `MAPULSE_NO_SETUP=1`: never show the automatic sensor-setup prompt.
 - `MAPULSE_DEBUG_SPIN=1`: animate every fan, to measure animation cost.
+- `MAPULSE_SIM_PUMP=1`: add simulated pump sensors.
+- `MAPULSE_SNAPSHOT_DELAY=<s>`: seconds before the snapshot (default 4).
+- `MAPULSE_OPEN_SETTINGS=fans`: open Settings at *Fans & pumps*.
+- `MAPULSE_PROFILE=<file>` (+ `MAPULSE_PROFILE_ALL=1`): log startup memory and per-frame ui/tessellate/raster/blit times.

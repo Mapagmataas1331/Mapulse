@@ -130,6 +130,114 @@ impl Default for Sources {
     }
 }
 
+/// What a fan header / cooler channel drives.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+pub enum FanRole {
+    /// detect from the sensor name (PUMP, CPU_FAN, SYS_FAN, AIO cooler, ...)
+    #[default]
+    Auto,
+    Cpu,
+    Case,
+    Gpu,
+    Pump,
+    Radiator,
+    Custom,
+}
+
+impl FanRole {
+    pub const ALL: [FanRole; 7] = [FanRole::Auto, FanRole::Cpu, FanRole::Case, FanRole::Gpu, FanRole::Pump, FanRole::Radiator, FanRole::Custom];
+    pub fn label(self) -> &'static str {
+        match self {
+            FanRole::Auto => "Auto",
+            FanRole::Cpu => "CPU fan",
+            FanRole::Case => "Case fan",
+            FanRole::Gpu => "GPU fan",
+            FanRole::Pump => "Pump",
+            FanRole::Radiator => "Radiator fan",
+            FanRole::Custom => "Custom",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+pub enum FanIcon {
+    /// pump impeller for pumps, framed fan for radiators, plain fan otherwise
+    #[default]
+    Auto,
+    Fan,
+    Pump,
+    Radiator,
+}
+
+impl FanIcon {
+    pub const ALL: [FanIcon; 4] = [FanIcon::Auto, FanIcon::Fan, FanIcon::Pump, FanIcon::Radiator];
+    pub fn label(self) -> &'static str {
+        match self {
+            FanIcon::Auto => "Auto",
+            FanIcon::Fan => "Fan",
+            FanIcon::Pump => "Pump",
+            FanIcon::Radiator => "Radiator",
+        }
+    }
+}
+
+/// User settings for one fan / pump sensor (keyed by sensor id).
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[serde(default)]
+pub struct FanCfg {
+    pub id: String,
+    /// display name (empty = automatic)
+    pub name: String,
+    pub role: FanRole,
+    pub icon: FanIcon,
+    pub hidden: bool,
+}
+
+impl FanCfg {
+    pub fn is_default(&self) -> bool {
+        self.name.is_empty() && self.role == FanRole::Auto && self.icon == FanIcon::Auto && !self.hidden
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Fans {
+    /// sensor id shown as "Fan" in the CPU tile (empty = automatic)
+    pub cpu_fan: String,
+    /// also show the pump (if any) in the CPU tile
+    pub pump_in_cpu_tile: bool,
+    /// add a simulated AIO pump + a steady unnamed pump-like header, to try
+    /// the pump features without one (env MAPULSE_SIM_PUMP=1 does the same)
+    pub simulate_pump: bool,
+    #[serde(rename = "fan")]
+    pub list: Vec<FanCfg>,
+}
+
+impl Default for Fans {
+    fn default() -> Self {
+        Self { cpu_fan: String::new(), pump_in_cpu_tile: true, simulate_pump: false, list: Vec::new() }
+    }
+}
+
+impl Fans {
+    pub fn get(&self, id: &str) -> Option<&FanCfg> {
+        self.list.iter().find(|f| f.id == id)
+    }
+    pub fn entry(&mut self, id: &str) -> &mut FanCfg {
+        match self.list.iter().position(|f| f.id == id) {
+            Some(i) => &mut self.list[i],
+            None => {
+                self.list.push(FanCfg { id: id.to_owned(), ..Default::default() });
+                self.list.last_mut().unwrap()
+            }
+        }
+    }
+    /// drop entries that only hold defaults
+    pub fn prune(&mut self) {
+        self.list.retain(|f| !f.is_default());
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Config {
@@ -140,6 +248,7 @@ pub struct Config {
     pub behavior: Behavior,
     pub thresholds: Thresholds,
     pub sources: Sources,
+    pub fans: Fans,
     pub tiles: Vec<Tile>,
 }
 
@@ -153,6 +262,7 @@ impl Default for Config {
             behavior: Behavior::default(),
             thresholds: Thresholds::default(),
             sources: Sources::default(),
+            fans: Fans::default(),
             tiles: crate::layout::default_tiles(),
         }
     }
@@ -206,6 +316,7 @@ impl Config {
         a.ui_scale = a.ui_scale.clamp(0.6, 2.5);
         a.grid = a.grid.clamp(8.0, 64.0);
         a.gap = a.gap.clamp(0.0, 24.0);
+        self.fans.prune();
         self.window.w = self.window.w.max(160.0);
         self.window.h = self.window.h.max(100.0);
         for t in &mut self.tiles {
