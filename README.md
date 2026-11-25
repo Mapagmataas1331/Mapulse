@@ -6,7 +6,7 @@ White-on-black, (semi-)transparent, made of tiles you can move and resize, with 
 
 ![Mapulse](assets/mapulse-256.png)
 
-## Features (v0.4)
+## Features (v0.5)
 
 - **Tiles**: CPU, GPU, Memory, Network, Disks, Fans, Temperatures, Single sensor (ring, graph or number), Sensor list, Clock, System.
   Move them, resize them, add or remove them, rename them, and choose which sensors they show. The layout snaps to a grid.
@@ -28,20 +28,32 @@ White-on-black, (semi-)transparent, made of tiles you can move and resize, with 
   other fans become radiator fans). A header that runs at a steady 1500–5000 rpm is *suggested* as a pump with a
   one-click "Mark as pump"; any fan can be marked by hand. Pumps get an animated impeller with coolant flow (speed ∝ rpm),
   a cyan colour while running, and turn red "STOPPED" at 0 rpm. The pump also shows in the CPU tile.
-- **Alert highlighting** (*Settings → Alert highlighting*, off by default): calm tiles fade into the background
+- **Alert highlighting** (*Settings → Alerts*, off by default): calm tiles fade into the background
   (configurable opacity), and a tile whose readings are out of range or unstable comes forward: more opaque, tinted
   and glowing in its status colour, pulsing while critical. Fades are smooth. Triggers, each with an adjustable
   threshold: temperature warm → hot (the colour thresholds), a temperature climbing fast (default 8 °C in 5 s), CPU /
   GPU load, memory use, fan rpm high, pump low, **pump stopped** or a CPU fan that stopped (always critical), and
   volumes low on free space. GPU hotspot is judged 12 °C more leniently than the edge temperature.
-- **OLED burn-in protection** (*Settings → Burn-in protection*, off by default):
+- **OLED burn-in protection** (*Settings → Burn-in*, off by default):
   - **pixel shift**: the whole layout moves along a small 8-point orbit (3 px, every 60 s);
   - **idle dimming** to 45 % after 2 min without mouse or keyboard over the window;
   - tile titles and row labels **fade out** after 5 min idle (values stay);
   - **pure black** window and tile backgrounds with no tile borders, so unused pixels are fully off.
 
   Moving the mouse over the window wakes everything up. All times and levels can be changed.
-- **Layouts** (*Settings → Layouts*): built-in Default / Compact / Strip layouts and your own named layouts
+- **Presets** – five ready-made setups, each with its own layout, window style, modes and update rate:
+  *Dashboard* (everything, normal window), *Minimal widget* (small transparent strip, CPU / GPU / memory, 2 s
+  updates), *Gamer overlay* (narrow, always on top, alert highlighting), *OLED desktop* (pinned to the desktop,
+  pure black, burn-in protection) and *Fans & cooling* (big fan and temperature tiles, alerts). Pick one on first run
+  (a picker with previews), in *Settings → Presets* or from the tray menu (*Preset*). Your own setup is kept as
+  *Custom* and can be restored, and the last switch can be undone. Presets keep personal settings (UI scale, fan
+  names, sensor sources, thresholds, hotkey). Changing anything after picking a preset makes it your Custom setup.
+- **Settings** open in their own normal window (900×640 by default, resizable, remembers its position and size),
+  separate from the monitor window, with a sidebar (Presets, Appearance, Layout, Sensors, Fans & pumps, Alerts,
+  Burn-in, Behavior, About), search, grouped cards, switches and labelled sliders. The window, its egui context,
+  fonts and pixel buffer only exist while it is open; opening it again (tray, right-click menu) brings it to the front.
+  On first run it opens on Presets with a welcome note.
+- **Tile layouts** (*Settings → Layout*): built-in Default / Compact / Strip layouts and your own named layouts
   (save, apply, delete). *Copy layout* puts the layout on the clipboard as text; *Paste layout* loads one.
 - **Per-tile background**: a tile can have its own background opacity (tile editor → Background → own).
 - **Global hotkey**: `Ctrl+Alt+M` shows / hides Mapulse from anywhere (*Settings → Behavior*, any
@@ -119,6 +131,9 @@ recommends instead of giving normal users access to the driver.
 ```
 src/
   main.rs            entry, single instance, window options
+  app/settings.rs    Settings window content (sidebar pages, preset cards, styled switches); the shell owns
+                     its native window, egui context and renderer while it is open
+  looks.rs           the ready-made presets, Custom snapshot, apply / match
   app.rs             visibility state machine, tile canvas, edit mode, OLED / alert effects, settings + tile editor
   alerts.rs          per-tile alert level and colour (alert highlighting)
   tiles.rs           painting of each tile kind (painter only, no layout widgets)
@@ -184,8 +199,11 @@ Measured on the dev PC (i7-9700KF, RTX 5070 Ti, Windows 11, 760×500 window, 3 s
 - `MAPULSE_SIM_PUMP=1`: add simulated pump sensors (developer only); `=stopped` simulates a failed pump.
 - `MAPULSE_EDIT=1`: start in layout edit mode (screenshots).
 - `MAPULSE_SNAPSHOT_DELAY=<s>`: seconds before the snapshot (default 4).
-- `MAPULSE_OPEN_SETTINGS=1|fans|<sections>`: open Settings (at *Fans & pumps*, or with the listed sections expanded:
-  `appearance,behavior,alerts,oled,layouts,sources`).
+- `MAPULSE_OPEN_SETTINGS=1|<page>`: open Settings (at a page: `presets`, `appearance`, `layout`, `sensors`, `fans`,
+  `alerts`, `burnin`, `behavior`, `about`).
+- `MAPULSE_LOOK=<id>`: start with a preset (`dashboard`, `widget`, `gamer`, `oled`, `cooling`), nothing is saved.
+- `MAPULSE_PICKER=1`: open Settings with the first-run welcome note.
+- `MAPULSE_SNAPSHOT_SETTINGS=<file>`: dump the Settings window once (same format and delay as `MAPULSE_SNAPSHOT`).
 - `MAPULSE_SIZE=WxH`, `MAPULSE_BORDERLESS=1`: window size / borderless for this run (nothing is saved).
 - `MAPULSE_CONFIG=<file>`: use another config file.
 - `MAPULSE_IDLE=<s>`: start as if the user had been idle this long (OLED dimming screenshots).
