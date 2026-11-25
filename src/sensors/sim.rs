@@ -1,15 +1,20 @@
 //! Simulated sensors for trying features the PC doesn't have (a water pump).
-//! Developer-only: enabled by env `MAPULSE_SIM_PUMP=1` (no setting in the UI).
+//! Developer-only: enabled by env `MAPULSE_SIM_PUMP=1` (no setting in the UI);
+//! `MAPULSE_SIM_PUMP=stopped` simulates a failed pump (0 rpm).
 
 use super::{Backend, Batch, Kind, SourceState};
 
 pub struct Sim {
     t: f32,
+    stopped: bool,
 }
 
 impl Sim {
     pub fn new() -> Self {
-        Self { t: 0.0 }
+        Self {
+            t: 0.0,
+            stopped: std::env::var("MAPULSE_SIM_PUMP").is_ok_and(|v| v == "stopped"),
+        }
     }
 }
 
@@ -23,7 +28,11 @@ impl Backend for Sim {
             "Simulated AIO cooler",
             "Pump",
             Kind::Fan,
-            2650.0 + wobble * 12.0,
+            if self.stopped {
+                0.0
+            } else {
+                2650.0 + wobble * 12.0
+            },
         );
         b.push(
             "sim/aio/fan/1",

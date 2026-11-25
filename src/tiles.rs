@@ -20,6 +20,8 @@ pub struct Anim {
     /// set while painting when something wants to keep moving
     pub animating: bool,
     pub scroll: HashMap<u64, f32>,
+    /// per tile: eased alert level (alert opacity mode)
+    pub alert: HashMap<u64, f32>,
     /// MAPULSE_DEBUG_SPIN: pretend every fan spins (to measure animation cost)
     pub debug_spin: bool,
 }
@@ -84,6 +86,8 @@ pub struct Ctx<'a> {
     /// content scale of the tile being painted (set by `paint`): tiles made
     /// bigger than their kind's default size get bigger text and icons
     pub k: f32,
+    /// opacity of tile titles and row labels (OLED idle fade), 0..1
+    pub labels: f32,
 }
 
 struct Row {
@@ -142,26 +146,10 @@ pub fn paint(p: &Painter, rect: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
     let k = c.k;
     let inner = rect.shrink2(vec2(PAD_X * k, PAD_Y * k));
     let (title, right) = title_of(t, c.store);
+    let la = c.labels;
     let body = if cfg.appearance.tile_titles && inner.height() > 50.0 {
-        widgets::text_fit(
-            p,
-            inner.left_top(),
-            Align2::LEFT_TOP,
-            &title.to_uppercase(),
-            ui_font(11.0 * k),
-            DIM,
-            inner.width() * 0.5,
-        );
-        if !right.is_empty() {
-            widgets::text_fit(
-                p,
-                inner.right_top(),
-                Align2::RIGHT_TOP,
-                &right,
-                ui_font(11.0 * k),
-                FAINT,
-                inner.width() * 0.48,
-            );
+        if la > 0.01 {
+            title_text(p, inner, &title, &right, k, la);
         }
         Rect::from_min_max(pos2(inner.left(), inner.top() + TITLE_H * k), inner.max)
     } else {
@@ -179,6 +167,29 @@ pub fn paint(p: &Painter, rect: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
         TileKind::List => list(p, body, t, c),
         TileKind::Clock => clock(p, body, c),
         TileKind::System => system(p, body, c),
+    }
+}
+
+fn title_text(p: &Painter, inner: Rect, title: &str, right: &str, k: f32, alpha: f32) {
+    widgets::text_fit(
+        p,
+        inner.left_top(),
+        Align2::LEFT_TOP,
+        &title.to_uppercase(),
+        ui_font(11.0 * k),
+        DIM.gamma_multiply(alpha),
+        inner.width() * 0.5,
+    );
+    if !right.is_empty() {
+        widgets::text_fit(
+            p,
+            inner.right_top(),
+            Align2::RIGHT_TOP,
+            right,
+            ui_font(11.0 * k),
+            FAINT.gamma_multiply(alpha),
+            inner.width() * 0.48,
+        );
     }
 }
 
@@ -405,15 +416,17 @@ fn paint_rows(p: &Painter, r: Rect, rows: &[Row], c: &mut Ctx) {
         }
         let vr = Align2::RIGHT_CENTER.anchor_size(pos2(r.right(), y), g.size());
         p.galley(vr.min, g, row.color);
-        widgets::text_fit(
-            p,
-            pos2(label_x, y),
-            Align2::LEFT_CENTER,
-            label,
-            ui_font(fs),
-            DIM,
-            room,
-        );
+        if c.labels > 0.01 {
+            widgets::text_fit(
+                p,
+                pos2(label_x, y),
+                Align2::LEFT_CENTER,
+                label,
+                ui_font(fs),
+                DIM.gamma_multiply(c.labels),
+                room,
+            );
+        }
     }
 }
 
@@ -706,7 +719,7 @@ fn disk(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
                 Align2::LEFT_CENTER,
                 name,
                 ui_font(10.5 * c.k),
-                DIM,
+                DIM.gamma_multiply(c.labels),
             );
             let total = s
                 .get(&id.replace("/load", "/total"))
@@ -897,7 +910,7 @@ fn fans(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
                 Align2::CENTER_TOP,
                 &name,
                 ui_font(10.5 * k),
-                DIM,
+                DIM.gamma_multiply(c.labels),
                 cw - 8.0,
             );
         }
@@ -976,7 +989,7 @@ fn fan_rows(
             Align2::LEFT_CENTER,
             &name,
             ui_font(fs * 0.95),
-            DIM,
+            DIM.gamma_multiply(c.labels),
             (vr.left() - lx - 6.0).max(0.0),
         );
     }
@@ -1031,7 +1044,7 @@ fn list_rows(p: &Painter, body: Rect, items: &[&Sensor], t: &Tile, c: &mut Ctx, 
             Align2::LEFT_CENTER,
             &name,
             ui_font(12.0 * c.k),
-            DIM,
+            DIM.gamma_multiply(c.labels),
             label_w.max(0.0),
         );
         if bars {
@@ -1237,7 +1250,11 @@ fn sensor(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
         }
         SensorStyle::Auto => {}
     }
-    None
+    Some(format!(
+        "min {}  ·  max {}\n(right-click → Reset min / max)",
+        fmt_minmax(c.cfg, s, s.min),
+        fmt_minmax(c.cfg, s, s.max)
+    ))
 }
 
 fn fmt_minmax(cfg: &Config, s: &Sensor, v: f32) -> String {
@@ -1339,7 +1356,13 @@ fn system(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         if y > r.bottom() {
             break;
         }
-        p.text(pos2(r.left(), y), Align2::LEFT_CENTER, *k, ui_font(fs), DIM);
+        p.text(
+            pos2(r.left(), y),
+            Align2::LEFT_CENTER,
+            *k,
+            ui_font(fs),
+            DIM.gamma_multiply(c.labels),
+        );
         widgets::text_fit(
             p,
             pos2(r.left() + 58.0, y),

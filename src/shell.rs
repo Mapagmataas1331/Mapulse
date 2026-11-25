@@ -126,7 +126,19 @@ struct Shell {
 }
 
 pub fn run(opts: Options, ctx: egui::Context, make: MakeApp) {
+    use winit::platform::windows::EventLoopBuilderExtWindows;
+    // the global show/hide hotkey arrives as WM_HOTKEY in our queue; handle it
+    // right in the message loop so it works while nothing else runs
+    let hk = ctx.clone();
     let el = EventLoop::<UserEvent>::with_user_event()
+        .with_msg_hook(move |msg| {
+            if let Some(h) = crate::win::is_hotkey_msg(msg) {
+                crate::win::toggle(h);
+                hk.request_repaint();
+                return true;
+            }
+            false
+        })
         .build()
         .expect("event loop");
     let proxy = el.create_proxy();

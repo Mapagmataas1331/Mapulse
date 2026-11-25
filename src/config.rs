@@ -102,6 +102,8 @@ pub struct Behavior {
     pub close_to_tray: bool,
     pub minimize_to_tray: bool,
     pub start_hidden: bool,
+    /// global show/hide hotkey, e.g. "Ctrl+Alt+M" (empty = off)
+    pub hotkey: String,
 }
 
 impl Default for Behavior {
@@ -113,6 +115,7 @@ impl Default for Behavior {
             close_to_tray: true,
             minimize_to_tray: false,
             start_hidden: false,
+            hotkey: "Ctrl+Alt+M".into(),
         }
     }
 }
@@ -137,6 +140,96 @@ impl Default for Thresholds {
             load_crit: 90.0,
         }
     }
+}
+
+/// OLED burn-in protection: keep static pixels from sitting at the same spot
+/// at the same brightness for hours.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Oled {
+    pub enabled: bool,
+    /// move the whole layout a few pixels along a small orbit
+    pub pixel_shift: bool,
+    /// orbit radius in pixels
+    pub shift_px: f32,
+    /// one orbit step every this many seconds
+    pub shift_every_s: u32,
+    /// dim everything after this many seconds without mouse/keyboard input
+    /// over the window (0 = never)
+    pub dim_after_s: u32,
+    /// brightness while dimmed, 0.1..1
+    pub dim_to: f32,
+    /// hide tile titles and row labels after this many idle seconds (0 = never)
+    pub hide_labels_after_s: u32,
+    /// pure black window and tile backgrounds (OLED pixels fully off), no
+    /// tile borders
+    pub pure_black: bool,
+}
+
+impl Default for Oled {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            pixel_shift: true,
+            shift_px: 3.0,
+            shift_every_s: 60,
+            dim_after_s: 120,
+            dim_to: 0.45,
+            hide_labels_after_s: 300,
+            pure_black: true,
+        }
+    }
+}
+
+/// Alert-driven opacity: calm tiles fade into the background, tiles with
+/// out-of-range or unstable readings come forward in their status colour.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Alerts {
+    pub enabled: bool,
+    /// opacity of a calm tile (background and contents), 0..1
+    pub calm_opacity: f32,
+    /// glowing outline in the status colour
+    pub glow: bool,
+    /// pulse the outline while critical
+    pub pulse: bool,
+    /// temperature rising this many °C within ~5 s counts as unstable
+    pub temp_rise_c: f32,
+    /// fan above this rpm is "high"
+    pub fan_rpm_high: f32,
+    /// pump below this rpm is "low" (0 = stopped is always critical)
+    pub pump_rpm_low: f32,
+    /// volume with less free space than this (percent) is "low"
+    pub disk_free_pct: f32,
+    /// memory use warning, percent
+    pub ram_pct: f32,
+}
+
+impl Default for Alerts {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            calm_opacity: 0.35,
+            glow: true,
+            pulse: true,
+            temp_rise_c: 8.0,
+            fan_rpm_high: 2400.0,
+            pump_rpm_low: 800.0,
+            disk_free_pct: 10.0,
+            ram_pct: 85.0,
+        }
+    }
+}
+
+/// A named layout (tiles + grid) the user can switch to.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[serde(default)]
+pub struct Preset {
+    pub name: String,
+    pub grid_cols: i32,
+    pub grid_rows: i32,
+    #[serde(rename = "tile")]
+    pub tiles: Vec<Tile>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -302,7 +395,11 @@ pub struct Config {
     pub thresholds: Thresholds,
     pub sources: Sources,
     pub fans: Fans,
+    pub oled: Oled,
+    pub alerts: Alerts,
     pub tiles: Vec<Tile>,
+    #[serde(rename = "preset")]
+    pub presets: Vec<Preset>,
 }
 
 impl Default for Config {
@@ -316,7 +413,10 @@ impl Default for Config {
             thresholds: Thresholds::default(),
             sources: Sources::default(),
             fans: Fans::default(),
+            oled: Oled::default(),
+            alerts: Alerts::default(),
             tiles: crate::layout::default_tiles(),
+            presets: Vec::new(),
         }
     }
 }
@@ -338,6 +438,10 @@ pub fn dir() -> PathBuf {
 }
 
 pub fn path() -> PathBuf {
+    // MAPULSE_CONFIG=<file>: use another config file (testing, screenshots)
+    if let Some(p) = std::env::var_os("MAPULSE_CONFIG") {
+        return PathBuf::from(p);
+    }
     dir().join("config.toml")
 }
 
@@ -351,7 +455,7 @@ impl Config {
                 }
                 Err(_) => {
                     // keep the broken file for the user, start fresh
-                    let _ = std::fs::rename(path(), dir().join("config.broken.toml"));
+                    let _ = std::fs::rename(path(), path().with_extension("broken.toml"));
                     Self::fresh()
                 }
             },
@@ -360,11 +464,14 @@ impl Config {
     }
 
     pub fn save(&self) {
-        let _ = std::fs::create_dir_all(dir());
+        let path = path();
+        if let Some(d) = path.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
         if let Ok(s) = toml::to_string_pretty(self) {
-            let tmp = dir().join("config.toml.tmp");
+            let tmp = path.with_extension("toml.tmp");
             if std::fs::write(&tmp, s).is_ok() {
-                let _ = std::fs::rename(&tmp, path());
+                let _ = std::fs::rename(&tmp, &path);
             }
         }
     }
@@ -381,6 +488,12 @@ impl Config {
         a.grid = a.grid.clamp(8.0, 64.0);
         a.gap = a.gap.clamp(0.0, 24.0);
         self.fans.prune();
+        let o = &mut self.oled;
+        o.shift_px = o.shift_px.clamp(1.0, 12.0);
+        o.shift_every_s = o.shift_every_s.clamp(5, 3600);
+        o.dim_to = o.dim_to.clamp(0.1, 1.0);
+        let al = &mut self.alerts;
+        al.calm_opacity = al.calm_opacity.clamp(0.05, 1.0);
         self.window.w = self.window.w.max(160.0);
         self.window.h = self.window.h.max(100.0);
         for t in &mut self.tiles {
@@ -388,6 +501,7 @@ impl Config {
             t.h = t.h.max(2);
             t.x = t.x.max(0);
             t.y = t.y.max(0);
+            t.opacity = t.opacity.map(|o| o.clamp(0.0, 1.0));
         }
         // layouts from before the proportional grid: the grid is exactly the
         // area the tiles cover, so they fill the window
@@ -395,5 +509,62 @@ impl Config {
         let a = &mut self.appearance;
         a.grid_cols = a.grid_cols.max(ex).clamp(4, 120);
         a.grid_rows = a.grid_rows.max(ey).clamp(4, 120);
+    }
+}
+
+impl Preset {
+    pub fn of(name: &str, c: &Config) -> Self {
+        Self {
+            name: name.to_owned(),
+            grid_cols: c.appearance.grid_cols,
+            grid_rows: c.appearance.grid_rows,
+            tiles: c.tiles.clone(),
+        }
+    }
+    pub fn apply(&self, c: &mut Config) {
+        c.tiles = self.tiles.clone();
+        let (ex, ey) = crate::layout::extent(&c.tiles);
+        c.appearance.grid_cols = self.grid_cols.max(ex).clamp(4, 120);
+        c.appearance.grid_rows = self.grid_rows.max(ey).clamp(4, 120);
+    }
+    /// Layout as TOML text (clipboard export).
+    pub fn to_text(&self) -> String {
+        toml::to_string_pretty(self).unwrap_or_default()
+    }
+    pub fn from_text(s: &str) -> Option<Self> {
+        let mut p: Preset = toml::from_str(s).ok()?;
+        if p.tiles.is_empty() {
+            return None;
+        }
+        for (i, t) in p.tiles.iter_mut().enumerate() {
+            t.id = i as u64 + 1;
+            t.w = t.w.max(2);
+            t.h = t.h.max(2);
+            t.x = t.x.max(0);
+            t.y = t.y.max(0);
+        }
+        Some(p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preset_text_round_trip() {
+        let c = Config::fresh();
+        let p = Preset::of("x", &c);
+        let q = Preset::from_text(&p.to_text()).unwrap();
+        assert_eq!(q.tiles.len(), c.tiles.len());
+        assert_eq!(q.grid_cols, c.appearance.grid_cols);
+        assert!(Preset::from_text("nonsense = [").is_none());
+    }
+
+    #[test]
+    fn old_config_without_new_sections_loads() {
+        let c: Config = toml::from_str("fahrenheit = true").unwrap();
+        assert!(!c.oled.enabled && !c.alerts.enabled);
+        assert_eq!(c.behavior.hotkey, "Ctrl+Alt+M");
     }
 }

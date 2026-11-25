@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Mapulse — a tiny, efficient hardware monitor.
 
+mod alerts;
 mod app;
 mod config;
 mod fans;
@@ -51,7 +52,11 @@ fn main() {
         .with_window_icon(icon.clone())
         .with_taskbar_icon(icon);
     if let (Some(x), Some(y)) = (cfg.window.x, cfg.window.y) {
-        attrs = attrs.with_position(LogicalPosition::new(x, y));
+        // saved on a monitor that is gone (unplugged, layout changed): let
+        // Windows place the window instead of opening it off-screen
+        if win::position_visible(x, y) {
+            attrs = attrs.with_position(LogicalPosition::new(x, y));
+        }
     }
     let click_through = a.click_through;
 

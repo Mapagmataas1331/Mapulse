@@ -20,7 +20,8 @@ pub enum Action {
 pub type Actions = Arc<Mutex<Vec<Action>>>;
 
 pub struct Tray {
-    _icon: TrayIcon,
+    icon: TrayIcon,
+    tooltip: String,
     pub ontop: CheckMenuItem,
     pub click: CheckMenuItem,
 }
@@ -108,8 +109,19 @@ pub fn create(
         })));
     }
     Some(Tray {
-        _icon: icon,
+        icon,
+        tooltip: String::new(),
         ontop: ontop_i,
         click: click_i,
     })
+}
+
+impl Tray {
+    /// Update the hover text (only touches the shell when it changed).
+    pub fn set_tooltip(&mut self, s: String) {
+        if s != self.tooltip {
+            let _ = self.icon.set_tooltip(Some(&s));
+            self.tooltip = s;
+        }
+    }
 }

@@ -86,6 +86,8 @@ pub struct Tile {
     /// sensor ids or "@role" keys (Sensor / List / Temps / Fans filters)
     pub sensors: Vec<String>,
     pub style: SensorStyle,
+    /// background opacity for this tile (None = the global setting)
+    pub opacity: Option<f32>,
 }
 
 impl Default for Tile {
@@ -100,6 +102,7 @@ impl Default for Tile {
             title: String::new(),
             sensors: Vec::new(),
             style: SensorStyle::Auto,
+            opacity: None,
         }
     }
 }
@@ -130,6 +133,42 @@ pub fn default_tiles() -> Vec<Tile> {
         Tile::new(7, Temps, 0, 14, 14, 6),
         Tile::new(8, Clock, 14, 14, 7, 6),
         Tile::new(9, System, 21, 14, 10, 6),
+    ]
+}
+
+/// Layouts offered in Settings → Layouts.
+pub fn builtin_presets() -> Vec<crate::config::Preset> {
+    use TileKind::*;
+    let p = |name: &str, tiles: Vec<Tile>| {
+        let (c, r) = extent(&tiles);
+        crate::config::Preset {
+            name: name.into(),
+            grid_cols: c,
+            grid_rows: r,
+            tiles,
+        }
+    };
+    vec![
+        p("Default", default_tiles()),
+        p(
+            "Compact",
+            vec![
+                Tile::new(1, Cpu, 0, 0, 10, 8),
+                Tile::new(2, Gpu, 10, 0, 10, 8),
+                Tile::new(3, Memory, 0, 8, 10, 6),
+                Tile::new(4, Fans, 10, 8, 10, 6),
+            ],
+        ),
+        p(
+            "Strip",
+            vec![
+                Tile::new(1, Cpu, 0, 0, 9, 6),
+                Tile::new(2, Gpu, 9, 0, 9, 6),
+                Tile::new(3, Memory, 18, 0, 9, 6),
+                Tile::new(4, Fans, 27, 0, 9, 6),
+                Tile::new(5, Network, 36, 0, 9, 6),
+            ],
+        ),
     ]
 }
 

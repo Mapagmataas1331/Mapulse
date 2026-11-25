@@ -155,6 +155,10 @@ impl History {
     pub fn max(&self) -> f32 {
         self.iter().fold(0.0, f32::max)
     }
+    /// The sample `n` pushes before the newest one.
+    pub fn ago(&self, n: usize) -> Option<f32> {
+        (n < self.len).then(|| self.buf[(self.head + HIST - 1 - n) % HIST])
+    }
 }
 
 #[derive(Clone)]
@@ -253,6 +257,14 @@ impl Store {
     }
     pub fn fresh(&self) -> impl Iterator<Item = &Sensor> {
         self.sensors.iter().filter(|s| s.fresh)
+    }
+    /// Forget the recorded minimum/maximum of every sensor.
+    pub fn reset_minmax(&mut self) {
+        // fans keep their max: it decides whether a stopped fan is listed
+        for s in self.sensors.iter_mut().filter(|s| s.kind != Kind::Fan) {
+            s.min = s.target;
+            s.max = s.target;
+        }
     }
     pub fn source(&self, name: &str) -> Option<&SourceStatus> {
         self.sources.iter().find(|s| s.name == name)

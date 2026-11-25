@@ -316,3 +316,81 @@ pub fn set_frameless(hwnd: isize, on: bool) {
         );
     }
 }
+
+// ------------------------------------------------------------ global hotkey
+
+const HOTKEY_ID: i32 = 0x4D50; // "MP"
+
+/// Parse "Ctrl+Alt+M" style specs: modifiers Ctrl/Alt/Shift/Win plus one key
+/// (A–Z, 0–9, F1–F24, Space).
+pub fn parse_hotkey(spec: &str) -> Option<(u32, u32)> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let mut mods = MOD_NOREPEAT.0;
+    let mut key = None;
+    for part in spec.split('+').map(|p| p.trim().to_ascii_uppercase()) {
+        match part.as_str() {
+            "CTRL" | "CONTROL" => mods |= MOD_CONTROL.0,
+            "ALT" => mods |= MOD_ALT.0,
+            "SHIFT" => mods |= MOD_SHIFT.0,
+            "WIN" | "SUPER" => mods |= MOD_WIN.0,
+            "SPACE" => key = Some(VK_SPACE.0 as u32),
+            p if p.len() == 1 && p.chars().all(|c| c.is_ascii_alphanumeric()) => {
+                key = Some(p.as_bytes()[0] as u32)
+            }
+            p if p.starts_with('F') => {
+                let n: u32 = p[1..].parse().ok()?;
+                if !(1..=24).contains(&n) {
+                    return None;
+                }
+                key = Some(VK_F1.0 as u32 + n - 1);
+            }
+            _ => return None,
+        }
+    }
+    // a bare letter would swallow normal typing system-wide
+    if mods == MOD_NOREPEAT.0 && !matches!(key, Some(k) if k >= VK_F1.0 as u32) {
+        return None;
+    }
+    key.map(|k| (mods, k))
+}
+
+/// (Re-)register the global show/hide hotkey on our window. Empty spec just
+/// unregisters. Returns false if the spec is invalid or another app owns it.
+pub fn set_hotkey(h: isize, spec: &str) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    if h == 0 {
+        return false;
+    }
+    unsafe {
+        let _ = UnregisterHotKey(Some(hwnd(h)), HOTKEY_ID);
+        if spec.trim().is_empty() {
+            return true;
+        }
+        let Some((mods, vk)) = parse_hotkey(spec) else {
+            return false;
+        };
+        RegisterHotKey(Some(hwnd(h)), HOTKEY_ID, HOT_KEY_MODIFIERS(mods), vk).is_ok()
+    }
+}
+
+/// Message-loop hook: handles WM_HOTKEY (posted to our window's queue).
+pub fn is_hotkey_msg(msg: *const core::ffi::c_void) -> Option<isize> {
+    let m = unsafe { &*(msg as *const MSG) };
+    (m.message == WM_HOTKEY && m.wParam.0 as i32 == HOTKEY_ID).then_some(m.hwnd.0 as isize)
+}
+
+// ------------------------------------------------------------ multi-monitor
+
+/// Whether a saved window position (logical px, top-left) is still on some
+/// monitor, e.g. after a second screen was unplugged.
+pub fn position_visible(x: f32, y: f32) -> bool {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint};
+    let k = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() } as f32 / 96.0;
+    // a grab point inside the window's top area must be on screen
+    let p = POINT {
+        x: ((x + 60.0) * k) as i32,
+        y: ((y + 12.0) * k) as i32,
+    };
+    unsafe { !MonitorFromPoint(p, MONITOR_DEFAULTTONULL).is_invalid() }
+}

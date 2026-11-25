@@ -1,11 +1,12 @@
 //! The application: window/tray state machine, tile canvas, edit mode,
 //! settings and tile editor windows.
 
-use crate::config::{Config, FanIcon, FanRole, Level, LhmMode};
+use crate::alerts;
+use crate::config::{Config, FanIcon, FanRole, Level, LhmMode, Preset};
 use crate::fans;
 use crate::layout::{self, ALL_KINDS, SensorStyle, Tile, TileKind};
 use crate::sensors::lhm::{self, SetupError};
-use crate::sensors::{Kind, Sampler, SourceOpts, SourceState};
+use crate::sensors::{Kind, Role, Sampler, SourceOpts, SourceState};
 use crate::theme::{self, *};
 use crate::tiles::{self, Anim};
 use crate::tray::{self, Action, Actions};
@@ -91,6 +92,31 @@ pub struct MapulseApp {
     frame_fix: u8,
     /// test overrides active: never write config.toml
     no_save: bool,
+    /// last pointer/keyboard activity over the window (OLED idle timers)
+    last_input: Instant,
+    /// eased OLED brightness and title/label opacity, 0..1
+    oled_dim: f32,
+    oled_labels: f32,
+    /// hotkey spec currently registered, and whether that worked
+    hotkey_applied: Option<String>,
+    hotkey_ok: bool,
+    /// Settings → Layouts
+    preset_name: String,
+    layout_msg: Option<(bool, String)>,
+    /// sample tick the tray tooltip was last built from
+    tray_tick: u64,
+}
+
+/// Exponential approach of `v` to `target` with time constant `tau`;
+/// returns true while still moving.
+fn ease_to(v: &mut f32, target: f32, tau: f32, dt: f32) -> bool {
+    let d = target - *v;
+    if d.abs() < 0.004 {
+        *v = target;
+        return false;
+    }
+    *v += d * (1.0 - (-dt / tau.max(0.01)).exp());
+    true
 }
 
 impl MapulseApp {
@@ -160,6 +186,19 @@ impl MapulseApp {
             frame_fix: 3,
             no_save: std::env::var_os("MAPULSE_SIZE").is_some()
                 || std::env::var_os("MAPULSE_BORDERLESS").is_some(),
+            // MAPULSE_IDLE=<s>: pretend the user has been away this long (screenshots)
+            last_input: std::env::var("MAPULSE_IDLE")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .and_then(|s| Instant::now().checked_sub(Duration::from_secs(s)))
+                .unwrap_or_else(Instant::now),
+            oled_dim: 1.0,
+            oled_labels: 1.0,
+            hotkey_applied: None,
+            hotkey_ok: true,
+            preset_name: String::new(),
+            layout_msg: None,
+            tray_tick: 0,
         }
     }
 
@@ -369,9 +408,8 @@ impl MapulseApp {
         }
     }
 
-    fn add_tile(&mut self, kind: TileKind, sensors: Vec<String>, width: f32) -> u64 {
+    fn add_tile(&mut self, kind: TileKind, sensors: Vec<String>) -> u64 {
         let (w, h) = kind.default_size();
-        let _ = width;
         let cols = self.cfg.appearance.grid_cols;
         let (w, h) = (w.min(cols), h);
         let (x, y) = layout::find_free(&self.cfg.tiles, w, h, cols);
@@ -462,13 +500,20 @@ impl MapulseApp {
             return [0.0; 4];
         }
         let a = self.cfg.appearance.bg_opacity;
-        // premultiplied black: rgb stays 0
+        if self.cfg.oled.enabled && self.cfg.oled.pure_black {
+            return [0.0, 0.0, 0.0, a];
+        }
+        // premultiplied near-black
         let g = 8.0 / 255.0 * a;
         [g, g, g * 1.2, a]
     }
 
     pub fn logic(&mut self, ctx: &egui::Context) {
         self.handle_actions(ctx);
+        if self.hotkey_applied.as_deref() != Some(self.cfg.behavior.hotkey.as_str()) {
+            self.hotkey_ok = win::set_hotkey(self.hwnd, &self.cfg.behavior.hotkey);
+            self.hotkey_applied = Some(self.cfg.behavior.hotkey.clone());
+        }
 
         // Close button -> tray (if enabled)
         if ctx.input(|i| i.viewport().close_requested())
@@ -498,6 +543,10 @@ impl MapulseApp {
                 self.last_frame = Instant::now();
                 self.shown_at = Instant::now();
             } else {
+                if let Some(t) = &mut self.tray {
+                    t.set_tooltip("Mapulse (hidden, sensors paused)".into());
+                }
+                self.tray_tick = 0;
                 // Hand RAM back to Windows while we sit in the tray.
                 win::trim_working_set();
             }
@@ -528,6 +577,37 @@ impl MapulseApp {
         self.last_frame = now;
         self.anim.fps = self.cfg.behavior.anim_fps;
         self.anim.animating = false;
+        let dt = self.anim.dt;
+
+        // ---- OLED: idle dimming / label fade / pixel shift -------------------
+        let o = self.cfg.oled.clone();
+        let input = ctx.input(|i| {
+            i.pointer.delta() != egui::Vec2::ZERO
+                || i.pointer.any_down()
+                || i.smooth_scroll_delta != egui::Vec2::ZERO
+                || !i.keys_down.is_empty()
+        });
+        if input || self.edit || self.settings_open || self.editing_tile.is_some() {
+            self.last_input = now;
+        }
+        let idle = (now - self.last_input).as_secs_f32();
+        let after = |s: u32| o.enabled && s > 0 && idle > s as f32;
+        let (dim_t, lab_t) = (
+            if after(o.dim_after_s) { o.dim_to } else { 1.0 },
+            if after(o.hide_labels_after_s) {
+                0.0
+            } else {
+                1.0
+            },
+        );
+        // wake up quickly, fall asleep slowly
+        let tau = |cur: f32, t: f32| if t > cur { 0.12 } else { 1.2 };
+        let (td, tl) = (tau(self.oled_dim, dim_t), tau(self.oled_labels, lab_t));
+        if ease_to(&mut self.oled_dim, dim_t, td, dt)
+            | ease_to(&mut self.oled_labels, lab_t, tl, dt)
+        {
+            self.anim.animating = true;
+        }
 
         self.fit_zoom(&ctx);
         if self.frame_fix > 0 {
@@ -536,8 +616,24 @@ impl MapulseApp {
             ctx.request_repaint();
         }
         let full = ui.max_rect();
-        let (origin, cell) = self.grid(full);
-        let painter = ui.painter().clone();
+        // pixel shift: the layout walks a small orbit (8 positions, visited
+        // in a star pattern so consecutive steps are far apart)
+        let area = if o.enabled && o.pixel_shift && !self.edit {
+            let secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let step = secs / o.shift_every_s.max(1) as u64;
+            let ang = (step % 8) as f32 * std::f32::consts::TAU * 3.0 / 8.0;
+            let off = vec2(ang.cos(), ang.sin()) * o.shift_px;
+            full.shrink(o.shift_px)
+                .translate(vec2(off.x.round(), off.y.round()))
+        } else {
+            full
+        };
+        let (origin, cell) = self.grid(area);
+        let mut painter = ui.painter().clone();
+        painter.multiply_opacity(self.oled_dim);
 
         // ---- borderless window resizing via edges ---------------------------
         let mut edge_hit = false;
@@ -608,8 +704,16 @@ impl MapulseApp {
             self.anim.animating = true;
         }
         let a = self.cfg.appearance.clone();
-        let tile_bg = Color32::from_rgba_unmultiplied(22, 22, 28, (a.tile_opacity * 255.0) as u8);
-        let border = Color32::from_white_alpha(if a.tile_border { 16 } else { 0 });
+        let black = o.enabled && o.pure_black;
+        let tile_rgb = if black {
+            Color32::BLACK
+        } else {
+            Color32::from_rgb(22, 22, 28)
+        };
+        let border = Color32::from_white_alpha(if a.tile_border && !black { 16 } else { 0 });
+        let al = self.cfg.alerts.clone();
+        let time = ctx.input(|i| i.time) as f32;
+        let mut reset_minmax = false;
         let radius = a.radius.clamp(0.0, 40.0) as u8;
         let mut remove: Option<u64> = None;
         let mut edit_tile: Option<u64> = None;
@@ -617,7 +721,6 @@ impl MapulseApp {
         let mut start_drag: Option<Drag> = None;
         let mut stop_drag = false;
         let mut drag_delta = egui::Vec2::ZERO;
-        let mut menu_for: Option<u64> = None;
         let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
 
         for t in &self.cfg.tiles {
@@ -626,17 +729,83 @@ impl MapulseApp {
                 continue;
             }
             let resp = ui.interact(rect, Id::unique(("tile", t.id)), Sense::click_and_drag());
-            painter.rect_filled(rect, radius, tile_bg);
-            if border.a() > 0 {
-                painter.rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
+            let base = t.opacity.unwrap_or(a.tile_opacity);
+            // alert mode: calm tiles fade back, tiles with problems come
+            // forward (more opaque, tinted, glowing in their status colour)
+            let (lvl, raw, acol) = if al.enabled {
+                let x = alerts::of_tile(&self.cfg, &store, t);
+                let e = self.anim.alert.entry(t.id).or_insert(x.level);
+                if ease_to(e, x.level, 0.35, dt) {
+                    self.anim.animating = true;
+                }
+                (*e, x.level, x.color)
+            } else {
+                (0.0, 0.0, Color32::TRANSPARENT)
+            };
+            let (op, bg_a, bg_rgb) = if al.enabled {
+                let op = al.calm_opacity + (1.0 - al.calm_opacity) * lvl;
+                let a0 = base * al.calm_opacity;
+                let rgb = if lvl > 0.0 {
+                    theme::lerp(tile_rgb, acol, 0.16 * lvl)
+                } else {
+                    tile_rgb
+                };
+                (op, a0 + (base.max(0.8) - a0) * lvl, rgb)
+            } else {
+                (1.0, base, tile_rgb)
+            };
+            painter.rect_filled(
+                rect,
+                radius,
+                Color32::from_rgba_unmultiplied(
+                    bg_rgb.r(),
+                    bg_rgb.g(),
+                    bg_rgb.b(),
+                    (bg_a * 255.0) as u8,
+                ),
+            );
+            if al.enabled && al.glow && lvl > 0.02 {
+                let pf = if al.pulse && raw >= 0.75 {
+                    self.anim.animating = true;
+                    0.55 + 0.45 * (0.5 + 0.5 * (time * std::f32::consts::TAU * 0.8).sin())
+                } else {
+                    1.0
+                };
+                let g = lvl * pf;
+                painter.rect_stroke(
+                    rect,
+                    radius,
+                    Stroke::new(1.5, acol.gamma_multiply(g)),
+                    StrokeKind::Inside,
+                );
+                // soft outer glow into the gap
+                let reach = (a.gap * 0.5).clamp(1.5, 4.5);
+                for i in 1..=3 {
+                    let d = reach * i as f32 / 3.0;
+                    painter.rect_stroke(
+                        rect.expand(d - 0.75),
+                        radius.saturating_add(d as u8),
+                        Stroke::new(1.5, acol.gamma_multiply(g * 0.4 / i as f32)),
+                        StrokeKind::Inside,
+                    );
+                }
+            } else if border.a() > 0 {
+                painter.rect_stroke(
+                    rect,
+                    radius,
+                    Stroke::new(1.0, border.gamma_multiply(op)),
+                    StrokeKind::Inside,
+                );
             }
-            let tp = painter.with_clip_rect(rect.intersect(full));
+            let mut tp = painter.with_clip_rect(rect.intersect(full));
+            tp.multiply_opacity(op);
             let mut c = tiles::Ctx {
                 cfg: &self.cfg,
                 store: &store,
                 anim: &mut self.anim,
                 logo: self.logo.as_ref().map(|t| t.id()),
                 k: 1.0,
+                labels: self.oled_labels,
             };
             let hint = tiles::paint(&tp, rect, t, &mut c);
 
@@ -745,9 +914,6 @@ impl MapulseApp {
                     resp.clone().on_hover_text(h);
                 }
             }
-            if resp.secondary_clicked() {
-                menu_for = Some(t.id);
-            }
             resp.context_menu(|ui| {
                 if ui.button("Edit this tile…").clicked() {
                     edit_tile = Some(t.id);
@@ -755,6 +921,10 @@ impl MapulseApp {
                 }
                 if ui.button("Remove this tile").clicked() {
                     remove = Some(t.id);
+                    ui.close();
+                }
+                if ui.button("Reset min / max").clicked() {
+                    reset_minmax = true;
                     ui.close();
                 }
                 ui.separator();
@@ -779,7 +949,34 @@ impl MapulseApp {
                 }
             });
         }
-        let _ = menu_for;
+        if reset_minmax {
+            store.reset_minmax();
+        }
+        // tray tooltip with the key readings (only while visible: hidden
+        // means no sampling at all)
+        if store.tick != self.tray_tick
+            && let Some(tray) = &mut self.tray
+        {
+            self.tray_tick = store.tick;
+            let cfg = &self.cfg;
+            let mut tip = String::from("Mapulse");
+            let mut line = |name: &str, load: Option<f32>, temp: Option<f32>| {
+                let mut parts = Vec::new();
+                if let Some(l) = load {
+                    parts.push(format!("{l:.0}%"));
+                }
+                if let Some(t) = temp {
+                    parts.push(theme::fmt_temp(cfg, t));
+                }
+                if !parts.is_empty() {
+                    tip += &format!("\n{name} {}", parts.join(" · "));
+                }
+            };
+            line("CPU", store.val(Role::CpuLoad), store.val(Role::CpuTemp));
+            line("GPU", store.val(Role::GpuLoad), store.val(Role::GpuTemp));
+            line("RAM", store.val(Role::RamLoad), None);
+            tray.set_tooltip(tip);
+        }
         drop(store);
 
         // apply drag (snap to grid live)
@@ -830,7 +1027,6 @@ impl MapulseApp {
 
         // ---- edit toolbar -------------------------------------------------------
         if self.edit {
-            let width = full.width();
             egui::Area::new(Id::unique("edit_bar"))
                 .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -10.0))
                 .show(&ctx, |ui| {
@@ -839,7 +1035,7 @@ impl MapulseApp {
                             ui.menu_button("Add tile", |ui| {
                                 for k in ALL_KINDS {
                                     if ui.button(k.label()).clicked() {
-                                        let id = self.add_tile(*k, Vec::new(), width);
+                                        let id = self.add_tile(*k, Vec::new());
                                         if matches!(k, TileKind::Sensor | TileKind::List) {
                                             self.editing_tile = Some(id);
                                         }
@@ -885,7 +1081,7 @@ impl MapulseApp {
         }
 
         if self.settings_open {
-            self.settings_window(&ctx, full.width());
+            self.settings_window(&ctx);
         }
         if self.editing_tile.is_some() {
             self.tile_window(&ctx);
@@ -945,7 +1141,7 @@ impl MapulseApp {
 // ------------------------------------------------------------------ windows
 
 impl MapulseApp {
-    fn settings_window(&mut self, ctx: &egui::Context, width: f32) {
+    fn settings_window(&mut self, ctx: &egui::Context) {
         let mut open = self.settings_open;
         egui::Window::new("Settings")
             .open(&mut open)
@@ -954,15 +1150,15 @@ impl MapulseApp {
             .default_size([470.0, 520.0])
             .show(ctx, |ui| {
                 egui::ScrollArea::both().show(ui, |ui| {
-                    self.settings_ui(ui, width);
+                    self.settings_ui(ui);
                 });
             });
         self.settings_open = open;
     }
 
-    fn settings_ui(&mut self, ui: &mut egui::Ui, width: f32) {
+    fn settings_ui(&mut self, ui: &mut egui::Ui) {
         egui::CollapsingHeader::new("Appearance")
-            .default_open(true)
+            .default_open(section_open("appearance"))
             .show(ui, |ui| {
                 let a = &mut self.cfg.appearance;
                 ui.add(egui::Slider::new(&mut a.bg_opacity, 0.0..=1.0).text("Window background"));
@@ -1002,8 +1198,9 @@ impl MapulseApp {
                         .text("Corner radius"),
                 );
             });
+        let hotkey_ok = self.hotkey_ok;
         egui::CollapsingHeader::new("Behavior")
-            .default_open(true)
+            .default_open(section_open("behavior"))
             .show(ui, |ui| {
                 let b = &mut self.cfg.behavior;
                 ui.add(
@@ -1023,6 +1220,26 @@ impl MapulseApp {
                 ui.checkbox(&mut b.close_to_tray, "Close button hides to tray");
                 ui.checkbox(&mut b.minimize_to_tray, "Minimize hides to tray");
                 ui.checkbox(&mut b.start_hidden, "Start hidden in tray");
+                ui.horizontal(|ui| {
+                    ui.label("Show / hide hotkey");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut b.hotkey)
+                            .desired_width(120.0)
+                            .hint_text("off"),
+                    )
+                    .on_hover_text(
+                        "e.g. Ctrl+Alt+M, Win+Shift+F9. Works from anywhere; empty = off.",
+                    );
+                });
+                if !hotkey_ok && !b.hotkey.trim().is_empty() {
+                    ui.label(
+                        egui::RichText::new(
+                            "Hotkey not active: not a valid combination or used by another app.",
+                        )
+                        .small()
+                        .color(CRIT),
+                    );
+                }
                 if ui
                     .checkbox(&mut self.autostart, "Start with Windows")
                     .changed()
@@ -1039,6 +1256,9 @@ impl MapulseApp {
                 );
             });
         self.fans_ui(ui);
+        self.alerts_ui(ui);
+        self.oled_ui(ui);
+        self.layouts_ui(ui);
         egui::CollapsingHeader::new("Units & colors").show(ui, |ui| {
             ui.checkbox(&mut self.cfg.fahrenheit, "Fahrenheit");
             let t = &mut self.cfg.thresholds;
@@ -1048,7 +1268,7 @@ impl MapulseApp {
             ui.add(egui::Slider::new(&mut t.load_warn, 30.0..=95.0).text("Load warning %"));
             ui.add(egui::Slider::new(&mut t.load_crit, 50.0..=100.0).text("Load critical %"));
         });
-        egui::CollapsingHeader::new("Sensor sources").default_open(true).show(ui, |ui| {
+        egui::CollapsingHeader::new("Sensor sources").default_open(section_open("sources")).show(ui, |ui| {
             let s = &mut self.cfg.sources;
             ui.checkbox(&mut s.hwinfo, "Use HWiNFO shared memory when available (cheapest, most sensors)");
             ui.checkbox(&mut s.nvml, "NVIDIA GPU via NVML");
@@ -1098,16 +1318,18 @@ impl MapulseApp {
             }
         });
         let mut add: Option<String> = None;
+        let mut reset_mm = false;
         egui::CollapsingHeader::new("All sensors").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Filter");
                 ui.text_edit_singleline(&mut self.filter);
+                reset_mm = ui.button("Reset min / max").clicked();
             });
             let store = self.sampler.store();
             let f = self.filter.to_lowercase();
             let mut last_group = "";
             egui::Grid::new("sensors")
-                .num_columns(3)
+                .num_columns(4)
                 .striped(true)
                 .show(ui, |ui| {
                     for s in store.fresh() {
@@ -1121,11 +1343,22 @@ impl MapulseApp {
                             ui.label(egui::RichText::new(&s.group).strong().color(ACCENT));
                             ui.label("");
                             ui.label("");
+                            ui.label("");
                             ui.end_row();
                             last_group = &s.group;
                         }
                         ui.label(&s.name).on_hover_text(&s.id);
                         ui.colored_label(sensor_color(&self.cfg, s), fmt_value(&self.cfg, s));
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} – {}",
+                                fmt_at(&self.cfg, s, s.min),
+                                fmt_at(&self.cfg, s, s.max)
+                            ))
+                            .small()
+                            .color(DIM),
+                        )
+                        .on_hover_text("min – max since start");
                         if ui.small_button("+ tile").clicked() {
                             add = Some(s.id.clone());
                         }
@@ -1134,7 +1367,10 @@ impl MapulseApp {
                 });
         });
         if let Some(id) = add {
-            self.add_tile(TileKind::Sensor, vec![id], width);
+            self.add_tile(TileKind::Sensor, vec![id]);
+        }
+        if reset_mm {
+            self.sampler.store().reset_minmax();
         }
         egui::CollapsingHeader::new("About").show(ui, |ui| {
             ui.label(format!("Mapulse {}", env!("CARGO_PKG_VERSION")));
@@ -1326,6 +1562,22 @@ impl MapulseApp {
                         ui.add(egui::DragValue::new(&mut t.h).range(2..=80).prefix("h "));
                     });
                     ui.end_row();
+                    ui.label("Background");
+                    ui.horizontal(|ui| {
+                        let mut own = t.opacity.is_some();
+                        if ui.checkbox(&mut own, "own").changed() {
+                            t.opacity = own.then_some(view_cfg.appearance.tile_opacity);
+                        }
+                        match &mut t.opacity {
+                            Some(o) => {
+                                ui.add(egui::Slider::new(o, 0.0..=1.0));
+                            }
+                            None => {
+                                ui.label(egui::RichText::new("as in Settings").color(DIM));
+                            }
+                        }
+                    });
+                    ui.end_row();
                     if t.kind == TileKind::Sensor {
                         ui.label("Style");
                         egui::ComboBox::from_id_salt("style")
@@ -1418,4 +1670,213 @@ impl MapulseApp {
             self.editing_tile = None;
         }
     }
+}
+
+fn fmt_at(cfg: &Config, s: &crate::sensors::Sensor, v: f32) -> String {
+    let mut x = s.clone();
+    x.value = v;
+    fmt_value(cfg, &x)
+}
+
+impl MapulseApp {
+    /// Settings → Alert highlighting.
+    fn alerts_ui(&mut self, ui: &mut egui::Ui) {
+        egui::CollapsingHeader::new("Alert highlighting")
+            .default_open(section_open("alerts") && sections_env().is_some())
+            .show(ui, |ui| {
+                let al = &mut self.cfg.alerts;
+                ui.checkbox(
+                    &mut al.enabled,
+                    "Fade calm tiles, bring tiles with problems forward",
+                );
+                ui.add_enabled_ui(al.enabled, |ui| {
+                    ui.add(
+                        egui::Slider::new(&mut al.calm_opacity, 0.05..=1.0)
+                            .text("Calm tile opacity"),
+                    );
+                    ui.checkbox(&mut al.glow, "Glow in the status colour");
+                    ui.checkbox(&mut al.pulse, "Pulse while critical");
+                    ui.add(
+                        egui::Slider::new(&mut al.temp_rise_c, 2.0..=20.0)
+                            .step_by(0.5)
+                            .text("Unstable: °C rise within 5 s"),
+                    );
+                    ui.add(
+                        egui::Slider::new(&mut al.fan_rpm_high, 800.0..=5000.0)
+                            .step_by(100.0)
+                            .text("Fan high above rpm"),
+                    );
+                    ui.add(
+                        egui::Slider::new(&mut al.pump_rpm_low, 100.0..=3000.0)
+                            .step_by(50.0)
+                            .text("Pump low below rpm"),
+                    );
+                    ui.add(
+                        egui::Slider::new(&mut al.disk_free_pct, 1.0..=50.0)
+                            .step_by(1.0)
+                            .text("Disk low below % free"),
+                    );
+                    ui.add(
+                        egui::Slider::new(&mut al.ram_pct, 50.0..=99.0)
+                            .step_by(1.0)
+                            .text("Memory high from %"),
+                    );
+                    ui.label(
+                        egui::RichText::new(
+                            "Temperatures and load use the warm/hot and load thresholds under \
+                         Units & colors. A stopped pump or CPU fan is always critical.",
+                        )
+                        .small()
+                        .color(DIM),
+                    );
+                });
+            });
+    }
+
+    /// Settings → Burn-in protection (OLED).
+    fn oled_ui(&mut self, ui: &mut egui::Ui) {
+        egui::CollapsingHeader::new("Burn-in protection (OLED)")
+            .default_open(section_open("oled") && sections_env().is_some())
+            .show(ui, |ui| {
+                let o = &mut self.cfg.oled;
+                ui.checkbox(&mut o.enabled, "Protect OLED screens");
+                ui.add_enabled_ui(o.enabled, |ui| {
+                    ui.checkbox(
+                        &mut o.pixel_shift,
+                        "Shift the layout a few pixels over time",
+                    );
+                    ui.add_enabled_ui(o.pixel_shift, |ui| {
+                        ui.add(
+                            egui::Slider::new(&mut o.shift_px, 1.0..=8.0)
+                                .step_by(1.0)
+                                .text("Shift radius, px"),
+                        );
+                        ui.add(
+                            egui::Slider::new(&mut o.shift_every_s, 10..=600)
+                                .step_by(10.0)
+                                .text("Move every, s"),
+                        );
+                    });
+                    ui.add(
+                        egui::Slider::new(&mut o.dim_after_s, 0..=1800)
+                            .step_by(10.0)
+                            .text("Dim after idle, s (0 = never)"),
+                    );
+                    ui.add(egui::Slider::new(&mut o.dim_to, 0.1..=1.0).text("Dimmed brightness"));
+                    ui.add(
+                        egui::Slider::new(&mut o.hide_labels_after_s, 0..=3600)
+                            .step_by(10.0)
+                            .text("Fade titles & labels after idle, s (0 = never)"),
+                    );
+                    ui.checkbox(&mut o.pure_black, "Pure black background, no tile borders");
+                    ui.label(
+                        egui::RichText::new(
+                            "Idle = no mouse or keyboard over the Mapulse window; moving the \
+                         mouse over it wakes it up. Values keep updating while dimmed.",
+                        )
+                        .small()
+                        .color(DIM),
+                    );
+                });
+            });
+    }
+
+    /// Settings → Layouts: built-in and saved presets, clipboard export/import.
+    fn layouts_ui(&mut self, ui: &mut egui::Ui) {
+        egui::CollapsingHeader::new("Layouts")
+            .default_open(section_open("layouts") && sections_env().is_some())
+            .show(ui, |ui| {
+                let mut apply: Option<Preset> = None;
+                let mut delete: Option<usize> = None;
+                egui::Grid::new("presets").num_columns(3).show(ui, |ui| {
+                    for p in layout::builtin_presets() {
+                        ui.label(&p.name);
+                        if ui.button("Apply").clicked() {
+                            apply = Some(p.clone());
+                        }
+                        ui.label(egui::RichText::new("built-in").small().color(DIM));
+                        ui.end_row();
+                    }
+                    for (i, p) in self.cfg.presets.iter().enumerate() {
+                        ui.label(&p.name);
+                        if ui.button("Apply").clicked() {
+                            apply = Some(p.clone());
+                        }
+                        if ui.button("Delete").clicked() {
+                            delete = Some(i);
+                        }
+                        ui.end_row();
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.preset_name)
+                            .desired_width(150.0)
+                            .hint_text("name"),
+                    );
+                    let name = self.preset_name.trim().to_owned();
+                    if ui
+                        .add_enabled(!name.is_empty(), egui::Button::new("Save current layout"))
+                        .clicked()
+                    {
+                        let p = Preset::of(&name, &self.cfg);
+                        match self.cfg.presets.iter_mut().find(|x| x.name == name) {
+                            Some(x) => *x = p,
+                            None => self.cfg.presets.push(p),
+                        }
+                        self.preset_name.clear();
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("Copy layout")
+                        .on_hover_text("as text, to share or back up")
+                        .clicked()
+                    {
+                        ui.ctx()
+                            .copy_text(Preset::of("Mapulse layout", &self.cfg).to_text());
+                        self.layout_msg = Some((true, "Layout copied to the clipboard.".into()));
+                    }
+                    if ui.button("Paste layout").clicked() {
+                        let text = arboard::Clipboard::new().and_then(|mut c| c.get_text());
+                        match text.ok().as_deref().and_then(Preset::from_text) {
+                            Some(p) => {
+                                apply = Some(p);
+                                self.layout_msg = Some((true, "Layout pasted.".into()));
+                            }
+                            None => {
+                                self.layout_msg =
+                                    Some((false, "The clipboard holds no Mapulse layout.".into()))
+                            }
+                        }
+                    }
+                });
+                if let Some((ok, m)) = &self.layout_msg {
+                    ui.label(
+                        egui::RichText::new(m)
+                            .small()
+                            .color(if *ok { GOOD } else { CRIT }),
+                    );
+                }
+                if let Some(p) = apply {
+                    p.apply(&mut self.cfg);
+                    self.anim.alert.clear();
+                }
+                if let Some(i) = delete {
+                    self.cfg.presets.remove(i);
+                }
+            });
+    }
+}
+
+/// MAPULSE_OPEN_SETTINGS=<a,b,..> (docs screenshots): which Settings sections
+/// start expanded. Unset or "1": the usual ones.
+fn sections_env() -> Option<String> {
+    std::env::var("MAPULSE_OPEN_SETTINGS")
+        .ok()
+        .filter(|v| !v.is_empty() && v != "1")
+}
+
+fn section_open(name: &str) -> bool {
+    sections_env().is_none_or(|v| v.split(',').any(|x| x == name))
 }
