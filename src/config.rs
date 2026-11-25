@@ -215,16 +215,13 @@ pub struct Fans {
     pub cpu_fan: String,
     /// also show the pump (if any) in the CPU tile
     pub pump_in_cpu_tile: bool,
-    /// add a simulated AIO pump + a steady unnamed pump-like header, to try
-    /// the pump features without one (env MAPULSE_SIM_PUMP=1 does the same)
-    pub simulate_pump: bool,
     #[serde(rename = "fan")]
     pub list: Vec<FanCfg>,
 }
 
 impl Default for Fans {
     fn default() -> Self {
-        Self { cpu_fan: String::new(), pump_in_cpu_tile: true, simulate_pump: false, list: Vec::new() }
+        Self { cpu_fan: String::new(), pump_in_cpu_tile: true, list: Vec::new() }
     }
 }
 

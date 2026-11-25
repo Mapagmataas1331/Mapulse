@@ -161,6 +161,38 @@ pub fn radiator(p: &Painter, c: Pos2, r: f32, angle: f32, color: Color32, ring_c
     fan(p, c, r * 0.76, angle, color, Color32::TRANSPARENT);
 }
 
+/// Vector "×" icon (no font glyph needed), `s` = half size.
+pub fn icon_close(p: &Painter, c: Pos2, s: f32, color: Color32) {
+    let st = Stroke::new((s * 0.32).max(1.2), color);
+    p.line_segment([c + vec2(-s, -s), c + vec2(s, s)], st);
+    p.line_segment([c + vec2(-s, s), c + vec2(s, -s)], st);
+}
+
+/// Vector pencil icon (edit), `s` = half size: a slanted body with a
+/// pointed tip at the lower left.
+pub fn icon_pencil(p: &Painter, c: Pos2, s: f32, color: Color32) {
+    let d = vec2(1.0, -1.0) / 2f32.sqrt(); // along the pencil, towards the top right
+    let n = vec2(d.y, -d.x) * -1.0; // across
+    let w = s * 0.34;
+    let tip = c - d * s * 1.05;
+    let base = c - d * s * 0.45;
+    let top = c + d * s * 1.0;
+    // body
+    p.add(Shape::convex_polygon(vec![base + n * w, top + n * w, top - n * w, base - n * w], color, Stroke::NONE));
+    // tip
+    p.add(Shape::convex_polygon(vec![base + n * w, base - n * w, tip], color, Stroke::NONE));
+    // eraser band
+    let band = top - d * s * 0.32;
+    p.line_segment([band + n * w * 1.1, band - n * w * 1.1], Stroke::new((s * 0.14).max(1.0), Color32::from_black_alpha(200)));
+}
+
+/// Filled status dot that sits on the text baseline of a row.
+pub fn status_dot(ui: &mut egui::Ui, color: Color32) {
+    let h = ui.text_style_height(&egui::TextStyle::Body);
+    let (r, _) = ui.allocate_exact_size(vec2(h * 0.6, h), egui::Sense::hover());
+    ui.painter().circle_filled(r.center(), h * 0.22, color);
+}
+
 /// Paints text clipped to `max_w` by eliding with "…".
 pub fn text_fit(p: &Painter, pos: Pos2, anchor: egui::Align2, text: &str, font: egui::FontId, color: Color32, max_w: f32) -> Rect {
     let g = p.layout_no_wrap(text.to_owned(), font.clone(), color);

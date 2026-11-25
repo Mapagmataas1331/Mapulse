@@ -1,5 +1,5 @@
 //! Simulated sensors for trying features the PC doesn't have (a water pump).
-//! Enabled by `[fans] simulate_pump = true` or env `MAPULSE_SIM_PUMP=1`.
+//! Developer-only: enabled by env `MAPULSE_SIM_PUMP=1` (no setting in the UI).
 
 use super::{Backend, Batch, Kind, SourceState};
 
@@ -23,7 +23,7 @@ impl Backend for Sim {
         b.push("sim/aio/temp", "Simulated AIO cooler", "Liquid temperature", Kind::Temperature, 31.5 + wobble * 0.4);
         // a pump on an unnamed board header: steady high rpm, suggestion only
         b.push("sim/board/fan7", "Simulated board", "Fan #7", Kind::Fan, 3100.0 + (self.t * 1.3).sin() * 15.0);
-        b.status("Simulated pump", SourceState::Active, "test sensors (Settings → Fans & pumps)");
+        b.status("Simulated pump", SourceState::Active, "MAPULSE_SIM_PUMP test sensors");
     }
 }
 

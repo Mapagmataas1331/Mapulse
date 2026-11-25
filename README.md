@@ -28,8 +28,6 @@ White-on-black, (semi-)transparent, made of tiles you can move and resize, with 
   other fans become radiator fans). A header that runs at a steady 1500–5000 rpm is *suggested* as a pump with a
   one-click "Mark as pump"; any fan can be marked by hand. Pumps get an animated impeller with coolant flow (speed ∝ rpm),
   a cyan colour while running, and turn red "STOPPED" at 0 rpm. The pump also shows in the CPU tile.
-  No pump yet? `[fans] simulate_pump = true` (or the checkbox, or `MAPULSE_SIM_PUMP=1`) adds a simulated AIO cooler
-  and a pump-like unnamed header.
 - **Window**: normal app window, or borderless (drag anywhere, resize from the edges), window/tile background opacity
   from 0 (fully transparent) to 1, always-on-top, "pin to desktop" (stays below other windows), click-through lock,
   optional taskbar entry, UI scale.
@@ -157,7 +155,8 @@ Measured on the dev PC (i7-9700KF, RTX 5070 Ti, Windows 11, 760×500 window, 3 s
 - `MAPULSE_DUMP=<file>`: write all sources and sensors as text once.
 - `MAPULSE_NO_SETUP=1`: never show the automatic sensor-setup prompt.
 - `MAPULSE_DEBUG_SPIN=1`: animate every fan, to measure animation cost.
-- `MAPULSE_SIM_PUMP=1`: add simulated pump sensors.
+- `MAPULSE_SIM_PUMP=1`: add simulated pump sensors (developer only).
+- `MAPULSE_EDIT=1`: start in layout edit mode (screenshots).
 - `MAPULSE_SNAPSHOT_DELAY=<s>`: seconds before the snapshot (default 4).
 - `MAPULSE_OPEN_SETTINGS=fans`: open Settings at *Fans & pumps*.
 - `MAPULSE_PROFILE=<file>` (+ `MAPULSE_PROFILE_ALL=1`): log startup memory and per-frame ui/tessellate/raster/blit times.

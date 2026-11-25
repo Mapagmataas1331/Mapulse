@@ -125,7 +125,7 @@ impl MapulseApp {
             active: false,
             tray,
             actions,
-            edit: false,
+            edit: std::env::var_os("MAPULSE_EDIT").is_some(),
             // MAPULSE_OPEN_SETTINGS=fans: open Settings → Fans & pumps (docs screenshots)
             settings_open: std::env::var_os("MAPULSE_OPEN_SETTINGS").is_some(),
             editing_tile: None,
@@ -357,11 +357,11 @@ impl MapulseApp {
     }
 
     fn main_menu(&mut self, ui: &mut egui::Ui) {
-        if ui.button(if self.edit { "✔ Done editing" } else { "✏ Edit layout" }).clicked() {
+        if ui.button(if self.edit { "Done editing" } else { "Edit layout" }).clicked() {
             self.edit = !self.edit;
             ui.close();
         }
-        if ui.button("⚙ Settings…").clicked() {
+        if ui.button("Settings…").clicked() {
             self.settings_open = true;
             ui.close();
         }
@@ -401,7 +401,7 @@ fn opts_of(cfg: &Config, generation: u32) -> SourceOpts {
         gpu_counters: cfg.sources.gpu_counters,
         lhm: cfg.sources.lhm,
         lhm_generation: generation,
-        sim_pump: cfg.fans.simulate_pump || std::env::var_os("MAPULSE_SIM_PUMP").is_some_and(|v| v != "0"),
+        sim_pump: std::env::var_os("MAPULSE_SIM_PUMP").is_some_and(|v| v != "0"),
     }
 }
 
@@ -578,12 +578,12 @@ impl MapulseApp {
                 // buttons
                 let close = Rect::from_center_size(pos2(rect.right() - 14.0, rect.top() + 14.0), vec2(20.0, 20.0));
                 let gear = Rect::from_center_size(pos2(rect.right() - 38.0, rect.top() + 14.0), vec2(20.0, 20.0));
-                let cr = ui.interact(close, Id::unique(("close", t.id)), Sense::click());
-                let gr = ui.interact(gear, Id::unique(("gear", t.id)), Sense::click());
+                let cr = ui.interact(close, Id::unique(("close", t.id)), Sense::click()).on_hover_text("Remove tile");
+                let gr = ui.interact(gear, Id::unique(("gear", t.id)), Sense::click()).on_hover_text("Edit tile");
                 painter.circle_filled(close.center(), 10.0, if cr.hovered() { CRIT } else { Color32::from_black_alpha(200) });
-                painter.text(close.center(), Align2::CENTER_CENTER, "✖", ui_font(10.0), TEXT);
+                crate::widgets::icon_close(&painter, close.center(), 3.6, TEXT);
                 painter.circle_filled(gear.center(), 10.0, if gr.hovered() { accent } else { Color32::from_black_alpha(200) });
-                painter.text(gear.center(), Align2::CENTER_CENTER, "⚙", ui_font(12.0), TEXT);
+                crate::widgets::icon_pencil(&painter, gear.center(), 5.0, TEXT);
                 if cr.clicked() {
                     remove = Some(t.id);
                 }
@@ -620,20 +620,20 @@ impl MapulseApp {
                 menu_for = Some(t.id);
             }
             resp.context_menu(|ui| {
-                if ui.button("⚙ Edit this tile…").clicked() {
+                if ui.button("Edit this tile…").clicked() {
                     edit_tile = Some(t.id);
                     ui.close();
                 }
-                if ui.button("✖ Remove this tile").clicked() {
+                if ui.button("Remove this tile").clicked() {
                     remove = Some(t.id);
                     ui.close();
                 }
                 ui.separator();
-                if ui.button(if self.edit { "✔ Done editing" } else { "✏ Edit layout" }).clicked() {
+                if ui.button(if self.edit { "Done editing" } else { "Edit layout" }).clicked() {
                     self.edit = !self.edit;
                     ui.close();
                 }
-                if ui.button("⚙ Settings…").clicked() {
+                if ui.button("Settings…").clicked() {
                     self.settings_open = true;
                     ui.close();
                 }
@@ -685,7 +685,7 @@ impl MapulseApp {
             egui::Area::new(Id::unique("edit_bar")).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -10.0)).show(&ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.menu_button("➕ Add tile", |ui| {
+                        ui.menu_button("Add tile", |ui| {
                             for k in ALL_KINDS {
                                 if ui.button(k.label()).clicked() {
                                     let id = self.add_tile(*k, Vec::new(), width);
@@ -696,7 +696,7 @@ impl MapulseApp {
                                 }
                             }
                         });
-                        if ui.button("↺ Reset layout").clicked() {
+                        if ui.button("Reset layout").clicked() {
                             self.cfg.tiles = layout::default_tiles();
                             let (c, r) = layout::extent(&self.cfg.tiles);
                             self.cfg.appearance.grid_cols = c;
@@ -707,10 +707,10 @@ impl MapulseApp {
                         let a = &mut self.cfg.appearance;
                         ui.add(egui::DragValue::new(&mut a.grid_cols).range(ex.max(4)..=120).prefix("cols "));
                         ui.add(egui::DragValue::new(&mut a.grid_rows).range(ey.max(4)..=120).prefix("rows "));
-                        if ui.button("⚙ Settings").clicked() {
+                        if ui.button("Settings").clicked() {
                             self.settings_open = true;
                         }
-                        if ui.button("✔ Done").clicked() {
+                        if ui.button("Done").clicked() {
                             self.edit = false;
                         }
                     });
@@ -768,7 +768,7 @@ impl MapulseApp {
             .resizable(true)
             .default_size([470.0, 520.0])
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
+                egui::ScrollArea::both().show(ui, |ui| {
                     self.settings_ui(ui, width);
                 });
             });
@@ -864,7 +864,7 @@ impl MapulseApp {
                     SourceState::Unavailable => CRIT,
                 };
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(col, "●");
+                    crate::widgets::status_dot(ui, col);
                     ui.label(egui::RichText::new(x.name).strong());
                     ui.label(egui::RichText::new(&x.detail).small().color(DIM));
                 });
@@ -970,7 +970,6 @@ impl MapulseApp {
                 });
             });
             ui.checkbox(&mut fcfg.pump_in_cpu_tile, "Show the pump in the CPU tile");
-            ui.checkbox(&mut fcfg.simulate_pump, "Simulate a water pump (try the pump features without one)");
             ui.add_space(4.0);
             let fan_tiles: Vec<(u64, String)> = tiles
                 .iter()
@@ -991,8 +990,8 @@ impl MapulseApp {
                         e.hidden = !show;
                     }
                     ui.vertical(|ui| {
-                        ui.label(egui::RichText::new(format!("{}  {}", v.auto_name, v.value)).strong()).on_hover_text(&v.id);
-                        ui.label(egui::RichText::new(&v.where_).small().color(DIM));
+                        ui.add(egui::Label::new(egui::RichText::new(format!("{}  {}", v.auto_name, v.value)).strong()).wrap_mode(egui::TextWrapMode::Extend)).on_hover_text(&v.id);
+                        ui.add(egui::Label::new(egui::RichText::new(&v.where_).small().color(DIM)).wrap_mode(egui::TextWrapMode::Extend));
                         if let Some(m) = v.pump_like {
                             if e.role == FanRole::Auto && v.detected != FanRole::Pump {
                                 ui.horizontal(|ui| {
@@ -1141,7 +1140,7 @@ impl MapulseApp {
                 open_fans = true;
             }
             ui.separator();
-            if ui.button("✖ Remove tile").clicked() {
+            if ui.button("Remove tile").clicked() {
                 remove = true;
             }
         });
