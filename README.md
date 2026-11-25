@@ -6,7 +6,7 @@ White-on-black, (semi-)transparent, made of tiles you can move and resize, with 
 
 ![Mapulse](assets/mapulse-256.png)
 
-## Features (v0.5)
+## Features (v0.6)
 
 - **Tiles**: CPU, GPU, Memory, Network, Disks, Fans, Temperatures, Single sensor (ring, graph or number), Sensor list, Clock, System.
   Move them, resize them, add or remove them, rename them, and choose which sensors they show. The layout snaps to a grid.
@@ -55,6 +55,21 @@ White-on-black, (semi-)transparent, made of tiles you can move and resize, with 
   On first run it opens on Presets with a welcome note.
 - **Tile layouts** (*Settings → Layout*): built-in Default / Compact / Strip layouts and your own named layouts
   (save, apply, delete). *Copy layout* puts the layout on the clipboard as text; *Paste layout* loads one.
+- **Editing comfort** (v0.6):
+  - Undo / redo for every layout change (`Ctrl+Z` / `Ctrl+Y`, also an *Undo* button in the edit bar and the
+    right-click menu); removing a tile asks first ("Don't ask again" available, re-enable in *Behavior*) and shows
+    an undo toast afterwards.
+  - Edit-mode keyboard: click selects a tile, arrows move it, `Shift`+arrows resize, `Del` removes, `Ctrl+D`
+    duplicates, `Enter` opens the tile editor, `Esc` deselects / leaves edit mode. `Ctrl+E` toggles edit mode,
+    `Ctrl+,` opens Settings. Double-click any tile to configure it; *Duplicate* in the right-click menu and editor.
+  - Settings: a reset arrow next to every slider that is off its default, in-place "Sure?" confirmation for
+    deleting a saved layout, resetting the layout, removing the sensor service and resetting all settings,
+    "All changes saved" status in the sidebar, `Ctrl+F` search, tooltips, and a shortcut list on *About*.
+  - An empty layout shows *Add tile / Default layout / Presets* instead of a blank window.
+- **Tiles polish** (v0.6): fans are laid out in a balanced grid (4 = 2×2, 5 = 3+2, never one lone fan on the last
+  row) with a clear gap between rows; CPU / GPU rows size their label column from the longest label (shrinking the
+  ring before truncating) and draw fan icons right after their label; disk shows READ / WRITE / BUSY as three even
+  columns, network DOWN / UP the same way.
 - **Per-tile background**: a tile can have its own background opacity (tile editor → Background → own).
 - **Global hotkey**: `Ctrl+Alt+M` shows / hides Mapulse from anywhere (*Settings → Behavior*, any
   Ctrl/Alt/Shift/Win + letter, digit, F-key or Space; empty = off). It is handled in the message loop, so it costs
@@ -134,6 +149,7 @@ src/
   app/settings.rs    Settings window content (sidebar pages, preset cards, styled switches); the shell owns
                      its native window, egui context and renderer while it is open
   looks.rs           the ready-made presets, Custom snapshot, apply / match
+  app/edit.rs        layout undo / redo, undo toast, remove confirmation, duplicate / nudge, edit-mode keys
   app.rs             visibility state machine, tile canvas, edit mode, OLED / alert effects, settings + tile editor
   alerts.rs          per-tile alert level and colour (alert highlighting)
   tiles.rs           painting of each tile kind (painter only, no layout widgets)
