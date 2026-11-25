@@ -1,6 +1,7 @@
 //! The application: window/tray state machine, tile canvas, edit mode,
 //! settings and tile editor windows.
 
+mod edit;
 mod settings;
 
 use crate::alerts;
@@ -118,6 +119,16 @@ pub struct MapulseApp {
     logo_tex: Option<egui::TextureHandle>,
     /// setup before the last look switch, and its look id
     undo: Option<(crate::looks::LookCfg, String)>,
+    /// layout undo / redo (Ctrl+Z / Ctrl+Y)
+    history: Vec<edit::LayoutSnap>,
+    redo: Vec<edit::LayoutSnap>,
+    /// tile picked in edit mode (keyboard target)
+    selected: Option<u64>,
+    toast: Option<edit::Toast>,
+    /// a destructive Settings button waiting for "Yes"
+    confirm: Option<String>,
+    /// tile waiting for "Remove?" confirmation
+    confirm_tile: Option<u64>,
 }
 
 /// Exponential approach of `v` to `target` with time constant `tau`;
@@ -225,6 +236,12 @@ impl MapulseApp {
             settings_search: String::new(),
             welcome: first_run || std::env::var_os("MAPULSE_PICKER").is_some(),
             settings_focus: false,
+            history: Vec::new(),
+            redo: Vec::new(),
+            selected: None,
+            toast: None,
+            confirm: None,
+            confirm_tile: None,
             main_ctx: ctx.clone(),
             logo_tex: None,
             undo: None,
@@ -470,11 +487,21 @@ impl MapulseApp {
             .clicked()
         {
             self.edit = !self.edit;
+            self.selected = None;
             ui.close();
         }
-        if ui.button("Settings…").clicked() {
-            self.settings_open = true;
-            self.settings_focus = true;
+        if ui.button("Settings…").on_hover_text("Ctrl+,").clicked() {
+            self.open_settings_window();
+            ui.close();
+        }
+        self.add_tile_menu(ui);
+        if self.can_undo()
+            && ui
+                .button("Undo layout change")
+                .on_hover_text("Ctrl+Z")
+                .clicked()
+        {
+            self.undo_layout();
             ui.close();
         }
         ui.separator();
@@ -494,7 +521,8 @@ impl MapulseApp {
                 Level::Normal
             };
         }
-        ui.checkbox(&mut a.borderless, "Borderless");
+        ui.checkbox(&mut a.borderless, "Borderless")
+            .on_hover_text("Hide the title bar and frame");
         if ui
             .checkbox(&mut a.click_through, "Click-through (undo from tray)")
             .changed()
@@ -608,6 +636,7 @@ impl MapulseApp {
             ctx.request_repaint();
             return;
         }
+        self.shortcuts(&ctx);
         let now = Instant::now();
         // after an idle stretch (no frames between samples) start the glide
         // from a normal frame step instead of jumping most of the way at once
@@ -719,6 +748,9 @@ impl MapulseApp {
         if bg.drag_started() && !edge_hit {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
+        if bg.clicked() {
+            self.selected = None;
+        }
         bg.context_menu(|ui| self.main_menu(ui));
 
         if self.edit {
@@ -754,6 +786,8 @@ impl MapulseApp {
         let mut reset_minmax = false;
         let radius = a.radius.clamp(0.0, 40.0) as u8;
         let mut remove: Option<u64> = None;
+        let mut duplicate: Option<u64> = None;
+        let mut select: Option<u64> = None;
         let mut edit_tile: Option<u64> = None;
         let mut moved: Option<(u64, (i32, i32, i32, i32))> = None;
         let mut start_drag: Option<Drag> = None;
@@ -854,12 +888,20 @@ impl MapulseApp {
 
             if self.edit {
                 let accent = theme::ACCENT;
+                let sel = self.selected == Some(t.id);
                 painter.rect_stroke(
                     rect,
                     radius,
-                    Stroke::new(1.5, accent.gamma_multiply(0.8)),
+                    if sel {
+                        Stroke::new(2.5, accent)
+                    } else {
+                        Stroke::new(1.5, accent.gamma_multiply(0.55))
+                    },
                     StrokeKind::Inside,
                 );
+                if resp.clicked() {
+                    select = Some(t.id);
+                }
                 // resize grip
                 let grip = Rect::from_min_max(rect.max - vec2(16.0, 16.0), rect.max);
                 for k in 0..3 {
@@ -883,10 +925,10 @@ impl MapulseApp {
                 );
                 let cr = ui
                     .interact(close, Id::unique(("close", t.id)), Sense::click())
-                    .on_hover_text("Remove tile");
+                    .on_hover_text("Remove tile (Del) — undo with Ctrl+Z");
                 let gr = ui
                     .interact(gear, Id::unique(("gear", t.id)), Sense::click())
-                    .on_hover_text("Edit tile");
+                    .on_hover_text("Edit tile (Enter or double-click)");
                 painter.circle_filled(
                     close.center(),
                     10.0,
@@ -914,6 +956,7 @@ impl MapulseApp {
                     edit_tile = Some(t.id);
                 }
                 if resp.drag_started() {
+                    select = Some(t.id);
                     let p = resp.interact_pointer_pos().unwrap_or(rect.center());
                     let mode = if grip.expand(4.0).contains(p) {
                         DragMode::Resize
@@ -946,6 +989,9 @@ impl MapulseApp {
                 if resp.drag_started() && !edge_hit {
                     ctx.send_viewport_cmd(ViewportCommand::StartDrag);
                 }
+                if resp.double_clicked() {
+                    edit_tile = Some(t.id);
+                }
                 if let Some(h) = hint
                     && !h.is_empty()
                 {
@@ -957,7 +1003,19 @@ impl MapulseApp {
                     edit_tile = Some(t.id);
                     ui.close();
                 }
-                if ui.button("Remove this tile").clicked() {
+                if ui
+                    .button("Duplicate")
+                    .on_hover_text("Ctrl+D in edit mode")
+                    .clicked()
+                {
+                    duplicate = Some(t.id);
+                    ui.close();
+                }
+                if ui
+                    .button("Remove this tile")
+                    .on_hover_text("Undo with Ctrl+Z")
+                    .clicked()
+                {
                     remove = Some(t.id);
                     ui.close();
                 }
@@ -1051,14 +1109,17 @@ impl MapulseApp {
         {
             (t.x, t.y, t.w, t.h) = (x, y, w, h);
         }
-        if stop_drag {
-            self.drag = None;
+        if stop_drag && let Some(d) = self.drag.take() {
+            self.checkpoint_drag(d.id, d.orig);
+        }
+        if let Some(id) = select {
+            self.selected = Some(id);
         }
         if let Some(id) = remove {
-            self.cfg.tiles.retain(|t| t.id != id);
-            if self.editing_tile == Some(id) {
-                self.editing_tile = None;
-            }
+            self.request_remove(id);
+        }
+        if let Some(id) = duplicate {
+            self.duplicate_tile(id);
         }
         if let Some(id) = edit_tile {
             self.editing_tile = Some(id);
@@ -1071,22 +1132,20 @@ impl MapulseApp {
                 .show(&ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.menu_button("Add tile", |ui| {
-                                for k in ALL_KINDS {
-                                    if ui.button(k.label()).clicked() {
-                                        let id = self.add_tile(*k, Vec::new());
-                                        if matches!(k, TileKind::Sensor | TileKind::List) {
-                                            self.editing_tile = Some(id);
-                                        }
-                                        ui.close();
-                                    }
-                                }
-                            });
-                            if ui.button("Reset layout").clicked() {
-                                self.cfg.tiles = layout::default_tiles();
-                                let (c, r) = layout::extent(&self.cfg.tiles);
-                                self.cfg.appearance.grid_cols = c;
-                                self.cfg.appearance.grid_rows = r;
+                            self.add_tile_menu(ui);
+                            if ui
+                                .add_enabled(self.can_undo(), egui::Button::new("Undo"))
+                                .on_hover_text("Ctrl+Z (Ctrl+Y redoes)")
+                                .clicked()
+                            {
+                                self.undo_layout();
+                            }
+                            if ui
+                                .button("Reset layout")
+                                .on_hover_text("Back to the default tiles (undoable)")
+                                .clicked()
+                            {
+                                self.reset_layout();
                             }
                             // grid size: tiles keep their cells, the grid still fills the window
                             let (ex, ey) = layout::extent(&self.cfg.tiles);
@@ -1101,21 +1160,28 @@ impl MapulseApp {
                                     .range(ey.max(4)..=120)
                                     .prefix("rows "),
                             );
-                            if ui.button("Settings").clicked() {
-                                self.settings_open = true;
-                                self.settings_focus = true;
+                            if ui
+                                .button("Settings")
+                                .on_hover_text("Ctrl+,")
+                                .clicked()
+                            {
+                                self.open_settings_window();
                             }
-                            if ui.button("Done").clicked() {
+                            if ui
+                                .button("Done")
+                                .on_hover_text("Esc or Ctrl+E")
+                                .clicked()
+                            {
                                 self.edit = false;
+                                self.selected = None;
                             }
                         });
-                        ui.label(
-                            egui::RichText::new(
-                                "drag to move · drag corner to resize · double-click to configure",
-                            )
-                            .small()
-                            .color(DIM),
-                        );
+                        let hint = if self.selected.is_some() {
+                            "arrows move · Shift+arrows resize · Del removes · Ctrl+D duplicates · Enter edits"
+                        } else {
+                            "click to select · drag to move · drag corner to resize · double-click to configure"
+                        };
+                        ui.label(egui::RichText::new(hint).small().color(DIM));
                     });
                 });
         }
@@ -1123,6 +1189,11 @@ impl MapulseApp {
         if self.editing_tile.is_some() {
             self.tile_window(&ctx);
         }
+        if self.cfg.tiles.is_empty() {
+            self.empty_state(&ctx);
+        }
+        self.toast_ui(&ctx);
+        self.confirm_ui(&ctx);
 
         // ---- debug: MAPULSE_SNAPSHOT=<file> dumps our own frame (RGBA) once
         if self.active
@@ -1186,6 +1257,7 @@ impl MapulseApp {
         };
         let mut open = true;
         let mut remove = false;
+        let mut duplicate = false;
         let mut open_fans = false;
         let store = self.sampler.store();
         let view_cfg = self.cfg.clone();
@@ -1306,9 +1378,22 @@ impl MapulseApp {
                     open_fans = true;
                 }
                 ui.separator();
-                if ui.button("Remove tile").clicked() {
-                    remove = true;
-                }
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("Duplicate")
+                        .on_hover_text("Copy this tile into the next free spot")
+                        .clicked()
+                    {
+                        duplicate = true;
+                    }
+                    if ui
+                        .button("Remove tile")
+                        .on_hover_text("Undo with Ctrl+Z")
+                        .clicked()
+                    {
+                        remove = true;
+                    }
+                });
             });
         drop(store);
         if open_fans {
@@ -1316,9 +1401,12 @@ impl MapulseApp {
             self.settings_open = true;
             self.settings_focus = true;
         }
+        if duplicate && let Some(n) = self.duplicate_tile(id) {
+            self.editing_tile = Some(n);
+            return;
+        }
         if remove {
-            self.cfg.tiles.retain(|t| t.id != id);
-            open = false;
+            self.request_remove(id);
         }
         if !open {
             self.editing_tile = None;

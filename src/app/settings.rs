@@ -89,7 +89,7 @@ impl Page {
             Page::Behavior => {
                 "refresh update animation fps smooth tray close minimize start hidden windows autostart hotkey shortcut"
             }
-            Page::About => "version config folder reset about",
+            Page::About => "version config folder reset about keyboard shortcuts keys undo",
         }
     }
     /// MAPULSE_OPEN_SETTINGS=<page> (screenshots)
@@ -157,11 +157,102 @@ fn row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
     });
 }
 
+/// Small circular-arrow button; true when clicked.
+fn reset_button(ui: &mut Ui, tip: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
+    let col = if resp.hovered() { TEXT } else { DIM };
+    let c = rect.center();
+    let r = 5.5;
+    let pts: Vec<Pos2> = (0..=20)
+        .map(|i| {
+            let a = -2.4 + i as f32 / 20.0 * 4.9;
+            c + vec2(a.cos(), a.sin()) * r
+        })
+        .collect();
+    let end = pts[0];
+    let p = ui.painter();
+    p.add(egui::Shape::line(pts, Stroke::new(1.4, col)));
+    // arrow head at the start of the arc
+    p.add(egui::Shape::convex_polygon(
+        vec![
+            end + vec2(-3.2, -0.8),
+            end + vec2(1.6, -2.6),
+            end + vec2(0.6, 2.4),
+        ],
+        col,
+        Stroke::NONE,
+    ));
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    resp.on_hover_text(tip).clicked()
+}
+
+/// A button for something that can't be undone: the first click turns it
+/// into "Sure? [Yes] [Cancel]" in place; returns true on "Yes".
+fn confirm_button(
+    ui: &mut Ui,
+    pending: &mut Option<String>,
+    key: &str,
+    label: &str,
+    question: &str,
+    enabled: bool,
+) -> bool {
+    let mut yes = false;
+    if pending.as_deref() == Some(key) {
+        ui.label(RichText::new(question).color(WARM));
+        if ui
+            .add(egui::Button::new(RichText::new("Yes").color(TEXT)).fill(CRIT.gamma_multiply(0.7)))
+            .clicked()
+        {
+            yes = true;
+            *pending = None;
+        }
+        if ui.button("Cancel").clicked() {
+            *pending = None;
+        }
+    } else if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+        *pending = Some(key.to_owned());
+    }
+    yes
+}
+
+/// A key combination drawn as small keycaps ("Ctrl" "+" "Z"), plain ASCII
+/// text in the UI font so it renders everywhere.
+fn keycap(ui: &mut Ui, combo: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.0;
+        for (i, part) in combo.split(" / ").enumerate() {
+            if i > 0 {
+                ui.label(RichText::new("/").color(DIM));
+            }
+            for (j, key) in part.split('+').enumerate() {
+                if j > 0 {
+                    ui.label(RichText::new("+").small().color(DIM));
+                }
+                egui::Frame::new()
+                    .fill(Color32::from_white_alpha(12))
+                    .stroke(Stroke::new(1.0, Color32::from_white_alpha(28)))
+                    .corner_radius(4)
+                    .inner_margin(egui::Margin::symmetric(5, 1))
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(key.trim()).size(12.0).color(TEXT));
+                    });
+            }
+        }
+    });
+}
+
+/// Defaults that the reset arrows go back to.
+static D: std::sync::LazyLock<Config> = std::sync::LazyLock::new(Config::default);
+
+/// Labelled slider; a reset arrow appears when the value differs from `def`.
 fn slider<N: egui::emath::Numeric>(
     ui: &mut Ui,
     label: &str,
     v: &mut N,
     range: std::ops::RangeInclusive<N>,
+    def: N,
     step: f64,
     suffix: &str,
 ) {
@@ -170,8 +261,15 @@ fn slider<N: egui::emath::Numeric>(
         if step > 0.0 {
             s = s.step_by(step);
         }
-        s = s.max_decimals(if step >= 1.0 || N::INTEGRAL { 0 } else { 2 });
+        let dec = if step >= 1.0 || N::INTEGRAL { 0 } else { 2 };
+        s = s.max_decimals(dec);
         ui.add(s);
+        if (v.to_f64() - def.to_f64()).abs() > 1e-6 {
+            let shown = format!("{:.*}{suffix}", dec, def.to_f64());
+            if reset_button(ui, &format!("Reset to default ({})", shown.trim())) {
+                *v = def;
+            }
+        }
     });
 }
 
@@ -425,10 +523,50 @@ fn badges(l: &LookCfg) -> Vec<&'static str> {
     v
 }
 
-/// One look card; returns true when clicked.
-fn look_card(ui: &mut Ui, name: &str, desc: &str, l: &LookCfg, active: bool) -> bool {
-    let w = 200.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 200.0), Sense::click());
+const CARD_W: f32 = 200.0;
+const CARD_PAD: f32 = 10.0;
+const PREVIEW_H: f32 = 104.0;
+
+/// Badge rects laid out left to right, wrapping, starting at `origin`.
+fn badge_rects(
+    p: &egui::Painter,
+    l: &LookCfg,
+    origin: Pos2,
+) -> Vec<(Rect, std::sync::Arc<egui::Galley>)> {
+    let (left, right) = (origin.x, origin.x + CARD_W - 2.0 * CARD_PAD);
+    let (mut x, mut y) = (left, origin.y);
+    let mut out = Vec::new();
+    for b in badges(l) {
+        let g = p.layout_no_wrap(b.to_owned(), ui_font(10.0), DIM);
+        let size = g.size() + vec2(10.0, 4.0);
+        if x > left && x + size.x > right {
+            x = left;
+            y += size.y + 4.0;
+        }
+        out.push((Rect::from_min_size(pos2(x, y), size), g));
+        x += size.x + 4.0;
+    }
+    out
+}
+
+/// Height a card needs for its text and badges (so nothing is clipped).
+fn card_height(ui: &Ui, desc: &str, l: &LookCfg) -> f32 {
+    let p = ui.painter();
+    let gh = p
+        .layout(desc.to_owned(), ui_font(11.0), DIM, CARD_W - 2.0 * CARD_PAD)
+        .size()
+        .y;
+    let top = 8.0 + PREVIEW_H + 8.0 + 21.0 + gh + 6.0;
+    let bottom = badge_rects(p, l, pos2(0.0, top))
+        .last()
+        .map_or(top - 6.0, |(r, _)| r.bottom());
+    bottom + CARD_PAD
+}
+
+/// One look card of height `h`; returns true when clicked.
+fn look_card(ui: &mut Ui, name: &str, desc: &str, l: &LookCfg, active: bool, h: f32) -> bool {
+    let w = CARD_W;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
     let p = ui.painter();
     let hov = resp.hovered();
     p.rect_filled(
@@ -446,11 +584,11 @@ fn look_card(ui: &mut Ui, name: &str, desc: &str, l: &LookCfg, active: bool) -> 
         },
         StrokeKind::Inside,
     );
-    let pr = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(w - 16.0, 104.0));
+    let pr = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(w - 16.0, PREVIEW_H));
     look_preview(p, pr, l);
     let mut y = pr.bottom() + 8.0;
     p.text(
-        pos2(rect.left() + 10.0, y),
+        pos2(rect.left() + CARD_PAD, y),
         Align2::LEFT_TOP,
         name,
         ui_font(15.0),
@@ -458,7 +596,7 @@ fn look_card(ui: &mut Ui, name: &str, desc: &str, l: &LookCfg, active: bool) -> 
     );
     if active {
         p.text(
-            pos2(rect.right() - 10.0, y + 2.0),
+            pos2(rect.right() - CARD_PAD, y + 2.0),
             Align2::RIGHT_TOP,
             "active",
             ui_font(11.0),
@@ -466,20 +604,13 @@ fn look_card(ui: &mut Ui, name: &str, desc: &str, l: &LookCfg, active: bool) -> 
         );
     }
     y += 21.0;
-    let g = p.layout(desc.to_owned(), ui_font(11.0), DIM, w - 20.0);
+    let g = p.layout(desc.to_owned(), ui_font(11.0), DIM, w - 2.0 * CARD_PAD);
     let gh = g.size().y;
-    p.galley(pos2(rect.left() + 10.0, y), g, DIM);
-    y += gh + 5.0;
-    let mut x = rect.left() + 10.0;
-    for b in badges(l) {
-        let g = p.layout_no_wrap(b.to_owned(), ui_font(10.0), DIM);
-        let br = Rect::from_min_size(pos2(x, y), g.size() + vec2(10.0, 4.0));
-        if br.right() > rect.right() - 8.0 {
-            break;
-        }
+    p.galley(pos2(rect.left() + CARD_PAD, y), g, DIM);
+    y += gh + 6.0;
+    for (br, g) in badge_rects(p, l, pos2(rect.left() + CARD_PAD, y)) {
         p.rect_filled(br, 6.0, Color32::from_white_alpha(12));
         p.galley(br.min + vec2(5.0, 2.0), g, DIM);
-        x = br.right() + 4.0;
     }
     if hov {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -548,27 +679,28 @@ impl MapulseApp {
     }
 
     fn look_cards(&mut self, ui: &mut Ui) -> Option<Pick> {
+        const CUSTOM_DESC: &str = "Your own setup. Kept when you try a preset.";
         let mut pick = None;
+        let mine = if self.cfg.look.is_empty() {
+            Some(LookCfg::capture(&self.cfg))
+        } else {
+            self.cfg.custom.clone()
+        };
+        // one height for all cards, so rows line up and nothing is clipped
+        let h = looks::all()
+            .iter()
+            .map(|l| card_height(ui, l.desc, &l.cfg))
+            .chain(mine.iter().map(|c| card_height(ui, CUSTOM_DESC, c)))
+            .fold(0.0, f32::max);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
             for (i, l) in looks::all().iter().enumerate() {
-                if look_card(ui, l.name, l.desc, &l.cfg, self.cfg.look == l.id) {
+                if look_card(ui, l.name, l.desc, &l.cfg, self.cfg.look == l.id, h) {
                     pick = Some(Pick::Look(i));
                 }
             }
-            let mine = if self.cfg.look.is_empty() {
-                Some(LookCfg::capture(&self.cfg))
-            } else {
-                self.cfg.custom.clone()
-            };
             if let Some(c) = mine
-                && look_card(
-                    ui,
-                    "Custom",
-                    "Your own setup. Kept when you try a preset.",
-                    &c,
-                    self.cfg.look.is_empty(),
-                )
+                && look_card(ui, "Custom", CUSTOM_DESC, &c, self.cfg.look.is_empty(), h)
             {
                 pick = Some(Pick::Custom);
             }
@@ -630,9 +762,9 @@ impl MapulseApp {
         egui::Frame::new()
             .inner_margin(egui::Margin {
                 left: 12,
-                right: 6,
+                right: 16,
                 top: 12,
-                bottom: 8,
+                bottom: 12,
             })
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
@@ -671,11 +803,20 @@ impl MapulseApp {
                                 ui.label(RichText::new("Mapulse").size(17.0).color(TEXT));
                             });
                             ui.add_space(10.0);
-                            ui.add(
+                            let search = ui.add(
                                 egui::TextEdit::singleline(&mut self.settings_search)
-                                    .hint_text("Search settings")
+                                    .hint_text("Search  (Ctrl+F)")
                                     .desired_width(f32::INFINITY),
                             );
+                            if ui.input_mut(|i| {
+                                i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)
+                            }) {
+                                search.request_focus();
+                            }
+                            if search.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape))
+                            {
+                                self.settings_search.clear();
+                            }
                             ui.add_space(8.0);
                             let q = self.settings_search.trim().to_lowercase();
                             let shown: Vec<Page> = Page::ALL
@@ -697,14 +838,51 @@ impl MapulseApp {
                             for p in shown {
                                 if nav_item(ui, p.label(), self.settings_page == p, w) {
                                     self.settings_page = p;
+                                    self.confirm = None;
                                 }
                             }
+                            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                                self.save_status(ui);
+                            });
                         });
                 });
                 ui.scope_builder(egui::UiBuilder::new().max_rect(body).layout(down), |ui| {
                     self.page_scroll(ui)
                 });
             });
+    }
+
+    /// "All changes saved" / "Saving…" at the bottom of the sidebar.
+    fn save_status(&self, ui: &mut Ui) {
+        let (col, text, tip) = if self.no_save {
+            (
+                WARM,
+                "Preview: not saved",
+                "Started with test overrides; config.toml is left alone.",
+            )
+        } else if self.cfg != self.saved {
+            // one more frame once the autosave has happened
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(1400));
+            (
+                WARM,
+                "Saving…",
+                "Changes are saved automatically a moment after you stop editing.",
+            )
+        } else {
+            (
+                GOOD,
+                "All changes saved",
+                "Every change is saved automatically to config.toml.",
+            )
+        };
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(8.0, 14.0), Sense::hover());
+            ui.painter().circle_filled(r.center(), 3.0, col);
+            ui.label(RichText::new(text).small().color(DIM));
+        })
+        .response
+        .on_hover_text(tip);
     }
 
     fn page_scroll(&mut self, ui: &mut Ui) {
@@ -776,6 +954,7 @@ impl MapulseApp {
                 "Background opacity",
                 &mut a.bg_opacity,
                 0.0..=1.0,
+                D.appearance.bg_opacity,
                 0.0,
                 "",
             );
@@ -809,36 +988,102 @@ impl MapulseApp {
                 "Tile background",
                 &mut a.tile_opacity,
                 0.0..=1.0,
+                D.appearance.tile_opacity,
                 0.0,
                 "",
             );
             toggle(ui, &mut a.tile_titles, "Titles", "");
             toggle(ui, &mut a.tile_border, "Borders", "");
-            slider(ui, "Corner radius", &mut a.radius, 0.0..=24.0, 1.0, " px");
-            slider(ui, "Gap", &mut a.gap, 0.0..=16.0, 1.0, " px");
+            slider(
+                ui,
+                "Corner radius",
+                &mut a.radius,
+                0.0..=24.0,
+                D.appearance.radius,
+                1.0,
+                " px",
+            );
+            slider(
+                ui,
+                "Gap",
+                &mut a.gap,
+                0.0..=16.0,
+                D.appearance.gap,
+                1.0,
+                " px",
+            );
         });
         group(ui, "Size", |ui| {
-            slider(ui, "UI scale", &mut a.ui_scale, 0.6..=2.0, 0.05, "×");
+            slider(
+                ui,
+                "UI scale",
+                &mut a.ui_scale,
+                0.6..=2.0,
+                D.appearance.ui_scale,
+                0.05,
+                "×",
+            );
             toggle(
                 ui,
                 &mut a.fit_window,
                 "Scale with the window",
                 "Text, rings and icons grow and shrink as you resize.",
             );
-            slider(ui, "Grid cell", &mut a.grid, 12.0..=48.0, 1.0, " px");
+            slider(
+                ui,
+                "Grid cell",
+                &mut a.grid,
+                12.0..=48.0,
+                D.appearance.grid,
+                1.0,
+                " px",
+            );
         });
         group(ui, "Status colours", |ui| {
             toggle(ui, &mut self.cfg.fahrenheit, "Fahrenheit", "");
             let t = &mut self.cfg.thresholds;
-            slider(ui, "Cool below", &mut t.temp_cool, 20.0..=70.0, 1.0, " °C");
-            slider(ui, "Warm from", &mut t.temp_warm, 40.0..=95.0, 1.0, " °C");
-            slider(ui, "Hot from", &mut t.temp_hot, 50.0..=110.0, 1.0, " °C");
-            slider(ui, "Load warning", &mut t.load_warn, 30.0..=95.0, 1.0, " %");
+            slider(
+                ui,
+                "Cool below",
+                &mut t.temp_cool,
+                20.0..=70.0,
+                D.thresholds.temp_cool,
+                1.0,
+                " °C",
+            );
+            slider(
+                ui,
+                "Warm from",
+                &mut t.temp_warm,
+                40.0..=95.0,
+                D.thresholds.temp_warm,
+                1.0,
+                " °C",
+            );
+            slider(
+                ui,
+                "Hot from",
+                &mut t.temp_hot,
+                50.0..=110.0,
+                D.thresholds.temp_hot,
+                1.0,
+                " °C",
+            );
+            slider(
+                ui,
+                "Load warning",
+                &mut t.load_warn,
+                30.0..=95.0,
+                D.thresholds.load_warn,
+                1.0,
+                " %",
+            );
             slider(
                 ui,
                 "Load critical",
                 &mut t.load_crit,
                 50.0..=100.0,
+                D.thresholds.load_crit,
                 1.0,
                 " %",
             );
@@ -859,11 +1104,15 @@ impl MapulseApp {
                 {
                     self.edit = !self.edit;
                 }
-                if ui.button("Reset to default layout").clicked() {
-                    self.cfg.tiles = layout::default_tiles();
-                    let (c, r) = layout::extent(&self.cfg.tiles);
-                    self.cfg.appearance.grid_cols = c;
-                    self.cfg.appearance.grid_rows = r;
+                if confirm_button(
+                    ui,
+                    &mut self.confirm,
+                    "reset_layout",
+                    "Reset to default layout",
+                    "Replace all tiles with the default layout?",
+                    true,
+                ) {
+                    self.reset_layout();
                 }
             });
             let (ex, ey) = layout::extent(&self.cfg.tiles);
@@ -888,7 +1137,11 @@ impl MapulseApp {
                 .show(ui, |ui| {
                     for p in layout::builtin_presets() {
                         ui.label(&p.name);
-                        if ui.button("Apply").clicked() {
+                        if ui
+                            .button("Apply")
+                            .on_hover_text("Replace the tiles with this layout (Ctrl+Z undoes)")
+                            .clicked()
+                        {
                             apply = Some(p.clone());
                         }
                         ui.label(RichText::new("built-in").small().color(DIM));
@@ -896,12 +1149,26 @@ impl MapulseApp {
                     }
                     for (i, p) in self.cfg.presets.iter().enumerate() {
                         ui.label(&p.name);
-                        if ui.button("Apply").clicked() {
+                        if ui
+                            .button("Apply")
+                            .on_hover_text("Replace the tiles with this layout (Ctrl+Z undoes)")
+                            .clicked()
+                        {
                             apply = Some(p.clone());
                         }
-                        if ui.button("Delete").clicked() {
-                            delete = Some(i);
-                        }
+                        ui.horizontal(|ui| {
+                            let key = format!("del_layout:{}", p.name);
+                            if confirm_button(
+                                ui,
+                                &mut self.confirm,
+                                &key,
+                                "Delete",
+                                "Delete it?",
+                                true,
+                            ) {
+                                delete = Some(i);
+                            }
+                        });
                         ui.end_row();
                     }
                 });
@@ -914,6 +1181,7 @@ impl MapulseApp {
                 let name = self.preset_name.trim().to_owned();
                 if ui
                     .add_enabled(!name.is_empty(), egui::Button::new("Save current"))
+                    .on_hover_text("Save the current tiles under this name (same name = overwrite)")
                     .clicked()
                 {
                     let p = Preset::of(&name, &self.cfg);
@@ -927,12 +1195,20 @@ impl MapulseApp {
         });
         group(ui, "Share", |ui| {
             ui.horizontal(|ui| {
-                if ui.button("Copy layout").clicked() {
+                if ui
+                    .button("Copy layout")
+                    .on_hover_text("Copy the tiles as text to the clipboard")
+                    .clicked()
+                {
                     ui.ctx()
                         .copy_text(Preset::of("Mapulse layout", &self.cfg).to_text());
                     self.layout_msg = Some((true, "Layout copied to the clipboard.".into()));
                 }
-                if ui.button("Paste layout").clicked() {
+                if ui
+                    .button("Paste layout")
+                    .on_hover_text("Use a layout copied from Mapulse (Ctrl+Z undoes)")
+                    .clicked()
+                {
                     let text = arboard::Clipboard::new().and_then(|mut c| c.get_text());
                     match text.ok().as_deref().and_then(Preset::from_text) {
                         Some(p) => {
@@ -959,8 +1235,10 @@ impl MapulseApp {
             }
         });
         if let Some(p) = apply {
+            self.checkpoint();
             p.apply(&mut self.cfg);
             self.anim.alert.clear();
+            self.show_toast(format!("Layout \"{}\" applied", p.name), true);
         }
         if let Some(i) = delete {
             self.cfg.presets.remove(i);
@@ -1002,10 +1280,23 @@ impl MapulseApp {
                      and the small Mapulse Sensor Service. After that Mapulse reads CPU/board sensors without any prompt.").clicked() {
                     self.start_setup(false, ui.ctx());
                 }
-                if installed && ui.add_enabled(!busy, egui::Button::new("Remove sensor service")).clicked() {
+                if installed
+                    && confirm_button(
+                        ui,
+                        &mut self.confirm,
+                        "remove_service",
+                        "Remove sensor service",
+                        "Remove it? CPU and board sensors stop until set up again (admin prompt).",
+                        !busy,
+                    )
+                {
                     self.start_setup(true, ui.ctx());
                 }
-                if ui.button("Reconnect").clicked() {
+                if ui
+                    .button("Reconnect")
+                    .on_hover_text("Reconnect to the sensor service (after it was restarted or updated)")
+                    .clicked()
+                {
                     self.lhm_generation += 1;
                 }
             });
@@ -1310,12 +1601,13 @@ impl MapulseApp {
                         });
                 });
             fcfg.prune();
+            ui.add_space(4.0);
+            note(
+                ui,
+                "Pumps are found by name (PUMP, AIO_PUMP, W_PUMP…) and on AIO coolers; a fan header that runs at a \
+                 steady high speed is suggested. Any fan can be marked as a pump.",
+            );
         });
-        note(
-            ui,
-            "Pumps are found by name (PUMP, AIO_PUMP, W_PUMP…) and on AIO coolers; a fan header that runs at a steady \
-             high speed is suggested. Any fan can be marked as a pump.",
-        );
     }
 
     fn page_alerts(&mut self, ui: &mut Ui) {
@@ -1333,6 +1625,7 @@ impl MapulseApp {
                     "Calm tile opacity",
                     &mut al.calm_opacity,
                     0.05..=1.0,
+                    D.alerts.calm_opacity,
                     0.0,
                     "",
                 );
@@ -1342,11 +1635,11 @@ impl MapulseApp {
         });
         group(ui, "Triggers", |ui| {
             ui.add_enabled_ui(al.enabled, |ui| {
-                slider(ui, "Unstable: rise within 5 s", &mut al.temp_rise_c, 2.0..=20.0, 0.5, " °C");
-                slider(ui, "Fan high above", &mut al.fan_rpm_high, 800.0..=5000.0, 100.0, " rpm");
-                slider(ui, "Pump low below", &mut al.pump_rpm_low, 100.0..=3000.0, 50.0, " rpm");
-                slider(ui, "Disk low below", &mut al.disk_free_pct, 1.0..=50.0, 1.0, " % free");
-                slider(ui, "Memory high from", &mut al.ram_pct, 50.0..=99.0, 1.0, " %");
+                slider(ui, "Unstable: rise within 5 s", &mut al.temp_rise_c, 2.0..=20.0, D.alerts.temp_rise_c, 0.5, " °C");
+                slider(ui, "Fan high above", &mut al.fan_rpm_high, 800.0..=5000.0, D.alerts.fan_rpm_high, 100.0, " rpm");
+                slider(ui, "Pump low below", &mut al.pump_rpm_low, 100.0..=3000.0, D.alerts.pump_rpm_low, 50.0, " rpm");
+                slider(ui, "Disk low below", &mut al.disk_free_pct, 1.0..=50.0, D.alerts.disk_free_pct, 1.0, " % free");
+                slider(ui, "Memory high from", &mut al.ram_pct, 50.0..=99.0, D.alerts.ram_pct, 1.0, " %");
                 note(ui, "Temperatures and load use the thresholds in Appearance → Status colours. A stopped pump or CPU fan is always critical.");
             });
         });
@@ -1366,14 +1659,14 @@ impl MapulseApp {
             group(ui, "Pixel shift", |ui| {
                 toggle(ui, &mut o.pixel_shift, "Move the layout slightly over time", "Walks a small 8-point orbit.");
                 ui.add_enabled_ui(o.pixel_shift, |ui| {
-                    slider(ui, "Radius", &mut o.shift_px, 1.0..=8.0, 1.0, " px");
-                    slider(ui, "Move every", &mut o.shift_every_s, 10..=600, 10.0, " s");
+                    slider(ui, "Radius", &mut o.shift_px, 1.0..=8.0, D.oled.shift_px, 1.0, " px");
+                    slider(ui, "Move every", &mut o.shift_every_s, 10..=600, D.oled.shift_every_s, 10.0, " s");
                 });
             });
             group(ui, "When idle", |ui| {
-                slider(ui, "Dim after", &mut o.dim_after_s, 0..=1800, 10.0, " s");
-                slider(ui, "Dimmed brightness", &mut o.dim_to, 0.1..=1.0, 0.0, "");
-                slider(ui, "Fade titles & labels after", &mut o.hide_labels_after_s, 0..=3600, 10.0, " s");
+                slider(ui, "Dim after", &mut o.dim_after_s, 0..=1800, D.oled.dim_after_s, 10.0, " s");
+                slider(ui, "Dimmed brightness", &mut o.dim_to, 0.1..=1.0, D.oled.dim_to, 0.0, "");
+                slider(ui, "Fade titles & labels after", &mut o.hide_labels_after_s, 0..=3600, D.oled.hide_labels_after_s, 10.0, " s");
                 note(ui, "0 = never. Idle = no mouse or keyboard over the window; moving the mouse over it wakes it up.");
             });
             group(ui, "Black", |ui| {
@@ -1391,15 +1684,25 @@ impl MapulseApp {
                 "Refresh every",
                 &mut b.refresh_ms,
                 250..=5000,
+                D.behavior.refresh_ms,
                 250.0,
                 " ms",
             );
-            slider(ui, "Animation", &mut b.anim_fps, 0..=60, 1.0, " fps");
+            slider(
+                ui,
+                "Animation",
+                &mut b.anim_fps,
+                0..=60,
+                D.behavior.anim_fps,
+                1.0,
+                " fps",
+            );
             slider(
                 ui,
                 "Smooth value changes",
                 &mut b.smooth_ms,
                 0..=1000,
+                D.behavior.smooth_ms,
                 50.0,
                 " ms",
             );
@@ -1422,6 +1725,12 @@ impl MapulseApp {
                 "",
             );
             toggle(ui, &mut b.start_hidden, "Start hidden in the tray", "");
+            toggle(
+                ui,
+                &mut b.confirm_remove,
+                "Ask before removing a tile",
+                "Removed tiles can always be restored with Undo (Ctrl+Z).",
+            );
             let mut auto = self.autostart;
             if toggle(ui, &mut auto, "Start with Windows", "") {
                 crate::win::set_autostart(auto);
@@ -1456,7 +1765,11 @@ impl MapulseApp {
             ui.label(RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION"))).color(TEXT));
             note(ui, &format!("Config: {}", crate::config::path().display()));
             ui.horizontal(|ui| {
-                if ui.button("Open config folder").clicked() {
+                if ui
+                    .button("Open config folder")
+                    .on_hover_text("Open the folder with config.toml in Explorer")
+                    .clicked()
+                {
                     let _ = std::process::Command::new("explorer")
                         .arg(crate::config::dir())
                         .spawn();
@@ -1467,11 +1780,50 @@ impl MapulseApp {
                 }
             });
         });
+        group(ui, "Keyboard shortcuts", |ui| {
+            let keys: [(&str, &str); 11] = [
+                (
+                    "Ctrl+Alt+M",
+                    "Show / hide Mapulse (anywhere; set in Behavior)",
+                ),
+                ("Ctrl+E", "Edit layout on / off"),
+                ("Ctrl+,", "Open Settings"),
+                ("Ctrl+Z / Ctrl+Y", "Undo / redo layout changes"),
+                ("Click", "Select a tile (edit mode)"),
+                ("Arrow keys", "Move the selected tile"),
+                ("Shift+Arrow keys", "Resize the selected tile"),
+                ("Del", "Remove the selected tile"),
+                ("Ctrl+D", "Duplicate the selected tile"),
+                ("Enter / Double-click", "Edit a tile"),
+                ("Esc", "Deselect, then leave edit mode"),
+            ];
+            egui::Grid::new("keys")
+                .num_columns(2)
+                .spacing([18.0, 4.0])
+                .show(ui, |ui| {
+                    for (k, what) in keys {
+                        keycap(ui, k);
+                        ui.label(RichText::new(what).color(DIM));
+                        ui.end_row();
+                    }
+                });
+            note(ui, "Ctrl+F searches Settings.");
+        });
         group(ui, "Reset", |ui| {
-            if ui.button("Reset all settings").clicked() {
-                self.undo = Some((LookCfg::capture(&self.cfg), self.cfg.look.clone()));
-                self.cfg = Config::fresh();
-            }
+            ui.horizontal(|ui| {
+                if confirm_button(
+                    ui,
+                    &mut self.confirm,
+                    "reset_all",
+                    "Reset all settings",
+                    "Reset everything, including fan names and sensor sources?",
+                    true,
+                ) {
+                    self.undo = Some((LookCfg::capture(&self.cfg), self.cfg.look.clone()));
+                    self.checkpoint();
+                    self.cfg = Config::fresh();
+                }
+            });
             note(
                 ui,
                 "Back to the Dashboard preset with default sources and fans.",

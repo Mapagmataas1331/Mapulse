@@ -269,16 +269,30 @@ fn gauge_layout(
     if let Some(b) = big {
         // Ring left of the rows when the rows still get >= 120px, the pair
         // centred in the tile; otherwise ring on top, rows underneath.
-        const GAP: f32 = 14.0;
-        let rows_min = if rows.is_empty() { 0.0 } else { 126.0 };
+        const GAP: f32 = 12.0;
+        // the rows get the width their longest label + value needs (full
+        // labels if possible, short ones otherwise); the ring takes the rest,
+        // but stays compact so the pair reads as one block
+        let fs = ROW_FONT * c.k;
+        let full = rows_need(p, rows, fs, false);
+        let short = rows_need(p, rows, fs, true);
+        let fits = |need: f32| main.width() - need - GAP >= 64.0f32.min(main.height());
+        let rows_min = if rows.is_empty() {
+            0.0
+        } else if fits(full) {
+            full
+        } else {
+            short.min(full)
+        };
         let d_wide = main
             .height()
-            .min(main.width() * 0.44)
-            .min(main.width() - rows_min - GAP);
-        let wide = !rows.is_empty() && d_wide >= 56.0;
+            .min(main.width() * 0.4)
+            .min(main.width() - rows_min - GAP)
+            .min(130.0 * c.k);
+        let wide = !rows.is_empty() && d_wide >= 40.0;
         if wide {
             let d = d_wide;
-            let rows_w = (main.width() - d - GAP).min(240.0);
+            let rows_w = (main.width() - d - GAP).min(rows_min + 16.0 * c.k);
             let x0 = main.left() + (main.width() - (d + GAP + rows_w)) * 0.5;
             let ring_rect =
                 Rect::from_center_size(pos2(x0 + d * 0.5, main.center().y), Vec2::splat(d));
@@ -362,6 +376,30 @@ pub fn fan_icon(p: &Painter, icon: fans::Icon, c: Pos2, r: f32, ang: f32, color:
     }
 }
 
+/// Width a row block needs at font size `fs`: longest label (+ fan icon)
+/// plus gap plus longest value.
+fn rows_need(p: &Painter, rows: &[Row], fs: f32, short: bool) -> f32 {
+    let icon_w = (fs * 0.62).round() * 2.0 + 5.0;
+    let mut lab: f32 = 0.0;
+    let mut val: f32 = 0.0;
+    for row in rows {
+        let l = if short {
+            short_label(&row.label)
+        } else {
+            row.label.as_str()
+        };
+        let w = p.layout_no_wrap(l.to_owned(), ui_font(fs), DIM).size().x
+            + if row.fan.is_some() { icon_w } else { 0.0 };
+        lab = lab.max(w);
+        val = val.max(
+            p.layout_no_wrap(row.value.clone(), num_font(fs * 1.08), DIM)
+                .size()
+                .x,
+        );
+    }
+    (lab + 12.0 + val).ceil()
+}
+
 fn paint_rows(p: &Painter, r: Rect, rows: &[Row], c: &mut Ctx) {
     if rows.is_empty() || r.height() < 10.0 || r.width() < 40.0 {
         return;
@@ -375,57 +413,41 @@ fn paint_rows(p: &Painter, r: Rect, rows: &[Row], c: &mut Ctx) {
         (rh * 0.66).max(9.5)
     };
     let top = r.top() + (r.height() - rh * visible as f32) * 0.5;
+    // Everything stays fully readable, never "…": full labels if they fit,
+    // else the short forms, else the whole block's font shrinks to fit.
+    let shown = &rows[..visible];
+    let mut short = false;
+    let mut fs = fs;
+    if rows_need(p, shown, fs, false) > r.width() {
+        short = true;
+        let need = rows_need(p, shown, fs, true);
+        if need > r.width() {
+            fs = (fs * r.width() / need).max(7.0);
+        }
+    }
     let icon_r = (fs * 0.62).round();
-    // icons get their own column so labels stay aligned
-    let any_icon = rows.iter().take(visible).any(|x| x.fan.is_some());
-    let label_x = r.left() + if any_icon { icon_r * 2.0 + 7.0 } else { 0.0 };
-    for (i, row) in rows.iter().take(visible).enumerate() {
+    // every label starts at the left edge; a fan/pump icon sits right after
+    // its own label (no indent reserved on the other rows)
+    for (i, row) in shown.iter().enumerate() {
         let y = top + rh * (i as f32 + 0.5);
-        if let Some((id, rpm, icon)) = &row.fan {
-            let ang = c.anim.fan_angle(id, *rpm);
-            fan_icon(p, *icon, pos2(r.left() + icon_r, y), icon_r, ang, row.color);
-        }
-        // value gets up to 60% of the width; shrink the font if needed
-        let vmax = (r.right() - label_x) * 0.6;
-        let layout_value = |v: &str| {
-            let g = p.layout_no_wrap(v.to_owned(), num_font(fs * 1.08), row.color);
-            if g.size().x > vmax {
-                let f2 = (fs * 1.08 * vmax / g.size().x).max(8.0);
-                p.layout_no_wrap(v.to_owned(), num_font(f2), row.color)
-            } else {
-                g
-            }
-        };
-        let lw = |t: &str| p.layout_no_wrap(t.to_owned(), ui_font(fs), DIM).size().x;
-        let mut g = layout_value(&row.value);
-        let mut room = (r.right() - g.size().x - label_x - 8.0).max(0.0);
-        let mut label = if lw(&row.label) <= room {
-            row.label.as_str()
-        } else {
+        let label = if short {
             short_label(&row.label)
+        } else {
+            row.label.as_str()
         };
-        if lw(label) > room {
-            // still tight: drop the "rpm" unit, the icon already says fan/pump
-            if let Some(num) = row.value.strip_suffix(" rpm") {
-                g = layout_value(num);
-                room = (r.right() - g.size().x - label_x - 8.0).max(0.0);
-                if lw(&row.label) <= room {
-                    label = &row.label;
-                }
-            }
-        }
+        let g = p.layout_no_wrap(row.value.clone(), num_font(fs * 1.08), row.color);
         let vr = Align2::RIGHT_CENTER.anchor_size(pos2(r.right(), y), g.size());
         p.galley(vr.min, g, row.color);
+        let lg = p.layout_no_wrap(label.to_owned(), ui_font(fs), DIM);
+        let lab_w = lg.size().x;
         if c.labels > 0.01 {
-            widgets::text_fit(
-                p,
-                pos2(label_x, y),
-                Align2::LEFT_CENTER,
-                label,
-                ui_font(fs),
-                DIM.gamma_multiply(c.labels),
-                room,
-            );
+            let lr = Align2::LEFT_CENTER.anchor_size(pos2(r.left(), y), lg.size());
+            p.galley(lr.min, lg, DIM.gamma_multiply(c.labels));
+        }
+        if let Some((id, rpm, icon)) = &row.fan {
+            let ang = c.anim.fan_angle(id, *rpm);
+            let cx = r.left() + lab_w + 5.0 + icon_r;
+            fan_icon(p, *icon, pos2(cx, y), icon_r, ang, row.color);
         }
     }
 }
@@ -631,40 +653,67 @@ fn memory(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// One stat column: small coloured label, big value underneath.
+struct Stat {
+    label: &'static str,
+    value: String,
+    color: Color32,
+}
+
+/// Evenly spaced stat columns (label above value) over a shared sparkline
+/// for `a` and `b` (network down/up, disk read/write).
+#[allow(clippy::too_many_arguments)]
 fn dual(
     p: &Painter,
     body: Rect,
     a: Option<&Sensor>,
     b: Option<&Sensor>,
-    la: &str,
-    lb: &str,
     ca: Color32,
     cb: Color32,
+    stats: &[Stat],
+    k: f32,
 ) {
-    let top_h = (body.height() * 0.42).clamp(26.0, 64.0).min(body.height());
-    let fs = (top_h * 0.5).clamp(12.0, 26.0);
-    let half = body.width() * 0.5;
-    for (i, (s, l, col)) in [(a, la, ca), (b, lb, cb)].into_iter().enumerate() {
-        let x = body.left() + half * i as f32;
-        let v = s.map(|s| fmt_rate(s.value)).unwrap_or_else(|| "—".into());
+    let top_h = (body.height() * 0.45).clamp(30.0, 70.0).min(body.height());
+    let lf = (top_h * 0.22).clamp(10.0, 13.0 * k);
+    // label -> value gap is clearly visible, the value still dominates
+    let gap = (lf * 0.45).max(4.0);
+    let fs = (top_h - lf - gap).clamp(12.0, 26.0);
+    let n = stats.len().max(1) as f32;
+    let col_w = body.width() / n;
+    // one value size for all columns, small enough that every value fits whole
+    let widest = stats
+        .iter()
+        .map(|st| {
+            p.layout_no_wrap(st.value.clone(), num_font(fs), TEXT)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max);
+    let fs = if widest > col_w - 10.0 {
+        (fs * (col_w - 10.0) / widest).max(9.0)
+    } else {
+        fs
+    };
+    for (i, st) in stats.iter().enumerate() {
+        let x = body.left() + col_w * i as f32;
         p.text(
             pos2(x, body.top()),
             Align2::LEFT_TOP,
-            l,
-            ui_font((fs * 0.5).max(10.0)),
-            col,
+            st.label,
+            ui_font(lf),
+            st.color,
         );
         widgets::text_fit(
             p,
-            pos2(x, body.top() + fs * 0.62),
+            pos2(x, body.top() + lf * 1.2 + gap),
             Align2::LEFT_TOP,
-            &v,
+            &st.value,
             num_font(fs),
             TEXT,
-            half - 6.0,
+            col_w - 10.0,
         );
     }
-    let gr = Rect::from_min_max(pos2(body.left(), body.top() + top_h + 4.0), body.max);
+    let gr = Rect::from_min_max(pos2(body.left(), body.top() + top_h + 6.0), body.max);
     if gr.height() > 12.0 {
         let max = a
             .map(|s| s.hist.max())
@@ -681,18 +730,26 @@ fn dual(
     }
 }
 
+fn rate(s: Option<&Sensor>) -> String {
+    s.map(|s| fmt_rate(s.value)).unwrap_or_else(|| "—".into())
+}
+
 fn network(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
     let s = c.store;
-    dual(
-        p,
-        body,
-        s.role(Role::NetDown),
-        s.role(Role::NetUp),
-        "↓ DOWN",
-        "↑ UP",
-        DOWN,
-        UP,
-    );
+    let (d, u) = (s.role(Role::NetDown), s.role(Role::NetUp));
+    let stats = [
+        Stat {
+            label: "↓ DOWN",
+            value: rate(d),
+            color: DOWN,
+        },
+        Stat {
+            label: "↑ UP",
+            value: rate(u),
+            color: UP,
+        },
+    ];
+    dual(p, body, d, u, DOWN, UP, &stats, c.k);
     None
 }
 
@@ -747,25 +804,27 @@ fn disk(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
             }
         }
     }
-    dual(
-        p,
-        top,
-        s.role(Role::DiskRead),
-        s.role(Role::DiskWrite),
-        "READ",
-        "WRITE",
-        GOOD,
-        WRITE,
-    );
+    let (r, w) = (s.role(Role::DiskRead), s.role(Role::DiskWrite));
+    let mut stats = vec![
+        Stat {
+            label: "READ",
+            value: rate(r),
+            color: GOOD,
+        },
+        Stat {
+            label: "WRITE",
+            value: rate(w),
+            color: WRITE,
+        },
+    ];
     if let Some(a) = s.val(Role::DiskActive) {
-        p.text(
-            top.right_top(),
-            Align2::RIGHT_TOP,
-            format!("{a:.0}% busy"),
-            ui_font(10.5 * c.k),
-            load_color(&c.cfg.thresholds, a),
-        );
+        stats.push(Stat {
+            label: "BUSY",
+            value: format!("{a:.0}%"),
+            color: load_color(&c.cfg.thresholds, a),
+        });
     }
+    dual(p, top, r, w, GOOD, WRITE, &stats, c.k);
     None
 }
 
@@ -815,17 +874,15 @@ fn fans(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
         return Some(missing_temp_hint(c.store));
     }
     let n = list.len();
-    let aspect = body.width() / body.height().max(1.0);
-    let mut cols = ((n as f32 * aspect).sqrt().ceil() as usize).clamp(1, n);
-    let mut rows = n.div_ceil(cols);
-    while rows > 1 && cols < n && body.height() / rows as f32 > body.width() / cols as f32 * 1.6 {
-        cols += 1;
-        rows = n.div_ceil(cols);
-    }
+    let (cols, rows) = fan_grid(n, body.width(), body.height());
     let cw = body.width() / cols as f32;
     let ch = body.height() / rows as f32;
     let k = c.k;
-    let show_name = ch > 58.0 * k;
+    // wide, short cells (e.g. 2×2 in a landscape tile): icon left, rpm and
+    // name stacked to its right, so icons stay big and each name sits
+    // right next to its own icon
+    let side = rows > 1 && cw / ch >= 1.4 && ch >= 34.0 * k && cw >= 100.0 * k;
+    let show_name = side || ch > 58.0 * k;
     // Too many fans for named icons: a compact list (icon · name · rpm) in
     // columns keeps every name readable.
     if !show_name && body.width() >= 180.0 {
@@ -843,12 +900,24 @@ fn fans(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
             return None;
         }
     }
-    let text_h = if show_name { 31.0 * k } else { 16.0 * k };
+    if side {
+        fan_cells_side(p, body, &list, cols, rows, c);
+        return None;
+    }
+    let text_h = if show_name { 29.0 * k } else { 16.0 * k };
+    // the space between rows must clearly beat the icon-to-label gap, so
+    // every label groups with its own icon, never with the one below
+    let label_gap = 3.0 * k;
+    let row_gap = if rows > 1 {
+        (9.0 * k).max(ch * 0.1)
+    } else {
+        6.0
+    };
     // one icon size for all cells, never huge: fans read as a row of gauges
-    let r = ((ch - text_h - 6.0) * 0.5)
+    let r = ((ch - text_h - label_gap - row_gap) * 0.5)
         .min(cw * 0.3)
         .clamp(5.0, 30.0 * k);
-    let content_h = r * 2.0 + 5.0 * k + text_h;
+    let content_h = r * 2.0 + label_gap + text_h;
     // the last row is centred when it is not full
     let last_row_n = n - (rows - 1) * cols;
     for (i, f) in list.iter().enumerate() {
@@ -894,7 +963,7 @@ fn fans(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
         };
         let ang = c.anim.fan_angle(&f.id, rpm);
         fan_icon(p, icon, center, r, ang, col);
-        let ty = center.y + r + 5.0 * k;
+        let ty = center.y + r + label_gap;
         p.text(
             pos2(cell.center().x, ty),
             Align2::CENTER_TOP,
@@ -906,7 +975,7 @@ fn fans(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
             let name = fans::name(c.cfg, c.store, f);
             widgets::text_fit(
                 p,
-                pos2(cell.center().x, ty + 16.0 * k),
+                pos2(cell.center().x, ty + 15.0 * k),
                 Align2::CENTER_TOP,
                 &name,
                 ui_font(10.5 * k),
@@ -916,6 +985,125 @@ fn fans(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
         }
     }
     None
+}
+
+/// rpm (or duty / STOP) text, spin speed and colour of one fan cell.
+fn fan_reading(c: &Ctx, f: &Sensor) -> (f32, String, Color32, bool) {
+    let is_pump = fans::role(c.cfg, c.store, f) == crate::config::FanRole::Pump;
+    if f.kind == Kind::Control {
+        (
+            f.value * DUTY_TO_RPM,
+            format!("{:.0}%", f.value),
+            sensor_color(c.cfg, f),
+            false,
+        )
+    } else if is_pump {
+        let stop = f.value < 1.0;
+        (
+            f.value,
+            if stop {
+                "STOP".into()
+            } else {
+                format!("{:.0}", f.value)
+            },
+            pump_color(f.value),
+            stop,
+        )
+    } else {
+        (
+            f.value,
+            format!("{:.0}", f.value),
+            fan_color(f.value, f.max),
+            false,
+        )
+    }
+}
+
+/// Fan grid with side-by-side cells: [icon] rpm / name.
+fn fan_cells_side(
+    p: &Painter,
+    body: Rect,
+    list: &[&Sensor],
+    cols: usize,
+    rows: usize,
+    c: &mut Ctx,
+) {
+    let k = c.k;
+    let (cw, ch) = (body.width() / cols as f32, body.height() / rows as f32);
+    // rows are clearly separated: the gap between rows beats the gap
+    // between an icon and its own text
+    let row_gap = (10.0 * k).max(ch * 0.16);
+    let r = ((ch - row_gap) * 0.5).min(cw * 0.2).clamp(6.0, 26.0 * k);
+    let n = list.len();
+    let last_row_n = n - (rows - 1) * cols;
+    let num_f = num_font((15.0 * k).min(r * 1.1).max(10.0));
+    let name_f = ui_font((10.5 * k).min(r * 0.85).max(8.5));
+    for (i, f) in list.iter().enumerate() {
+        let (ri, ci) = (i / cols, i % cols);
+        let offset = if ri == rows - 1 {
+            (cols - last_row_n) as f32 * cw * 0.5
+        } else {
+            0.0
+        };
+        let cell = Rect::from_min_size(
+            pos2(
+                body.left() + offset + ci as f32 * cw,
+                body.top() + ri as f32 * ch,
+            ),
+            vec2(cw, ch),
+        );
+        let (rpm, value, col, alarm) = fan_reading(c, f);
+        let name = fans::name(c.cfg, c.store, f);
+        let gap = 8.0 * k;
+        let max_text = (cw - 2.0 * r - gap - 8.0).max(20.0);
+        let vg = p.layout_no_wrap(value, num_f.clone(), TEXT);
+        let nw = p.layout_no_wrap(name.clone(), name_f.clone(), DIM).size().x;
+        let text_w = vg.size().x.max(nw).min(max_text);
+        let x0 = cell.center().x - (2.0 * r + gap + text_w) * 0.5;
+        let cy = cell.center().y;
+        let ang = c.anim.fan_angle(&f.id, rpm);
+        fan_icon(
+            p,
+            fans::icon(c.cfg, c.store, f),
+            pos2(x0 + r, cy),
+            r,
+            ang,
+            col,
+        );
+        let tx = x0 + 2.0 * r + gap;
+        let vr = Align2::LEFT_BOTTOM.anchor_size(pos2(tx, cy + 2.0), vg.size());
+        p.galley(vr.min, vg, if alarm { CRIT } else { TEXT });
+        widgets::text_fit(
+            p,
+            pos2(tx, cy + 2.0),
+            Align2::LEFT_TOP,
+            &name,
+            name_f.clone(),
+            DIM.gamma_multiply(c.labels),
+            max_text,
+        );
+    }
+}
+
+/// Columns × rows for `n` fan cells in a `w` × `h` body: cells close to a
+/// slightly wide shape, as few empty cells as possible and never a lone
+/// fan on the last row (4 → 2×2, 5 → 3+2, 6 → 3×2 in a squarish tile).
+pub fn fan_grid(n: usize, w: f32, h: f32) -> (usize, usize) {
+    const CELL_ASPECT: f32 = 1.15;
+    let mut best = (n.max(1), 1, f32::MAX);
+    for cols in 1..=n.max(1) {
+        let rows = n.div_ceil(cols);
+        let cell = (w / cols as f32) / (h / rows as f32).max(1.0);
+        let empty = cols * rows - n;
+        let mut score = (cell / CELL_ASPECT).ln().abs() + 0.3 * empty as f32;
+        if rows > 1 && n - (rows - 1) * cols == 1 {
+            score += 0.8; // a lone orphan on the last row
+        }
+        if score < best.2 - 1e-4 {
+            best = (cols, rows, score);
+        }
+    }
+    (best.0, best.1)
 }
 
 fn fan_rows(
@@ -1195,8 +1383,12 @@ fn sensor(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
                     0.55
                 })
             .clamp(14.0, 64.0);
+            let g = p.layout_no_wrap(num, num_font(fs), color);
+            let w = g.size().x;
             if s.kind == Kind::Fan || s.kind == Kind::Control {
-                let r = fs * 0.5;
+                // icon about the height of the digits, centred on them
+                let r = (fs * 0.4).round();
+                let cy = body.top() + g.size().y * 0.52;
                 let rpm = if s.kind == Kind::Control {
                     s.value * DUTY_TO_RPM
                 } else {
@@ -1206,15 +1398,13 @@ fn sensor(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
                 fan_icon(
                     p,
                     fans::icon(c.cfg, c.store, s),
-                    pos2(x + r, body.top() + fs * 0.55),
+                    pos2(x + r, cy),
                     r,
                     ang,
                     color,
                 );
-                x += r * 2.0 + 8.0;
+                x += r * 2.0 + 10.0;
             }
-            let g = p.layout_no_wrap(num, num_font(fs), color);
-            let w = g.size().x;
             p.galley(pos2(x, body.top()), g, color);
             p.text(
                 pos2(x + w + 3.0, body.top() + fs * 0.9),
@@ -1309,14 +1499,34 @@ fn clock(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
     None
 }
 
+/// "Windows 11 Home Single Language" -> "Windows 11 Home".
+fn short_os(os: &str) -> String {
+    let base = os.split(" (").next().unwrap_or(os);
+    base.split_whitespace()
+        .filter(|w| {
+            // drop "Microsoft", "Single", "Language", "Edition" and the
+            // release tag ("25H2"); the tooltip / About still has it all
+            !matches!(*w, "Microsoft" | "Single" | "Language" | "Edition")
+                && !(w.len() == 4
+                    && w.as_bytes()[2] == b'H'
+                    && w.chars().all(|c| c.is_ascii_alphanumeric()))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn system(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
     let s = c.store;
     let i = &s.info;
     let mut lines: Vec<(&str, String, Color32)> = vec![
         ("Host", i.host.clone(), TEXT),
-        ("OS", i.os.clone(), TEXT),
+        ("OS", short_os(&i.os), TEXT),
         ("CPU", short_cpu(&i.cpu_name), TEXT),
-        ("GPU", i.gpu_name.clone(), TEXT),
+        (
+            "GPU",
+            i.gpu_name.replace("NVIDIA ", "").replace("AMD ", ""),
+            TEXT,
+        ),
     ];
     if let Some(u) = s.val(Role::Uptime) {
         lines.push(("Uptime", fmt_duration(u), TEXT));
@@ -1330,7 +1540,12 @@ fn system(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
             if !src.is_empty() {
                 src.push_str(", ");
             }
-            src.push_str(x.name);
+            src.push_str(match x.name {
+                "Windows counters" => "Windows",
+                "NVIDIA NVML" => "NVML",
+                "Driver sensors" => "Driver",
+                n => n,
+            });
         }
     }
     lines.push(("Sources", src, GOOD));
@@ -1428,5 +1643,27 @@ mod tests {
             a.fan_angle("f", 1800.0);
         }
         assert_eq!(a.fans["f"].1, fan_omega(1800.0, 30));
+    }
+}
+
+#[cfg(test)]
+mod fan_grid_tests {
+    use super::fan_grid;
+
+    #[test]
+    fn balanced() {
+        // the default Fans tile is a bit wider than tall
+        assert_eq!(fan_grid(4, 260.0, 200.0), (2, 2));
+        assert_eq!(fan_grid(6, 300.0, 200.0), (3, 2));
+        let (c, r) = fan_grid(5, 300.0, 200.0);
+        assert_eq!((c, r), (3, 2));
+        assert_eq!(fan_grid(3, 300.0, 120.0), (3, 1));
+        // a very wide strip keeps one row
+        assert_eq!(fan_grid(4, 600.0, 120.0), (4, 1));
+        // never a lone fan on the last row in a squarish tile
+        for n in 2..=9 {
+            let (c, r) = fan_grid(n, 280.0, 240.0);
+            assert!(r == 1 || n - (r - 1) * c != 1, "n={n} -> {c}x{r}");
+        }
     }
 }

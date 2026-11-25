@@ -246,6 +246,15 @@ pub fn install_fonts(ctx: &egui::Context) {
             .unwrap_or_default(),
     );
     fonts.families.insert(num, num_list);
+    // egui's bundled fonts are not compiled in: any text in the Monospace
+    // family (code-style labels, some built-in widgets) would otherwise be
+    // drawn as empty boxes. Point it at the same fonts as normal text.
+    let prop = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    fonts.families.insert(FontFamily::Monospace, prop);
     ctx.set_fonts(fonts);
 }
 

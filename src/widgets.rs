@@ -265,6 +265,17 @@ pub fn text_fit(
         p.galley(rect.min, g, color);
         return rect;
     }
+    // prefer a slightly smaller font over cutting the text
+    let scale = max_w / g.size().x.max(1.0);
+    if scale >= 0.72 {
+        let f = egui::FontId::new((font.size * scale).floor().max(7.0), font.family.clone());
+        let g = p.layout_no_wrap(text.to_owned(), f, color);
+        if g.size().x <= max_w + 0.5 {
+            let rect = anchor.anchor_size(pos, g.size());
+            p.galley(rect.min, g, color);
+            return rect;
+        }
+    }
     let mut s: Vec<char> = text.chars().collect();
     while s.len() > 1 {
         s.pop();

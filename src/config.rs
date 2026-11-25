@@ -104,6 +104,8 @@ pub struct Behavior {
     pub start_hidden: bool,
     /// global show/hide hotkey, e.g. "Ctrl+Alt+M" (empty = off)
     pub hotkey: String,
+    /// ask before removing a tile
+    pub confirm_remove: bool,
 }
 
 impl Default for Behavior {
@@ -116,6 +118,7 @@ impl Default for Behavior {
             minimize_to_tray: false,
             start_hidden: false,
             hotkey: "Ctrl+Alt+M".into(),
+            confirm_remove: true,
         }
     }
 }
