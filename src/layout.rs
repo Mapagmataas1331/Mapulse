@@ -138,3 +138,8 @@ pub fn find_free(tiles: &[Tile], w: i32, h: i32, cols: i32) -> (i32, i32) {
     }
     (0, 0)
 }
+
+/// Columns × rows covered by the tiles.
+pub fn extent(tiles: &[Tile]) -> (i32, i32) {
+    tiles.iter().fold((0, 0), |(c, r), t| (c.max(t.x + t.w), r.max(t.y + t.h)))
+}

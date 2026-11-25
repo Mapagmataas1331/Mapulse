@@ -77,6 +77,9 @@ pub struct Ctx<'a> {
     pub store: &'a Store,
     pub anim: &'a mut Anim,
     pub logo: Option<egui::TextureId>,
+    /// content scale of the tile being painted (set by `paint`): tiles made
+    /// bigger than their kind's default size get bigger text and icons
+    pub k: f32,
 }
 
 struct Row {
@@ -119,14 +122,20 @@ const ROW_FONT: f32 = 13.0;
 /// Paint a tile. Returns a hint shown as tooltip (e.g. why data is missing).
 pub fn paint(p: &Painter, rect: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
     let cfg = c.cfg;
-    let inner = rect.shrink2(vec2(PAD_X, PAD_Y));
+    // size relative to the kind's default size in design cells
+    let (dw, dh) = t.kind.default_size();
+    let g = cfg.appearance.grid;
+    let (rw, rh) = (rect.width() / (dw as f32 * g), rect.height() / (dh as f32 * g));
+    c.k = (rw * rh).sqrt().min(rw.min(rh) * 1.25).clamp(0.85, 1.8);
+    let k = c.k;
+    let inner = rect.shrink2(vec2(PAD_X * k, PAD_Y * k));
     let (title, right) = title_of(t, c.store);
     let body = if cfg.appearance.tile_titles && inner.height() > 50.0 {
-        widgets::text_fit(p, inner.left_top(), Align2::LEFT_TOP, &title.to_uppercase(), ui_font(11.0), DIM, inner.width() * 0.5);
+        widgets::text_fit(p, inner.left_top(), Align2::LEFT_TOP, &title.to_uppercase(), ui_font(11.0 * k), DIM, inner.width() * 0.5);
         if !right.is_empty() {
-            widgets::text_fit(p, inner.right_top(), Align2::RIGHT_TOP, &right, ui_font(11.0), FAINT, inner.width() * 0.48);
+            widgets::text_fit(p, inner.right_top(), Align2::RIGHT_TOP, &right, ui_font(11.0 * k), FAINT, inner.width() * 0.48);
         }
-        Rect::from_min_max(pos2(inner.left(), inner.top() + TITLE_H), inner.max)
+        Rect::from_min_max(pos2(inner.left(), inner.top() + TITLE_H * k), inner.max)
     } else {
         inner
     };
@@ -254,9 +263,9 @@ fn paint_rows(p: &Painter, r: Rect, rows: &[Row], c: &mut Ctx) {
         return;
     }
     // one row height and font for every tile, smaller only when cramped
-    let rh = (r.height() / rows.len() as f32).min(ROW_H);
+    let rh = (r.height() / rows.len() as f32).min(ROW_H * c.k);
     let visible = ((r.height() / rh).floor() as usize).clamp(1, rows.len());
-    let fs = if rh >= 20.0 { ROW_FONT } else { (rh * 0.66).max(9.5) };
+    let fs = if rh >= 20.0 * c.k { ROW_FONT * c.k } else { (rh * 0.66).max(9.5) };
     let top = r.top() + (r.height() - rh * visible as f32) * 0.5;
     let icon_r = (fs * 0.62).round();
     // icons get their own column so labels stay aligned
@@ -473,7 +482,7 @@ fn disk(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         .collect();
     // volumes get a strip at the bottom when there is room
     let mut top = body;
-    let row_h = 14.0;
+    let row_h = 14.0 * c.k;
     let want = vols.len() as f32 * row_h;
     if body.height() > 120.0 && !vols.is_empty() {
         let vh = want.min(body.height() * 0.45);
@@ -482,9 +491,9 @@ fn disk(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         let n = (vh / row_h).floor() as usize;
         for (i, (name, pct, id)) in vols.iter().take(n).enumerate() {
             let y = vr.top() + i as f32 * row_h + row_h * 0.5;
-            p.text(pos2(vr.left(), y), Align2::LEFT_CENTER, name, ui_font(10.5), DIM);
+            p.text(pos2(vr.left(), y), Align2::LEFT_CENTER, name, ui_font(10.5 * c.k), DIM);
             let total = s.get(&id.replace("/load", "/total")).map(|t| t.value).unwrap_or(0.0);
-            let tr = p.text(pos2(vr.right(), y), Align2::RIGHT_CENTER, format!("{:.0}% of {}", pct, fmt_bytes(total)), ui_font(10.5), DIM);
+            let tr = p.text(pos2(vr.right(), y), Align2::RIGHT_CENTER, format!("{:.0}% of {}", pct, fmt_bytes(total)), ui_font(10.5 * c.k), DIM);
             let br = Rect::from_min_max(pos2(vr.left() + 22.0, y - 2.5), pos2(tr.left() - 8.0, y + 2.5));
             if br.width() > 10.0 {
                 widgets::bar(p, br, pct / 100.0, load_color(&c.cfg.thresholds, *pct), TRACK);
@@ -493,7 +502,7 @@ fn disk(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
     }
     dual(p, top, s.role(Role::DiskRead), s.role(Role::DiskWrite), "READ", "WRITE", GOOD, WRITE);
     if let Some(a) = s.val(Role::DiskActive) {
-        p.text(top.right_top(), Align2::RIGHT_TOP, format!("{a:.0}% busy"), ui_font(10.5), load_color(&c.cfg.thresholds, a));
+        p.text(top.right_top(), Align2::RIGHT_TOP, format!("{a:.0}% busy"), ui_font(10.5 * c.k), load_color(&c.cfg.thresholds, a));
     }
     None
 }
@@ -540,7 +549,8 @@ fn fans(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
     }
     let cw = body.width() / cols as f32;
     let ch = body.height() / rows as f32;
-    let show_name = ch > 58.0;
+    let k = c.k;
+    let show_name = ch > 58.0 * k;
     // Too many fans for named icons: a compact list (icon · name · rpm) in
     // columns keeps every name readable.
     if !show_name && body.width() >= 180.0 {
@@ -552,16 +562,16 @@ fn fans(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
             ncols += 1;
         }
         let per_col = n.div_ceil(ncols);
-        let rh = (body.height() / per_col as f32).min(ROW_H);
+        let rh = (body.height() / per_col as f32).min(ROW_H * c.k);
         if rh >= 13.0 {
             fan_rows(p, body, &list, ncols, per_col, rh, c);
             return None;
         }
     }
-    let text_h = if show_name { 31.0 } else { 16.0 };
+    let text_h = if show_name { 31.0 * k } else { 16.0 * k };
     // one icon size for all cells, never huge: fans read as a row of gauges
-    let r = ((ch - text_h - 6.0) * 0.5).min(cw * 0.3).clamp(5.0, 30.0);
-    let content_h = r * 2.0 + 5.0 + text_h;
+    let r = ((ch - text_h - 6.0) * 0.5).min(cw * 0.3).clamp(5.0, 30.0 * k);
+    let content_h = r * 2.0 + 5.0 * k + text_h;
     // the last row is centred when it is not full
     let last_row_n = n - (rows - 1) * cols;
     for (i, f) in list.iter().enumerate() {
@@ -581,11 +591,11 @@ fn fans(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
         };
         let ang = c.anim.fan_angle(&f.id, rpm);
         fan_icon(p, icon, center, r, ang, col);
-        let ty = center.y + r + 5.0;
-        p.text(pos2(cell.center().x, ty), Align2::CENTER_TOP, &label, num_font(13.0), if is_pump && f.value < 1.0 { CRIT } else { TEXT });
+        let ty = center.y + r + 5.0 * k;
+        p.text(pos2(cell.center().x, ty), Align2::CENTER_TOP, &label, num_font(13.0 * k), if is_pump && f.value < 1.0 { CRIT } else { TEXT });
         if show_name {
             let name = fans::name(c.cfg, c.store, f);
-            widgets::text_fit(p, pos2(cell.center().x, ty + 16.0), Align2::CENTER_TOP, &name, ui_font(10.5), DIM, cw - 8.0);
+            widgets::text_fit(p, pos2(cell.center().x, ty + 16.0 * k), Align2::CENTER_TOP, &name, ui_font(10.5 * k), DIM, cw - 8.0);
         }
     }
     None
@@ -594,8 +604,8 @@ fn fans(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
 fn fan_rows(p: &Painter, body: Rect, list: &[&Sensor], ncols: usize, per_col: usize, rh: f32, c: &mut Ctx) {
     const COL_GAP: f32 = 18.0;
     let col_w = (body.width() - COL_GAP * (ncols - 1) as f32) / ncols as f32;
-    let fs = if rh >= 20.0 { ROW_FONT } else { (rh * 0.7).max(9.5) };
-    let icon_r = (rh * 0.36).clamp(5.0, 9.0);
+    let fs = if rh >= 20.0 * c.k { ROW_FONT * c.k } else { (rh * 0.7).max(9.5) };
+    let icon_r = (rh * 0.36).clamp(5.0, 9.0 * c.k);
     let top = body.top() + (body.height() - rh * per_col as f32) * 0.5;
     for (i, f) in list.iter().enumerate() {
         let (ci, ri) = (i / per_col, i % per_col);
@@ -620,7 +630,7 @@ fn fan_rows(p: &Painter, body: Rect, list: &[&Sensor], ncols: usize, per_col: us
 }
 
 fn list_rows(p: &Painter, body: Rect, items: &[&Sensor], t: &Tile, c: &mut Ctx, bars: bool) {
-    let rh = 19.0;
+    let rh = 19.0 * c.k;
     let col_w = if body.width() > 440.0 { body.width() / 2.0 } else { body.width() };
     let ncols = (body.width() / col_w).round().max(1.0) as usize;
     let mut per_col = ((body.height() / rh).floor() as usize).max(1);
@@ -641,10 +651,10 @@ fn list_rows(p: &Painter, body: Rect, items: &[&Sensor], t: &Tile, c: &mut Ctx, 
         let x1 = x0 + col_w - if col + 1 < ncols { 14.0 } else { 0.0 };
         let y = body.top() + row as f32 * rh + rh * 0.5;
         let color = sensor_color(c.cfg, s);
-        let vr = p.text(pos2(x1, y), Align2::RIGHT_CENTER, fmt_value(c.cfg, s), num_font(14.0), color);
+        let vr = p.text(pos2(x1, y), Align2::RIGHT_CENTER, fmt_value(c.cfg, s), num_font(14.0 * c.k), color);
         let label_w = if bars { (x1 - x0) * 0.5 } else { vr.left() - x0 - 6.0 };
         let name = if s.name.len() < 14 && !s.group.is_empty() && !bars { format!("{} · {}", short_group(&s.group), s.name) } else { s.name.clone() };
-        widgets::text_fit(&p, pos2(x0, y), Align2::LEFT_CENTER, &name, ui_font(12.0), DIM, label_w.max(0.0));
+        widgets::text_fit(&p, pos2(x0, y), Align2::LEFT_CENTER, &name, ui_font(12.0 * c.k), DIM, label_w.max(0.0));
         if bars {
             let br = Rect::from_min_max(pos2(x0 + label_w + 4.0, y - 2.0), pos2(vr.left() - 8.0, y + 2.0));
             if br.width() > 8.0 {

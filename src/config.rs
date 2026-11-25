@@ -56,6 +56,12 @@ pub struct Appearance {
     pub radius: f32,
     pub tile_titles: bool,
     pub tile_border: bool,
+    /// layout grid size in cells; the grid always fills the window, so a cell
+    /// is (window width / cols) × (window height / rows). 0 = from the tiles.
+    pub grid_cols: i32,
+    pub grid_rows: i32,
+    /// scale text, rings and icons with the window size
+    pub fit_window: bool,
 }
 
 impl Default for Appearance {
@@ -73,6 +79,9 @@ impl Default for Appearance {
             radius: 10.0,
             tile_titles: true,
             tile_border: true,
+            grid_cols: 0,
+            grid_rows: 0,
+            fit_window: true,
         }
     }
 }
@@ -268,6 +277,15 @@ impl Default for Config {
     }
 }
 
+impl Config {
+    /// Defaults with the grid sized to the default layout.
+    pub fn fresh() -> Self {
+        let mut c = Self::default();
+        c.sanitize();
+        c
+    }
+}
+
 pub fn dir() -> PathBuf {
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
     base.join("Mapulse")
@@ -288,10 +306,10 @@ impl Config {
                 Err(_) => {
                     // keep the broken file for the user, start fresh
                     let _ = std::fs::rename(path(), dir().join("config.broken.toml"));
-                    Self::default()
+                    Self::fresh()
                 }
             },
-            Err(_) => Self::default(),
+            Err(_) => Self::fresh(),
         }
     }
 
@@ -325,5 +343,11 @@ impl Config {
             t.x = t.x.max(0);
             t.y = t.y.max(0);
         }
+        // layouts from before the proportional grid: the grid is exactly the
+        // area the tiles cover, so they fill the window
+        let (ex, ey) = crate::layout::extent(&self.tiles);
+        let a = &mut self.appearance;
+        a.grid_cols = a.grid_cols.max(ex).clamp(4, 120);
+        a.grid_rows = a.grid_rows.max(ey).clamp(4, 120);
     }
 }

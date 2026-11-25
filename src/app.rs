@@ -14,7 +14,6 @@ use egui::{Align2, Color32, CursorIcon, Id, Pos2, Rect, ResizeDirection, Sense, 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const PAD: f32 = 8.0;
 
 pub fn level(l: Level) -> egui::WindowLevel {
     match l {
@@ -86,6 +85,10 @@ pub struct MapulseApp {
     setup_msg: Option<(bool, String)>,
     /// expand the "Fans & pumps" settings section on the next frame
     open_fans: bool,
+    /// re-apply the DWM frame attributes for a few frames after a style change
+    frame_fix: u8,
+    /// test overrides active: never write config.toml
+    no_save: bool,
 }
 
 impl MapulseApp {
@@ -106,6 +109,7 @@ impl MapulseApp {
             Some(ctx.load_texture("logo", img, egui::TextureOptions::LINEAR))
         };
         ctx.set_zoom_factor(cfg.appearance.ui_scale);
+        win::set_frameless(hwnd, cfg.appearance.borderless);
         let applied = Applied {
             borderless: cfg.appearance.borderless,
             level: cfg.appearance.level,
@@ -144,6 +148,8 @@ impl MapulseApp {
             setup_tried: std::env::var_os("MAPULSE_NO_SETUP").is_some(),
             setup_msg: None,
             open_fans: std::env::var("MAPULSE_OPEN_SETTINGS").is_ok_and(|v| v == "fans"),
+            frame_fix: 3,
+            no_save: std::env::var_os("MAPULSE_SIZE").is_some() || std::env::var_os("MAPULSE_BORDERLESS").is_some(),
         }
     }
 
@@ -192,7 +198,9 @@ impl MapulseApp {
     }
 
     pub fn quit(&mut self) {
-        self.cfg.save();
+        if !self.no_save {
+            self.cfg.save();
+        }
         self.sampler.shutdown();
         self.tray = None; // removes the tray icon
         // give the sampler a moment to stop the helper process cleanly
@@ -227,6 +235,9 @@ impl MapulseApp {
         }
         if want.borderless != self.applied.borderless {
             ctx.send_viewport_cmd(ViewportCommand::Decorations(!want.borderless));
+            // winit restyles the window when it applies the command; set the
+            // DWM frame attributes again afterwards
+            self.frame_fix = 3;
         }
         if want.level != self.applied.level {
             ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level(want.level)));
@@ -240,9 +251,6 @@ impl MapulseApp {
                 t.click.set_checked(want.click_through);
             }
         }
-        if want.scale != self.applied.scale {
-            ctx.set_zoom_factor(want.scale);
-        }
         self.applied = want;
     }
 
@@ -255,9 +263,12 @@ impl MapulseApp {
             return;
         }
         if let (Some(o), Some(i)) = (outer, inner) {
+            // viewport rects are in zoomed points; the window is created in
+            // unzoomed logical units
+            let z = ctx.zoom_factor();
             let w = &mut self.cfg.window;
-            let (x, y) = (Some(o.min.x.round()), Some(o.min.y.round()));
-            let (iw, ih) = (i.width().round(), i.height().round());
+            let (x, y) = (Some((o.min.x * z).round()), Some((o.min.y * z).round()));
+            let (iw, ih) = ((i.width() * z).round(), (i.height() * z).round());
             if w.x != x || w.y != y || (w.w - iw).abs() > 0.5 || (w.h - ih).abs() > 0.5 {
                 w.x = x;
                 w.y = y;
@@ -268,6 +279,9 @@ impl MapulseApp {
     }
 
     fn maybe_save(&mut self) {
+        if self.no_save {
+            return;
+        }
         if self.cfg != self.saved {
             let t = *self.dirty_at.get_or_insert_with(Instant::now);
             if t.elapsed() > Duration::from_millis(1200) && self.drag.is_none() {
@@ -280,23 +294,62 @@ impl MapulseApp {
         }
     }
 
-    fn cols(&self, width: f32) -> i32 {
-        (((width - PAD * 2.0) / self.cfg.appearance.grid).floor() as i32).max(2)
+    /// Outer margin = tile gap, so the spacing is the same everywhere.
+    fn margin(&self) -> f32 {
+        self.cfg.appearance.gap.max(4.0)
     }
 
-    fn tile_rect(&self, origin: Pos2, t: &Tile) -> Rect {
-        let g = self.cfg.appearance.grid;
+    /// The grid always fills the window: origin and cell size for `full`.
+    fn grid(&self, full: Rect) -> (Pos2, egui::Vec2) {
+        let a = &self.cfg.appearance;
+        let m = self.margin();
+        let cw = (full.width() - 2.0 * m + a.gap) / a.grid_cols.max(1) as f32;
+        let ch = (full.height() - 2.0 * m + a.gap) / a.grid_rows.max(1) as f32;
+        (full.min + vec2(m, m), vec2(cw.max(1.0), ch.max(1.0)))
+    }
+
+    fn tile_rect(&self, origin: Pos2, cell: egui::Vec2, t: &Tile) -> Rect {
         let gap = self.cfg.appearance.gap;
         Rect::from_min_size(
-            origin + vec2(t.x as f32 * g, t.y as f32 * g),
-            vec2(t.w as f32 * g - gap, t.h as f32 * g - gap),
+            origin + vec2(t.x as f32 * cell.x, t.y as f32 * cell.y),
+            vec2(t.w as f32 * cell.x - gap, t.h as f32 * cell.y - gap),
         )
+    }
+
+    /// Zoom so the layout's design size (cols × rows grid cells) fits the
+    /// window: text, rings and icons grow and shrink with the window, the
+    /// grid stretches to fill the rest. Quantized so resizing doesn't
+    /// re-rasterize the font atlas at every pixel.
+    fn fit_zoom(&self, ctx: &egui::Context) {
+        let a = &self.cfg.appearance;
+        let z = ctx.zoom_factor();
+        let screen = ctx.content_rect();
+        let (w, h) = (screen.width() * z, screen.height() * z);
+        let k = if a.fit_window && w > 0.0 && h > 0.0 {
+            let m = self.margin() * 2.0;
+            let dw = a.grid_cols as f32 * a.grid + m;
+            let dh = a.grid_rows as f32 * a.grid + m;
+            ((w / dw).min(h / dh).clamp(0.6, 3.0) * 20.0).round() / 20.0
+        } else {
+            1.0
+        };
+        let want = (a.ui_scale * k).clamp(0.5, 4.0);
+        if (want - z).abs() > 0.001 {
+            ctx.set_zoom_factor(want);
+            ctx.request_repaint();
+        }
     }
 
     fn add_tile(&mut self, kind: TileKind, sensors: Vec<String>, width: f32) -> u64 {
         let (w, h) = kind.default_size();
-        let (x, y) = layout::find_free(&self.cfg.tiles, w, h, self.cols(width));
+        let _ = width;
+        let cols = self.cfg.appearance.grid_cols;
+        let (w, h) = (w.min(cols), h);
+        let (x, y) = layout::find_free(&self.cfg.tiles, w, h, cols);
         let id = self.cfg.tiles.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+        // no free spot inside the grid: grow it downwards
+        let a = &mut self.cfg.appearance;
+        a.grid_rows = a.grid_rows.max(y + h);
         let mut t = Tile::new(id, kind, x, y, w, h);
         t.sensors = sensors;
         self.cfg.tiles.push(t);
@@ -422,8 +475,14 @@ impl MapulseApp {
         self.anim.fps = self.cfg.behavior.anim_fps;
         self.anim.animating = false;
 
+        self.fit_zoom(&ctx);
+        if self.frame_fix > 0 {
+            self.frame_fix -= 1;
+            win::set_frameless(self.hwnd, self.cfg.appearance.borderless);
+            ctx.request_repaint();
+        }
         let full = ui.max_rect();
-        let origin = full.min + vec2(PAD, PAD);
+        let (origin, cell) = self.grid(full);
         let painter = ui.painter().clone();
 
         // ---- borderless window resizing via edges ---------------------------
@@ -461,16 +520,12 @@ impl MapulseApp {
         bg.context_menu(|ui| self.main_menu(ui));
 
         if self.edit {
-            let g = self.cfg.appearance.grid;
             let dot = Color32::from_white_alpha(26);
-            let mut y = origin.y;
-            while y < full.bottom() {
-                let mut x = origin.x;
-                while x < full.right() {
-                    painter.circle_filled(pos2(x, y), 1.0, dot);
-                    x += g;
+            let a = &self.cfg.appearance;
+            for r in 0..=a.grid_rows {
+                for c in 0..=a.grid_cols {
+                    painter.circle_filled(origin + vec2(c as f32 * cell.x, r as f32 * cell.y) - vec2(a.gap, a.gap) * 0.5 * (r.min(1).min(c.min(1)) as f32), 1.0, dot);
                 }
-                y += g;
             }
         }
 
@@ -493,7 +548,7 @@ impl MapulseApp {
         let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
 
         for t in &self.cfg.tiles {
-            let rect = self.tile_rect(origin, t);
+            let rect = self.tile_rect(origin, cell, t);
             if !rect.intersects(full) {
                 continue;
             }
@@ -503,7 +558,7 @@ impl MapulseApp {
                 painter.rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
             }
             let tp = painter.with_clip_rect(rect.intersect(full));
-            let mut c = tiles::Ctx { cfg: &self.cfg, store: &store, anim: &mut self.anim, logo: self.logo.as_ref().map(|t| t.id()) };
+            let mut c = tiles::Ctx { cfg: &self.cfg, store: &store, anim: &mut self.anim, logo: self.logo.as_ref().map(|t| t.id()), k: 1.0 };
             let hint = tiles::paint(&tp, rect, t, &mut c);
 
             if resp.hovered() && scroll != 0.0 {
@@ -597,12 +652,12 @@ impl MapulseApp {
         }
         if let Some(d) = &mut self.drag {
             d.acc += drag_delta;
-            let g = self.cfg.appearance.grid;
-            let (dx, dy) = ((d.acc.x / g).round() as i32, (d.acc.y / g).round() as i32);
+            let (dx, dy) = ((d.acc.x / cell.x).round() as i32, (d.acc.y / cell.y).round() as i32);
             let (x, y, w, h) = d.orig;
+            let (gc, gr) = (self.cfg.appearance.grid_cols, self.cfg.appearance.grid_rows);
             let n = match d.mode {
-                DragMode::Move => ((x + dx).max(0), (y + dy).max(0), w, h),
-                DragMode::Resize => (x, y, (w + dx).max(2), (h + dy).max(2)),
+                DragMode::Move => ((x + dx).clamp(0, (gc - w).max(0)), (y + dy).clamp(0, (gr - h).max(0)), w, h),
+                DragMode::Resize => (x, y, (w + dx).clamp(2, (gc - x).max(2)), (h + dy).clamp(2, (gr - y).max(2))),
             };
             moved = Some((d.id, n));
         }
@@ -643,7 +698,15 @@ impl MapulseApp {
                         });
                         if ui.button("↺ Reset layout").clicked() {
                             self.cfg.tiles = layout::default_tiles();
+                            let (c, r) = layout::extent(&self.cfg.tiles);
+                            self.cfg.appearance.grid_cols = c;
+                            self.cfg.appearance.grid_rows = r;
                         }
+                        // grid size: tiles keep their cells, the grid still fills the window
+                        let (ex, ey) = layout::extent(&self.cfg.tiles);
+                        let a = &mut self.cfg.appearance;
+                        ui.add(egui::DragValue::new(&mut a.grid_cols).range(ex.max(4)..=120).prefix("cols "));
+                        ui.add(egui::DragValue::new(&mut a.grid_rows).range(ey.max(4)..=120).prefix("rows "));
                         if ui.button("⚙ Settings").clicked() {
                             self.settings_open = true;
                         }
@@ -729,6 +792,7 @@ impl MapulseApp {
             ui.checkbox(&mut a.tile_titles, "Tile titles");
             ui.checkbox(&mut a.tile_border, "Tile borders");
             ui.add(egui::Slider::new(&mut a.ui_scale, 0.6..=2.0).text("UI scale"));
+            ui.checkbox(&mut a.fit_window, "Scale contents with the window size");
             ui.add(egui::Slider::new(&mut a.grid, 12.0..=48.0).step_by(1.0).text("Grid cell (px)"));
             ui.add(egui::Slider::new(&mut a.gap, 0.0..=16.0).step_by(1.0).text("Tile gap"));
             ui.add(egui::Slider::new(&mut a.radius, 0.0..=24.0).step_by(1.0).text("Corner radius"));
@@ -846,7 +910,7 @@ impl MapulseApp {
                 let _ = std::process::Command::new("explorer").arg(crate::config::dir()).spawn();
             }
             if ui.button("Reset all settings").clicked() {
-                self.cfg = Config::default();
+                self.cfg = Config::fresh();
             }
         });
     }

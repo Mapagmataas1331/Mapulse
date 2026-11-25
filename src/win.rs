@@ -268,3 +268,20 @@ pub fn prof(line: impl AsRef<str>) {
         }
     }
 }
+
+/// Windows 11 draws a 1 px accent border and rounds the corners of every
+/// top-level window, even without a title bar. In borderless mode turn both
+/// off so nothing but our own pixels is visible (no-op on Windows 10).
+pub fn set_frameless(hwnd: isize, on: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_DONOTROUND, DwmSetWindowAttribute};
+    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+    const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
+    let h = HWND(hwnd as *mut _);
+    let color: u32 = if on { DWMWA_COLOR_NONE } else { DWMWA_COLOR_DEFAULT };
+    let corner = if on { DWMWCP_DONOTROUND } else { DWMWCP_DEFAULT };
+    unsafe {
+        let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &color as *const u32 as *const _, 4);
+        let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as *const _, 4);
+    }
+}

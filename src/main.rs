@@ -22,7 +22,16 @@ fn main() {
     if !win::single_instance() {
         return;
     }
-    let cfg = config::Config::load();
+    let mut cfg = config::Config::load();
+    // test/screenshot overrides (nothing is saved while they are set):
+    // MAPULSE_SIZE=WxH, MAPULSE_BORDERLESS=1
+    if let Some((w, h)) = std::env::var("MAPULSE_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))) {
+        cfg.window.w = w;
+        cfg.window.h = h;
+    }
+    if std::env::var_os("MAPULSE_BORDERLESS").is_some() {
+        cfg.appearance.borderless = true;
+    }
     let start_hidden = tray_only || cfg.behavior.start_hidden;
     let a = &cfg.appearance;
 
