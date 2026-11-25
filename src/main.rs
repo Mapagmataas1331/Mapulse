@@ -6,6 +6,7 @@ mod app;
 mod config;
 mod fans;
 mod layout;
+mod looks;
 mod render;
 mod sensors;
 mod shell;
@@ -15,16 +16,26 @@ mod tray;
 mod widgets;
 mod win;
 
-static BADGE: &[u8] = include_bytes!("../assets/logo_badge_64.rgba");
+pub static BADGE: &[u8] = include_bytes!("../assets/logo_badge_64.rgba");
 
 fn main() {
     let tray_only = std::env::args().any(|a| a == "--tray" || a == "--hidden");
     if !win::single_instance() {
         return;
     }
+    let first_run = !config::path().exists();
     let mut cfg = config::Config::load();
     // test/screenshot overrides (nothing is saved while they are set):
-    // MAPULSE_SIZE=WxH, MAPULSE_BORDERLESS=1
+    // MAPULSE_LOOK=<preset id>, MAPULSE_SIZE=WxH, MAPULSE_BORDERLESS=1
+    if let Some(l) = std::env::var("MAPULSE_LOOK")
+        .ok()
+        .and_then(|id| looks::find(&id))
+    {
+        l.cfg.apply(&mut cfg);
+        cfg.look = l.id.into();
+        cfg.window.w = l.cfg.w;
+        cfg.window.h = l.cfg.h;
+    }
     if let Some((w, h)) = std::env::var("MAPULSE_SIZE").ok().and_then(|v| {
         v.split_once('x')
             .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
@@ -75,7 +86,7 @@ fn main() {
             if click_through {
                 ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(true));
             }
-            app::MapulseApp::new(ctx, hwnd, cfg, false)
+            app::MapulseApp::new(ctx, hwnd, cfg, false, first_run)
         }),
     );
 }

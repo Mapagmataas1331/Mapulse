@@ -394,3 +394,22 @@ pub fn position_visible(x: f32, y: f32) -> bool {
     };
     unsafe { !MonitorFromPoint(p, MONITOR_DEFAULTTONULL).is_invalid() }
 }
+
+/// Dark title bar for a normal decorated window (Windows 10 20H1+ / 11).
+pub fn set_dark_titlebar(hwnd: isize) {
+    use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+    let on: i32 = 1;
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            self::hwnd(hwnd),
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &on as *const i32 as *const _,
+            4,
+        );
+    }
+}
+
+/// Restore (if minimized), show and focus a window.
+pub fn bring_to_front(h: isize) {
+    show(h);
+}

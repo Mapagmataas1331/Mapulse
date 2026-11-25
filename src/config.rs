@@ -400,6 +400,22 @@ pub struct Config {
     pub tiles: Vec<Tile>,
     #[serde(rename = "preset")]
     pub presets: Vec<Preset>,
+    /// id of the active look (see looks.rs); empty = the user's own setup
+    pub look: String,
+    /// the user's own setup, kept when they switch to a ready-made look
+    pub custom: Option<crate::looks::LookCfg>,
+    /// position / size of the Settings window
+    #[serde(default = "settings_window_default")]
+    pub settings_window: WindowCfg,
+}
+
+fn settings_window_default() -> WindowCfg {
+    WindowCfg {
+        x: None,
+        y: None,
+        w: 900.0,
+        h: 640.0,
+    }
 }
 
 impl Default for Config {
@@ -417,6 +433,9 @@ impl Default for Config {
             alerts: Alerts::default(),
             tiles: crate::layout::default_tiles(),
             presets: Vec::new(),
+            look: String::new(),
+            custom: None,
+            settings_window: settings_window_default(),
         }
     }
 }
@@ -426,6 +445,8 @@ impl Config {
     pub fn fresh() -> Self {
         let mut c = Self::default();
         c.sanitize();
+        // the default setup is the Dashboard look
+        c.look = "dashboard".into();
         c
     }
 }
@@ -496,6 +517,8 @@ impl Config {
         al.calm_opacity = al.calm_opacity.clamp(0.05, 1.0);
         self.window.w = self.window.w.max(160.0);
         self.window.h = self.window.h.max(100.0);
+        self.settings_window.w = self.settings_window.w.clamp(560.0, 4000.0);
+        self.settings_window.h = self.settings_window.h.clamp(400.0, 3000.0);
         for t in &mut self.tiles {
             t.w = t.w.max(2);
             t.h = t.h.max(2);

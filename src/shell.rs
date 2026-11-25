@@ -23,7 +23,77 @@ use winit::window::{Window, WindowAttributes, WindowId};
 
 pub enum UserEvent {
     Repaint(Instant),
+    /// from the Settings window's own egui context
+    RepaintSettings(Instant),
 }
+
+/// The Settings window: a normal decorated window with its own egui context,
+/// renderer and surface. It only exists while Settings is open; closing it
+/// drops all of it (fonts, textures, pixels).
+struct SettingsView {
+    window: Window,
+    hwnd: HWND,
+    ctx: egui::Context,
+    state: egui_winit::State,
+    info: ViewportInfo,
+    renderer: Renderer,
+    surface: Option<Surface>,
+    next: Option<Instant>,
+    was_drawn: bool,
+    opened: Instant,
+    snapshot: Option<String>,
+}
+
+/// Rasterize one egui frame into `surface` and blit the damaged parts.
+/// Returns the pixel data when `snapshot` is set.
+#[allow(clippy::too_many_arguments)]
+fn present(
+    renderer: &mut Renderer,
+    surface: &mut Option<Surface>,
+    ctx: &egui::Context,
+    window: &Window,
+    hwnd: HWND,
+    full: egui::FullOutput,
+    clear: [f32; 4],
+    was_drawn: &mut bool,
+    snapshot: Option<String>,
+) {
+    renderer.set_textures(&full.textures_delta);
+    let size = window.inner_size();
+    let (w, h) = (size.width.max(1) as i32, size.height.max(1) as i32);
+    if surface.as_ref().is_none_or(|s| s.w != w || s.h != h) {
+        *surface = Surface::new(w, h);
+        renderer.invalidate();
+    }
+    if !*was_drawn {
+        renderer.invalidate();
+    }
+    if let Some(surf) = surface.as_mut() {
+        let prims = ctx.tessellate(full.shapes, full.pixels_per_point);
+        let mut tgt = Target {
+            px: surf.pixels(),
+            w,
+            h,
+        };
+        let damage = renderer.render(&mut tgt, &prims, full.pixels_per_point, clear);
+        if let Some(path) = snapshot {
+            write_snapshot(&path, surf.pixels(), w, h);
+        }
+        surf.blit(hwnd, &damage);
+        *was_drawn = true;
+    }
+    renderer.free_textures(&full.textures_delta);
+}
+
+fn write_snapshot(path: &str, px: &[u32], w: i32, h: i32) {
+    let mut out = format!("{w} {h}\n").into_bytes();
+    for p in px.iter() {
+        out.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8]);
+    }
+    let _ = std::fs::write(path, out);
+}
+
+const SETTINGS_BG: [f32; 4] = [14.0 / 255.0, 14.0 / 255.0, 18.0 / 255.0, 1.0];
 
 /// A 32-bit top-down DIB section selected into a memory DC: the renderer
 /// draws straight into its bits and BitBlt hands them to DWM (alpha included).
@@ -123,6 +193,7 @@ struct Shell {
     show_after_first: bool,
     was_drawn: bool,
     frames: u64,
+    settings: Option<SettingsView>,
 }
 
 pub fn run(opts: Options, ctx: egui::Context, make: MakeApp) {
@@ -167,6 +238,7 @@ pub fn run(opts: Options, ctx: egui::Context, make: MakeApp) {
         show_after_first: show,
         was_drawn: false,
         frames: 0,
+        settings: None,
     };
     let _ = el.run_app(&mut shell);
 }
@@ -262,17 +334,7 @@ impl Shell {
                 .render(&mut tgt, &prims, full.pixels_per_point, clear);
             let t_raster = t2.elapsed();
             if let Some(path) = app.take_snapshot() {
-                let px = surf.pixels();
-                let mut out = format!("{w} {h}\n").into_bytes();
-                for p in px.iter() {
-                    out.extend_from_slice(&[
-                        (p >> 16) as u8,
-                        (p >> 8) as u8,
-                        *p as u8,
-                        (p >> 24) as u8,
-                    ]);
-                }
-                let _ = std::fs::write(path, out);
+                write_snapshot(&path, surf.pixels(), w, h);
             }
             let t3 = Instant::now();
             surf.blit(self.hwnd, &damage);
@@ -304,6 +366,202 @@ impl Shell {
             self.show_after_first = false;
             window.set_visible(true);
             self.ctx.request_repaint();
+        }
+    }
+}
+
+impl Shell {
+    /// Open / close / focus the Settings window to match the app's wish.
+    fn sync_settings(&mut self, el: &ActiveEventLoop) {
+        let Some(app) = self.app.as_mut() else { return };
+        let want = app.settings_wanted();
+        match (&self.settings, want) {
+            (None, true) => {
+                self.settings = Self::open_settings(el, &self.proxy, app);
+            }
+            (Some(_), false) => {
+                self.settings = None; // window, context, renderer: all gone
+                self.ctx.request_repaint();
+            }
+            (Some(sv), true) => {
+                if app.take_settings_focus() {
+                    crate::win::bring_to_front(sv.hwnd.0 as isize);
+                    sv.window.focus_window();
+                }
+            }
+            (None, false) => {}
+        }
+    }
+
+    fn open_settings(
+        el: &ActiveEventLoop,
+        proxy: &EventLoopProxy<UserEvent>,
+        app: &mut MapulseApp,
+    ) -> Option<SettingsView> {
+        use winit::dpi::{LogicalPosition, LogicalSize};
+        use winit::platform::windows::WindowAttributesExtWindows;
+        let g = app.settings_geometry();
+        let icon = winit::window::Icon::from_rgba(crate::BADGE.to_vec(), 64, 64).ok();
+        let mut attrs = Window::default_attributes()
+            .with_title("Mapulse Settings")
+            .with_inner_size(LogicalSize::new(g.w, g.h))
+            .with_min_inner_size(LogicalSize::new(560.0, 400.0))
+            .with_window_icon(icon.clone())
+            .with_taskbar_icon(icon)
+            .with_visible(false);
+        if let (Some(x), Some(y)) = (g.x, g.y)
+            && crate::win::position_visible(x, y)
+        {
+            attrs = attrs.with_position(LogicalPosition::new(x, y));
+        }
+        let window = el.create_window(attrs).ok()?;
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let hwnd = match window.window_handle().map(|h| h.as_raw()) {
+            Ok(RawWindowHandle::Win32(h)) => HWND(h.hwnd.get() as *mut _),
+            _ => HWND::default(),
+        };
+        crate::win::set_dark_titlebar(hwnd.0 as isize);
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        crate::theme::apply_visuals(&ctx);
+        let p = proxy.clone();
+        ctx.set_request_repaint_callback(move |info| {
+            let when = Instant::now()
+                .checked_add(info.delay)
+                .unwrap_or_else(|| Instant::now() + Duration::from_secs(86400));
+            let _ = p.send_event(UserEvent::RepaintSettings(when));
+        });
+        let state = egui_winit::State::new(
+            ctx.clone(),
+            ViewportId::ROOT,
+            el,
+            Some(window.scale_factor() as f32),
+            window.theme(),
+            Some(8192),
+        );
+        let mut info = ViewportInfo::default();
+        egui_winit::update_viewport_info(&mut info, &ctx, &window, true);
+        Some(SettingsView {
+            window,
+            hwnd,
+            ctx,
+            state,
+            info,
+            renderer: Renderer::default(),
+            surface: None,
+            next: Some(Instant::now()),
+            was_drawn: false,
+            opened: Instant::now(),
+            // MAPULSE_SNAPSHOT_SETTINGS=<file>: dump the Settings window once
+            snapshot: std::env::var("MAPULSE_SNAPSHOT_SETTINGS").ok(),
+        })
+    }
+
+    fn settings_frame(&mut self) {
+        let (Some(sv), Some(app)) = (self.settings.as_mut(), self.app.as_mut()) else {
+            return;
+        };
+        egui_winit::update_viewport_info(&mut sv.info, &sv.ctx, &sv.window, false);
+        let mut raw = sv.state.take_egui_input(&sv.window);
+        raw.time = Some(self.start.elapsed().as_secs_f64());
+        raw.viewports = std::iter::once((ViewportId::ROOT, sv.info.clone())).collect();
+        sv.info.events.clear();
+        let full = sv.ctx.run_ui(raw, |ui| app.settings_root(ui));
+        sv.state
+            .handle_platform_output(&sv.window, full.platform_output.clone());
+        let cmds = full
+            .viewport_output
+            .get(&ViewportId::ROOT)
+            .map(|v| v.commands.clone())
+            .unwrap_or_default();
+        let mut actions = Vec::new();
+        egui_winit::process_viewport_commands(
+            &sv.ctx,
+            &mut sv.info,
+            cmds,
+            &sv.window,
+            &mut actions,
+        );
+        let delay = std::env::var("MAPULSE_SNAPSHOT_DELAY")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(4);
+        let snap = if sv.snapshot.is_some() && sv.opened.elapsed() > Duration::from_secs(delay) {
+            sv.snapshot.take()
+        } else {
+            if sv.snapshot.is_some() {
+                sv.ctx.request_repaint_after(Duration::from_millis(500));
+            }
+            None
+        };
+        present(
+            &mut sv.renderer,
+            &mut sv.surface,
+            &sv.ctx,
+            &sv.window,
+            sv.hwnd,
+            full,
+            SETTINGS_BG,
+            &mut sv.was_drawn,
+            snap,
+        );
+        if !sv.window.is_visible().unwrap_or(true) {
+            sv.window.set_visible(true);
+            sv.window.focus_window();
+            sv.ctx.request_repaint();
+        }
+        // settings change what the monitor window shows
+        self.ctx.request_repaint();
+    }
+
+    fn settings_event(&mut self, event: WindowEvent) {
+        let Some(sv) = self.settings.as_mut() else {
+            return;
+        };
+        match &event {
+            WindowEvent::RedrawRequested => {
+                if let Some(s) = &sv.surface {
+                    s.blit(
+                        sv.hwnd,
+                        &[IRect {
+                            x0: 0,
+                            y0: 0,
+                            x1: s.w,
+                            y1: s.h,
+                        }],
+                    );
+                }
+                return;
+            }
+            WindowEvent::CloseRequested => {
+                if let Some(app) = self.app.as_mut() {
+                    app.close_settings();
+                }
+                self.ctx.request_repaint();
+                return;
+            }
+            WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
+                let k = sv.window.scale_factor() as f32;
+                let size = sv.window.inner_size();
+                let pos = sv.window.outer_position().ok();
+                if let Some(app) = self.app.as_mut()
+                    && size.width > 0
+                    && !sv.window.is_minimized().unwrap_or(false)
+                {
+                    app.set_settings_geometry(
+                        pos.map(|p| (p.x as f32 / k, p.y as f32 / k)),
+                        size.width as f32 / k,
+                        size.height as f32 / k,
+                    );
+                }
+                sv.next = Some(Instant::now());
+            }
+            WindowEvent::ScaleFactorChanged { .. } => sv.next = Some(Instant::now()),
+            _ => {}
+        }
+        let r = sv.state.on_window_event(&sv.window, &event);
+        if r.repaint {
+            sv.next = Some(Instant::now());
         }
     }
 }
@@ -346,10 +604,23 @@ impl ApplicationHandler<UserEvent> for Shell {
             UserEvent::Repaint(when) => {
                 self.next = Some(self.next.map_or(when, |n| n.min(when)));
             }
+            UserEvent::RepaintSettings(when) => {
+                if let Some(sv) = self.settings.as_mut() {
+                    sv.next = Some(sv.next.map_or(when, |n| n.min(when)));
+                }
+            }
         }
     }
 
-    fn window_event(&mut self, _el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, _el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self
+            .settings
+            .as_ref()
+            .is_some_and(|sv| sv.window.id() == id)
+        {
+            self.settings_event(event);
+            return;
+        }
         let (Some(window), Some(state)) = (self.window.as_ref(), self.state.as_mut()) else {
             return;
         };
@@ -404,7 +675,16 @@ impl ApplicationHandler<UserEvent> for Shell {
             self.next = None;
             self.frame();
         }
-        match self.next {
+        self.sync_settings(el);
+        let now = Instant::now();
+        if let Some(sv) = self.settings.as_mut()
+            && sv.next.is_some_and(|n| n <= now)
+        {
+            sv.next = None;
+            self.settings_frame();
+        }
+        let sn = self.settings.as_ref().and_then(|s| s.next);
+        match [self.next, sn].into_iter().flatten().min() {
             Some(n) => el.set_control_flow(ControlFlow::WaitUntil(n)),
             None => el.set_control_flow(ControlFlow::Wait),
         }

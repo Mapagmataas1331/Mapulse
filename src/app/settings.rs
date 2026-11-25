@@ -1,0 +1,1487 @@
+//! The Settings window (sidebar + pages), the look picker shown on first run,
+//! and the small styled widgets they use.
+
+use super::MapulseApp;
+use crate::config::{Config, FanIcon, FanRole, Level, LhmMode, Preset};
+use crate::fans;
+use crate::layout::{self, TileKind};
+use crate::looks::{self, LookCfg};
+use crate::sensors::{Kind, SourceState, lhm};
+use crate::theme::{self, *};
+use crate::widgets;
+use egui::{
+    Align, Align2, Color32, CursorIcon, Layout, Painter, Pos2, Rect, RichText, Sense, Stroke,
+    StrokeKind, Ui, pos2, vec2,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Page {
+    #[default]
+    Presets,
+    Appearance,
+    Layout,
+    Sensors,
+    Fans,
+    Alerts,
+    Burnin,
+    Behavior,
+    About,
+}
+
+impl Page {
+    pub const ALL: [Page; 9] = [
+        Page::Presets,
+        Page::Appearance,
+        Page::Layout,
+        Page::Sensors,
+        Page::Fans,
+        Page::Alerts,
+        Page::Burnin,
+        Page::Behavior,
+        Page::About,
+    ];
+    fn label(self) -> &'static str {
+        match self {
+            Page::Presets => "Presets",
+            Page::Appearance => "Appearance",
+            Page::Layout => "Layout",
+            Page::Sensors => "Sensors",
+            Page::Fans => "Fans & pumps",
+            Page::Alerts => "Alerts",
+            Page::Burnin => "Burn-in",
+            Page::Behavior => "Behavior",
+            Page::About => "About",
+        }
+    }
+    fn subtitle(self) -> &'static str {
+        match self {
+            Page::Presets => "Ready-made setups. Your own setup is kept as Custom.",
+            Page::Appearance => "Window, tiles, size and status colours.",
+            Page::Layout => "Grid, saved layouts and sharing.",
+            Page::Sensors => "Where readings come from, and every sensor found.",
+            Page::Fans => "Names, roles and icons for fans and pumps.",
+            Page::Alerts => "Fade calm tiles, bring problems forward.",
+            Page::Burnin => "Protect OLED screens from burn-in.",
+            Page::Behavior => "Updates, tray, startup and hotkey.",
+            Page::About => "Version, config file and reset.",
+        }
+    }
+    /// words the sidebar search matches
+    fn keywords(self) -> &'static str {
+        match self {
+            Page::Presets => {
+                "look preset style theme widget gamer overlay oled dashboard cooling custom undo"
+            }
+            Page::Appearance => {
+                "transparent opacity background borderless border frame on top desktop pin click-through taskbar titles radius gap scale zoom grid colour color fahrenheit celsius threshold warm hot cool load"
+            }
+            Page::Layout => {
+                "grid columns rows tiles edit reset saved layout copy paste clipboard share export import"
+            }
+            Page::Sensors => {
+                "hwinfo nvml nvidia gpu counters driver pawnio service setup repair sources all sensors min max filter"
+            }
+            Page::Fans => "fan pump radiator rpm role icon rename hide cpu fan aio",
+            Page::Alerts => {
+                "alert highlight glow pulse calm unstable rise rpm pump disk memory ram threshold"
+            }
+            Page::Burnin => "oled burn pixel shift dim idle labels black screen saver",
+            Page::Behavior => {
+                "refresh update animation fps smooth tray close minimize start hidden windows autostart hotkey shortcut"
+            }
+            Page::About => "version config folder reset about",
+        }
+    }
+    /// MAPULSE_OPEN_SETTINGS=<page> (screenshots)
+    pub fn from_env() -> Option<Page> {
+        let v = std::env::var("MAPULSE_OPEN_SETTINGS").ok()?.to_lowercase();
+        Page::ALL.into_iter().find(|p| {
+            p.label().to_lowercase().starts_with(&v) || format!("{p:?}").to_lowercase() == v
+        })
+    }
+}
+
+// ------------------------------------------------------------------ widgets
+
+/// A switch with a label and an optional one-line description below.
+fn toggle(ui: &mut Ui, on: &mut bool, label: &str, desc: &str) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        let (rect, resp) = ui.allocate_exact_size(vec2(34.0, 18.0), Sense::click());
+        let mut clicked = resp.clicked();
+        let t = ui.ctx().animate_bool_responsive(resp.id, *on);
+        let fade = if ui.is_enabled() { 1.0 } else { 0.4 };
+        let p = ui.painter();
+        let track = theme::lerp(Color32::from_gray(58), ACCENT, t);
+        p.rect_filled(rect, 9.0, track.gamma_multiply(fade));
+        let x = egui::lerp(rect.left() + 9.0..=rect.right() - 9.0, t);
+        p.circle_filled(
+            pos2(x, rect.center().y),
+            6.5,
+            Color32::WHITE.gamma_multiply(fade),
+        );
+        ui.add_space(6.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            let l =
+                ui.add(egui::Label::new(RichText::new(label).color(TEXT)).sense(Sense::click()));
+            clicked |= l.clicked();
+            if !desc.is_empty() {
+                ui.label(RichText::new(desc).small().color(DIM));
+            }
+            if l.hovered() && ui.is_enabled() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+        });
+        if resp.hovered() && ui.is_enabled() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if clicked && ui.is_enabled() {
+            *on = !*on;
+            changed = true;
+        }
+    });
+    ui.add_space(2.0);
+    changed
+}
+
+/// A labelled row: fixed-width label column, control on the right.
+fn row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        let w = 200.0_f32.min(ui.available_width() * 0.45);
+        ui.allocate_ui_with_layout(vec2(w, 20.0), Layout::left_to_right(Align::Center), |ui| {
+            ui.set_min_width(w);
+            ui.add(egui::Label::new(RichText::new(label).color(TEXT)).truncate());
+        });
+        add(ui);
+    });
+}
+
+fn slider<N: egui::emath::Numeric>(
+    ui: &mut Ui,
+    label: &str,
+    v: &mut N,
+    range: std::ops::RangeInclusive<N>,
+    step: f64,
+    suffix: &str,
+) {
+    row(ui, label, |ui| {
+        let mut s = egui::Slider::new(v, range).suffix(suffix);
+        if step > 0.0 {
+            s = s.step_by(step);
+        }
+        s = s.max_decimals(if step >= 1.0 || N::INTEGRAL { 0 } else { 2 });
+        ui.add(s);
+    });
+}
+
+fn note(ui: &mut Ui, s: &str) {
+    ui.label(RichText::new(s).small().color(DIM));
+}
+
+/// A titled card grouping related settings.
+fn group(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
+    egui::Frame::new()
+        .fill(Color32::from_white_alpha(6))
+        .stroke(Stroke::new(1.0, Color32::from_white_alpha(12)))
+        .corner_radius(10)
+        .inner_margin(12)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                RichText::new(title.to_uppercase())
+                    .small()
+                    .strong()
+                    .color(DIM),
+            );
+            ui.add_space(4.0);
+            add(ui);
+        });
+    ui.add_space(10.0);
+}
+
+fn nav_item(ui: &mut Ui, label: &str, selected: bool, width: f32) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 30.0), Sense::click());
+    let p = ui.painter();
+    if selected {
+        p.rect_filled(rect, 7.0, Color32::from_white_alpha(16));
+        p.rect_filled(
+            Rect::from_min_size(rect.min + vec2(0.0, 7.0), vec2(3.0, 16.0)),
+            2.0,
+            ACCENT,
+        );
+    } else if resp.hovered() {
+        p.rect_filled(rect, 7.0, Color32::from_white_alpha(8));
+    }
+    p.text(
+        rect.left_center() + vec2(14.0, 0.0),
+        Align2::LEFT_CENTER,
+        label,
+        ui_font(14.0),
+        if selected { TEXT } else { DIM },
+    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
+/// Miniature of a look: its background, tiles and their typical contents.
+fn look_preview(p: &Painter, r: Rect, l: &LookCfg) {
+    let a = &l.appearance;
+    let rad = 8.0;
+    if a.bg_opacity < 0.5 {
+        // checkerboard = "you see your wallpaper through it"
+        let s = 8.0;
+        let p2 = p.with_clip_rect(r);
+        p2.rect_filled(r, rad, Color32::from_rgb(52, 56, 70));
+        let (nx, ny) = ((r.width() / s) as i32 + 1, (r.height() / s) as i32 + 1);
+        for y in 0..ny {
+            for x in 0..nx {
+                if (x + y) % 2 == 0 {
+                    p2.rect_filled(
+                        Rect::from_min_size(r.min + vec2(x as f32 * s, y as f32 * s), vec2(s, s)),
+                        0.0,
+                        Color32::from_rgb(64, 69, 86),
+                    );
+                }
+            }
+        }
+        p.rect_filled(
+            r,
+            rad,
+            Color32::from_black_alpha((a.bg_opacity * 255.0) as u8),
+        );
+    } else {
+        let g = if l.oled.enabled && l.oled.pure_black {
+            0
+        } else {
+            9
+        };
+        p.rect_filled(r, rad, Color32::from_rgb(g, g, g + 2));
+    }
+    // fit the grid into the preview keeping its aspect
+    let (cols, rows) = (a.grid_cols.max(1) as f32, a.grid_rows.max(1) as f32);
+    let inner = r.shrink(6.0);
+    let cell = (inner.width() / cols).min(inner.height() / rows);
+    let size = vec2(cols * cell, rows * cell);
+    let o = inner.center() - size * 0.5;
+    let gap = 2.0;
+    let black = l.oled.enabled && l.oled.pure_black;
+    for (i, t) in l.tiles.iter().enumerate() {
+        let tr = Rect::from_min_size(
+            o + vec2(t.x as f32 * cell, t.y as f32 * cell),
+            vec2(t.w as f32 * cell - gap, t.h as f32 * cell - gap),
+        );
+        let calm = if l.alerts.enabled && i != 0 {
+            l.alerts.calm_opacity
+        } else {
+            1.0
+        };
+        let bg = if black {
+            Color32::BLACK
+        } else {
+            Color32::from_rgb(26, 26, 33)
+        };
+        let alpha = (a.tile_opacity.max(0.12) * calm * 255.0) as u8;
+        p.rect_filled(
+            tr,
+            4.0,
+            Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), alpha),
+        );
+        if l.alerts.enabled && i == 0 {
+            p.rect_stroke(tr, 4.0, Stroke::new(1.5, HOT), StrokeKind::Inside);
+        } else if a.tile_border && !black {
+            p.rect_stroke(
+                tr,
+                4.0,
+                Stroke::new(1.0, Color32::from_white_alpha(22)),
+                StrokeKind::Inside,
+            );
+        }
+        let pp = p.with_clip_rect(tr);
+        let c = tr.center();
+        let m = tr.width().min(tr.height());
+        let k = calm;
+        match t.kind {
+            TileKind::Cpu | TileKind::Gpu | TileKind::Memory => {
+                let (frac, col) = match t.kind {
+                    TileKind::Cpu => (0.45, GOOD),
+                    TileKind::Gpu => (0.3, COOL),
+                    _ => (0.6, ACCENT),
+                };
+                let rr = m * 0.28;
+                let rc = pos2(tr.left() + tr.width() * 0.3, c.y);
+                widgets::ring(
+                    &pp,
+                    rc,
+                    rr,
+                    (rr * 0.28).max(1.5),
+                    frac,
+                    col.gamma_multiply(k),
+                    Color32::from_white_alpha(20),
+                );
+                for j in 0..3 {
+                    let y = c.y - m * 0.18 + j as f32 * m * 0.18;
+                    let x0 = tr.left() + tr.width() * 0.58;
+                    pp.line_segment(
+                        [pos2(x0, y), pos2(tr.right() - tr.width() * 0.1, y)],
+                        Stroke::new(1.5, Color32::from_white_alpha((70.0 * k) as u8)),
+                    );
+                }
+            }
+            TileKind::Fans => {
+                let n = 3;
+                let rr = (tr.width() / (n as f32 * 2.6)).min(tr.height() * 0.3);
+                for j in 0..n {
+                    let x = tr.left() + tr.width() * (j as f32 + 0.5) / n as f32;
+                    let col = [COOL, GOOD, WARM][j];
+                    widgets::fan(
+                        &pp,
+                        pos2(x, c.y),
+                        rr,
+                        j as f32 * 0.7,
+                        col.gamma_multiply(k),
+                        FAINT,
+                    );
+                }
+            }
+            TileKind::Temps | TileKind::List | TileKind::Sensor => {
+                for (j, col) in [GOOD, WARM, COOL, GOOD].iter().enumerate() {
+                    let y = tr.top() + tr.height() * (0.25 + j as f32 * 0.17);
+                    let x0 = tr.left() + tr.width() * 0.12;
+                    let w = tr.width() * [0.55, 0.7, 0.35, 0.5][j];
+                    pp.line_segment(
+                        [pos2(x0, y), pos2(x0 + w, y)],
+                        Stroke::new(2.0, col.gamma_multiply(k)),
+                    );
+                }
+            }
+            TileKind::Network | TileKind::Disk => {
+                let col = if t.kind == TileKind::Network {
+                    DOWN
+                } else {
+                    WRITE
+                };
+                let pts: Vec<Pos2> = (0..8)
+                    .map(|j| {
+                        let f = [0.6, 0.4, 0.7, 0.3, 0.5, 0.2, 0.55, 0.35][j];
+                        pos2(
+                            tr.left() + tr.width() * (0.1 + j as f32 * 0.115),
+                            tr.top() + tr.height() * (0.3 + f * 0.5),
+                        )
+                    })
+                    .collect();
+                pp.add(egui::Shape::line(
+                    pts,
+                    Stroke::new(1.5, col.gamma_multiply(k)),
+                ));
+            }
+            TileKind::Clock => {
+                pp.text(
+                    c,
+                    Align2::CENTER_CENTER,
+                    "12:30",
+                    num_font((m * 0.45).clamp(6.0, 22.0)),
+                    TEXT.gamma_multiply(0.8 * k),
+                );
+            }
+            TileKind::System => {
+                for j in 0..3 {
+                    let y = tr.top() + tr.height() * (0.3 + j as f32 * 0.2);
+                    pp.line_segment(
+                        [
+                            pos2(tr.left() + tr.width() * 0.1, y),
+                            pos2(tr.right() - tr.width() * 0.2, y),
+                        ],
+                        Stroke::new(1.0, Color32::from_white_alpha((45.0 * k) as u8)),
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn badges(l: &LookCfg) -> Vec<&'static str> {
+    let a = &l.appearance;
+    let mut v = Vec::new();
+    if a.bg_opacity < 0.5 {
+        v.push("transparent");
+    }
+    match a.level {
+        Level::OnTop => v.push("on top"),
+        Level::OnBottom => v.push("on desktop"),
+        Level::Normal => {}
+    }
+    if l.alerts.enabled {
+        v.push("alerts");
+    }
+    if l.oled.enabled {
+        v.push("OLED-safe");
+    }
+    if l.refresh_ms > 1000 {
+        v.push("low power");
+    }
+    v
+}
+
+/// One look card; returns true when clicked.
+fn look_card(ui: &mut Ui, name: &str, desc: &str, l: &LookCfg, active: bool) -> bool {
+    let w = 200.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 200.0), Sense::click());
+    let p = ui.painter();
+    let hov = resp.hovered();
+    p.rect_filled(
+        rect,
+        10.0,
+        Color32::from_white_alpha(if hov { 12 } else { 6 }),
+    );
+    p.rect_stroke(
+        rect,
+        10.0,
+        if active {
+            Stroke::new(2.0, ACCENT)
+        } else {
+            Stroke::new(1.0, Color32::from_white_alpha(if hov { 40 } else { 14 }))
+        },
+        StrokeKind::Inside,
+    );
+    let pr = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(w - 16.0, 104.0));
+    look_preview(p, pr, l);
+    let mut y = pr.bottom() + 8.0;
+    p.text(
+        pos2(rect.left() + 10.0, y),
+        Align2::LEFT_TOP,
+        name,
+        ui_font(15.0),
+        TEXT,
+    );
+    if active {
+        p.text(
+            pos2(rect.right() - 10.0, y + 2.0),
+            Align2::RIGHT_TOP,
+            "active",
+            ui_font(11.0),
+            ACCENT,
+        );
+    }
+    y += 21.0;
+    let g = p.layout(desc.to_owned(), ui_font(11.0), DIM, w - 20.0);
+    let gh = g.size().y;
+    p.galley(pos2(rect.left() + 10.0, y), g, DIM);
+    y += gh + 5.0;
+    let mut x = rect.left() + 10.0;
+    for b in badges(l) {
+        let g = p.layout_no_wrap(b.to_owned(), ui_font(10.0), DIM);
+        let br = Rect::from_min_size(pos2(x, y), g.size() + vec2(10.0, 4.0));
+        if br.right() > rect.right() - 8.0 {
+            break;
+        }
+        p.rect_filled(br, 6.0, Color32::from_white_alpha(12));
+        p.galley(br.min + vec2(5.0, 2.0), g, DIM);
+        x = br.right() + 4.0;
+    }
+    if hov {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
+// ------------------------------------------------------------------ app side
+
+/// What a click in the look picker asks for.
+enum Pick {
+    Look(usize),
+    Custom,
+}
+
+impl MapulseApp {
+    /// Switch to look `idx` of `looks::all()` (usize::MAX = the saved Custom).
+    pub(super) fn apply_look(&mut self, ctx: &egui::Context, idx: usize) {
+        let target: Option<(LookCfg, String)> = if idx == usize::MAX {
+            self.cfg.custom.clone().map(|c| (c, String::new()))
+        } else {
+            looks::all()
+                .into_iter()
+                .nth(idx)
+                .map(|l| (l.cfg, l.id.to_string()))
+        };
+        let Some((lc, id)) = target else { return };
+        if id == self.cfg.look && !id.is_empty() {
+            return;
+        }
+        let now = LookCfg::capture(&self.cfg);
+        // leaving the user's own setup: keep it as "Custom"
+        if self.cfg.look.is_empty() && !id.is_empty() {
+            self.cfg.custom = Some(now.clone());
+        }
+        self.undo = Some((now, self.cfg.look.clone()));
+        self.set_look(ctx, &lc, id);
+    }
+
+    fn set_look(&mut self, ctx: &egui::Context, lc: &LookCfg, id: String) {
+        lc.apply(&mut self.cfg);
+        self.cfg.look = id;
+        self.anim.alert.clear();
+        if lc.w > 0.0 && lc.h > 0.0 {
+            self.cfg.window.w = lc.w;
+            self.cfg.window.h = lc.h;
+            let z = ctx.zoom_factor();
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(lc.w, lc.h) / z));
+        }
+        ctx.request_repaint();
+    }
+
+    fn undo_look(&mut self, ctx: &egui::Context) {
+        if let Some((lc, id)) = self.undo.take() {
+            self.set_look(ctx, &lc, id);
+        }
+    }
+
+    /// A look that the user changed afterwards becomes their Custom setup.
+    pub(super) fn track_look(&mut self) {
+        if !self.cfg.look.is_empty()
+            && looks::find(&self.cfg.look).is_none_or(|l| !l.cfg.matches(&self.cfg))
+        {
+            self.cfg.look.clear();
+        }
+    }
+
+    fn look_cards(&mut self, ui: &mut Ui) -> Option<Pick> {
+        let mut pick = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+            for (i, l) in looks::all().iter().enumerate() {
+                if look_card(ui, l.name, l.desc, &l.cfg, self.cfg.look == l.id) {
+                    pick = Some(Pick::Look(i));
+                }
+            }
+            let mine = if self.cfg.look.is_empty() {
+                Some(LookCfg::capture(&self.cfg))
+            } else {
+                self.cfg.custom.clone()
+            };
+            if let Some(c) = mine
+                && look_card(
+                    ui,
+                    "Custom",
+                    "Your own setup. Kept when you try a preset.",
+                    &c,
+                    self.cfg.look.is_empty(),
+                )
+            {
+                pick = Some(Pick::Custom);
+            }
+        });
+        pick
+    }
+
+    fn handle_pick(&mut self, pick: Option<Pick>) {
+        let ctx = self.main_ctx.clone();
+        let ctx = &ctx;
+        match pick {
+            Some(Pick::Look(i)) => self.apply_look(ctx, i),
+            Some(Pick::Custom) if !self.cfg.look.is_empty() => self.apply_look(ctx, usize::MAX),
+            _ => {}
+        }
+    }
+
+    // ---- Settings window plumbing (the shell owns the native window) ----
+
+    pub fn settings_wanted(&self) -> bool {
+        self.settings_open
+    }
+    pub fn take_settings_focus(&mut self) -> bool {
+        std::mem::take(&mut self.settings_focus)
+    }
+    pub fn close_settings(&mut self) {
+        self.settings_open = false;
+        self.welcome = false;
+        // belongs to the Settings window's context, which is dropped now
+        self.logo_tex = None;
+    }
+    pub fn settings_geometry(&self) -> crate::config::WindowCfg {
+        self.cfg.settings_window.clone()
+    }
+    pub fn set_settings_geometry(&mut self, pos: Option<(f32, f32)>, w: f32, h: f32) {
+        let g = &mut self.cfg.settings_window;
+        if let Some((x, y)) = pos {
+            g.x = Some(x.round());
+            g.y = Some(y.round());
+        }
+        g.w = w.round();
+        g.h = h.round();
+    }
+
+    /// The whole Settings window: sidebar with search, and the page.
+    pub fn settings_root(&mut self, ui: &mut Ui) {
+        if std::mem::take(&mut self.open_fans) {
+            self.settings_page = Page::Fans;
+        }
+        if self.logo_tex.is_none() {
+            static WHITE: &[u8] = include_bytes!("../../assets/logo_white_64.rgba");
+            let img = egui::ColorImage::from_rgba_unmultiplied([64, 64], WHITE);
+            self.logo_tex = Some(
+                ui.ctx()
+                    .load_texture("logo", img, egui::TextureOptions::LINEAR),
+            );
+        }
+        let narrow = ui.available_width() < 600.0;
+        egui::Frame::new()
+            .inner_margin(egui::Margin {
+                left: 12,
+                right: 6,
+                top: 12,
+                bottom: 8,
+            })
+            .show(ui, |ui| {
+                ui.set_min_size(ui.available_size());
+                if narrow {
+                    ui.horizontal_wrapped(|ui| {
+                        for p in Page::ALL {
+                            if ui
+                                .selectable_label(self.settings_page == p, p.label())
+                                .clicked()
+                            {
+                                self.settings_page = p;
+                            }
+                        }
+                    });
+                    ui.separator();
+                    self.page_scroll(ui);
+                    return;
+                }
+                let full = ui.available_rect_before_wrap();
+                let nav = egui::Rect::from_min_size(full.min, vec2(196.0, full.height()));
+                let body =
+                    egui::Rect::from_min_max(egui::pos2(nav.right() + 16.0, full.top()), full.max);
+                let down = egui::Layout::top_down(egui::Align::Min);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(nav).layout(down), |ui| {
+                    egui::Frame::new()
+                        .fill(Color32::from_white_alpha(5))
+                        .corner_radius(12)
+                        .inner_margin(10)
+                        .show(ui, |ui| {
+                            ui.set_width(nav.width() - 20.0);
+                            ui.set_min_height(nav.height() - 20.0);
+                            ui.horizontal(|ui| {
+                                if let Some(t) = &self.logo_tex {
+                                    ui.add(egui::Image::new((t.id(), vec2(22.0, 22.0))));
+                                }
+                                ui.label(RichText::new("Mapulse").size(17.0).color(TEXT));
+                            });
+                            ui.add_space(10.0);
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.settings_search)
+                                    .hint_text("Search settings")
+                                    .desired_width(f32::INFINITY),
+                            );
+                            ui.add_space(8.0);
+                            let q = self.settings_search.trim().to_lowercase();
+                            let shown: Vec<Page> = Page::ALL
+                                .into_iter()
+                                .filter(|p| {
+                                    q.is_empty()
+                                        || p.label().to_lowercase().contains(&q)
+                                        || p.keywords().contains(&q)
+                                })
+                                .collect();
+                            if !shown.is_empty() && !shown.contains(&self.settings_page) {
+                                self.settings_page = shown[0];
+                            }
+                            if shown.is_empty() {
+                                note(ui, "Nothing found.");
+                            }
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            let w = ui.available_width();
+                            for p in shown {
+                                if nav_item(ui, p.label(), self.settings_page == p, w) {
+                                    self.settings_page = p;
+                                }
+                            }
+                        });
+                });
+                ui.scope_builder(egui::UiBuilder::new().max_rect(body).layout(down), |ui| {
+                    self.page_scroll(ui)
+                });
+            });
+    }
+
+    fn page_scroll(&mut self, ui: &mut Ui) {
+        let page = self.settings_page;
+        egui::ScrollArea::vertical()
+            .id_salt(("settings_page", page as u8))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().slider_width = 170.0;
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.label(RichText::new(page.label()).size(20.0).color(TEXT));
+                note(ui, page.subtitle());
+                ui.add_space(10.0);
+                match page {
+                    Page::Presets => self.page_presets(ui),
+                    Page::Appearance => self.page_appearance(ui),
+                    Page::Layout => self.page_layout(ui),
+                    Page::Sensors => self.page_sensors(ui),
+                    Page::Fans => self.page_fans(ui),
+                    Page::Alerts => self.page_alerts(ui),
+                    Page::Burnin => self.page_burnin(ui),
+                    Page::Behavior => self.page_behavior(ui),
+                    Page::About => self.page_about(ui),
+                }
+                ui.add_space(8.0);
+            });
+    }
+
+    fn page_presets(&mut self, ui: &mut Ui) {
+        let ctx = self.main_ctx.clone();
+        if self.welcome {
+            egui::Frame::new()
+                .fill(ACCENT.gamma_multiply(0.16))
+                .stroke(Stroke::new(1.0, ACCENT.gamma_multiply(0.6)))
+                .corner_radius(10)
+                .inner_margin(12)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new("Welcome to Mapulse").size(16.0).color(TEXT));
+                    note(ui, "Pick a look to start with. Each one sets the layout, style and modes; switch any time here or from the tray menu (Preset).");
+                    if ui.button("Got it").clicked() {
+                        self.welcome = false;
+                    }
+                });
+            ui.add_space(10.0);
+        }
+        let pick = self.look_cards(ui);
+        self.handle_pick(pick);
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(self.undo.is_some(), egui::Button::new("Undo last switch"))
+                .clicked()
+            {
+                self.undo_look(&ctx);
+            }
+            note(
+                ui,
+                "Presets keep your UI scale, fan names, sensor sources, thresholds and hotkey.",
+            );
+        });
+    }
+
+    fn page_appearance(&mut self, ui: &mut Ui) {
+        let a = &mut self.cfg.appearance;
+        group(ui, "Window", |ui| {
+            slider(
+                ui,
+                "Background opacity",
+                &mut a.bg_opacity,
+                0.0..=1.0,
+                0.0,
+                "",
+            );
+            toggle(
+                ui,
+                &mut a.borderless,
+                "Borderless",
+                "No title bar or frame. Drag anywhere to move, edges to resize.",
+            );
+            row(ui, "Window level", |ui| {
+                ui.selectable_value(&mut a.level, Level::Normal, "Normal");
+                ui.selectable_value(&mut a.level, Level::OnTop, "Always on top");
+                ui.selectable_value(&mut a.level, Level::OnBottom, "On desktop");
+            });
+            toggle(
+                ui,
+                &mut a.click_through,
+                "Click-through",
+                "Mouse clicks go to the windows below. Turn off from the tray menu.",
+            );
+            toggle(
+                ui,
+                &mut a.show_in_taskbar,
+                "Show in taskbar",
+                "Applies after a restart.",
+            );
+        });
+        group(ui, "Tiles", |ui| {
+            slider(
+                ui,
+                "Tile background",
+                &mut a.tile_opacity,
+                0.0..=1.0,
+                0.0,
+                "",
+            );
+            toggle(ui, &mut a.tile_titles, "Titles", "");
+            toggle(ui, &mut a.tile_border, "Borders", "");
+            slider(ui, "Corner radius", &mut a.radius, 0.0..=24.0, 1.0, " px");
+            slider(ui, "Gap", &mut a.gap, 0.0..=16.0, 1.0, " px");
+        });
+        group(ui, "Size", |ui| {
+            slider(ui, "UI scale", &mut a.ui_scale, 0.6..=2.0, 0.05, "×");
+            toggle(
+                ui,
+                &mut a.fit_window,
+                "Scale with the window",
+                "Text, rings and icons grow and shrink as you resize.",
+            );
+            slider(ui, "Grid cell", &mut a.grid, 12.0..=48.0, 1.0, " px");
+        });
+        group(ui, "Status colours", |ui| {
+            toggle(ui, &mut self.cfg.fahrenheit, "Fahrenheit", "");
+            let t = &mut self.cfg.thresholds;
+            slider(ui, "Cool below", &mut t.temp_cool, 20.0..=70.0, 1.0, " °C");
+            slider(ui, "Warm from", &mut t.temp_warm, 40.0..=95.0, 1.0, " °C");
+            slider(ui, "Hot from", &mut t.temp_hot, 50.0..=110.0, 1.0, " °C");
+            slider(ui, "Load warning", &mut t.load_warn, 30.0..=95.0, 1.0, " %");
+            slider(
+                ui,
+                "Load critical",
+                &mut t.load_crit,
+                50.0..=100.0,
+                1.0,
+                " %",
+            );
+            note(ui, "Also used by alert highlighting.");
+        });
+    }
+
+    fn page_layout(&mut self, ui: &mut Ui) {
+        group(ui, "Grid", |ui| {
+            ui.horizontal(|ui| {
+                if ui
+                    .button(if self.edit {
+                        "Done editing"
+                    } else {
+                        "Edit layout"
+                    })
+                    .clicked()
+                {
+                    self.edit = !self.edit;
+                }
+                if ui.button("Reset to default layout").clicked() {
+                    self.cfg.tiles = layout::default_tiles();
+                    let (c, r) = layout::extent(&self.cfg.tiles);
+                    self.cfg.appearance.grid_cols = c;
+                    self.cfg.appearance.grid_rows = r;
+                }
+            });
+            let (ex, ey) = layout::extent(&self.cfg.tiles);
+            let a = &mut self.cfg.appearance;
+            row(ui, "Columns × rows", |ui| {
+                ui.add(egui::DragValue::new(&mut a.grid_cols).range(ex.max(4)..=120));
+                ui.label("×");
+                ui.add(egui::DragValue::new(&mut a.grid_rows).range(ey.max(4)..=120));
+            });
+            note(
+                ui,
+                "In edit mode: drag tiles to move, drag the corner to resize, double-click to configure.",
+            );
+        });
+        let mut apply: Option<Preset> = None;
+        let mut delete: Option<usize> = None;
+        group(ui, "Tile layouts", |ui| {
+            note(ui, "Only the tiles; style and modes stay as they are.");
+            egui::Grid::new("layout_presets")
+                .num_columns(3)
+                .spacing([10.0, 6.0])
+                .show(ui, |ui| {
+                    for p in layout::builtin_presets() {
+                        ui.label(&p.name);
+                        if ui.button("Apply").clicked() {
+                            apply = Some(p.clone());
+                        }
+                        ui.label(RichText::new("built-in").small().color(DIM));
+                        ui.end_row();
+                    }
+                    for (i, p) in self.cfg.presets.iter().enumerate() {
+                        ui.label(&p.name);
+                        if ui.button("Apply").clicked() {
+                            apply = Some(p.clone());
+                        }
+                        if ui.button("Delete").clicked() {
+                            delete = Some(i);
+                        }
+                        ui.end_row();
+                    }
+                });
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.preset_name)
+                        .desired_width(160.0)
+                        .hint_text("name"),
+                );
+                let name = self.preset_name.trim().to_owned();
+                if ui
+                    .add_enabled(!name.is_empty(), egui::Button::new("Save current"))
+                    .clicked()
+                {
+                    let p = Preset::of(&name, &self.cfg);
+                    match self.cfg.presets.iter_mut().find(|x| x.name == name) {
+                        Some(x) => *x = p,
+                        None => self.cfg.presets.push(p),
+                    }
+                    self.preset_name.clear();
+                }
+            });
+        });
+        group(ui, "Share", |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("Copy layout").clicked() {
+                    ui.ctx()
+                        .copy_text(Preset::of("Mapulse layout", &self.cfg).to_text());
+                    self.layout_msg = Some((true, "Layout copied to the clipboard.".into()));
+                }
+                if ui.button("Paste layout").clicked() {
+                    let text = arboard::Clipboard::new().and_then(|mut c| c.get_text());
+                    match text.ok().as_deref().and_then(Preset::from_text) {
+                        Some(p) => {
+                            apply = Some(p);
+                            self.layout_msg = Some((true, "Layout pasted.".into()));
+                        }
+                        None => {
+                            self.layout_msg =
+                                Some((false, "The clipboard holds no Mapulse layout.".into()))
+                        }
+                    }
+                }
+            });
+            note(
+                ui,
+                "The layout is plain text: paste it in a chat or a file to share or back it up.",
+            );
+            if let Some((ok, m)) = &self.layout_msg {
+                ui.label(
+                    RichText::new(m)
+                        .small()
+                        .color(if *ok { GOOD } else { CRIT }),
+                );
+            }
+        });
+        if let Some(p) = apply {
+            p.apply(&mut self.cfg);
+            self.anim.alert.clear();
+        }
+        if let Some(i) = delete {
+            self.cfg.presets.remove(i);
+        }
+    }
+
+    fn page_sensors(&mut self, ui: &mut Ui) {
+        group(ui, "Sources", |ui| {
+            let s = &mut self.cfg.sources;
+            toggle(
+                ui,
+                &mut s.hwinfo,
+                "HWiNFO shared memory",
+                "Used automatically when HWiNFO runs with shared memory on: cheapest, most sensors.",
+            );
+            toggle(ui, &mut s.nvml, "NVIDIA GPU (NVML)", "");
+            toggle(
+                ui,
+                &mut s.gpu_counters,
+                "Generic GPU usage",
+                "Windows counters, for AMD and Intel GPUs.",
+            );
+            let mut drv = s.lhm == LhmMode::Auto;
+            if toggle(
+                ui,
+                &mut drv,
+                "Driver sensors",
+                "CPU and board temperatures, fans, voltages (PawnIO + Mapulse Sensor Service).",
+            ) {
+                s.lhm = if drv { LhmMode::Auto } else { LhmMode::Off };
+            }
+            let installed = lhm::service_status().is_some();
+            let store_needs = self.sampler.store().setup_needed;
+            ui.horizontal_wrapped(|ui| {
+                let busy = self.setup_job.is_some();
+                let label = if installed { "Repair / update sensor service" } else { "Set up sensors (one admin prompt)" };
+                if ui.add_enabled(!busy, egui::Button::new(label)).on_hover_text(
+                    "Installs the PawnIO driver (official signed installer, downloaded from its GitHub release and verified) if it is missing, \
+                     and the small Mapulse Sensor Service. After that Mapulse reads CPU/board sensors without any prompt.").clicked() {
+                    self.start_setup(false, ui.ctx());
+                }
+                if installed && ui.add_enabled(!busy, egui::Button::new("Remove sensor service")).clicked() {
+                    self.start_setup(true, ui.ctx());
+                }
+                if ui.button("Reconnect").clicked() {
+                    self.lhm_generation += 1;
+                }
+            });
+            if let Some(why) = store_needs {
+                ui.label(RichText::new(format!("Needed: {why}.")).small().color(WARM));
+            }
+            if let Some((ok, m)) = &self.setup_msg {
+                ui.label(
+                    RichText::new(m)
+                        .small()
+                        .color(if *ok { GOOD } else { CRIT }),
+                );
+            }
+            ui.add_space(4.0);
+            let store = self.sampler.store();
+            for x in &store.sources {
+                let col = match x.state {
+                    SourceState::Active => GOOD,
+                    SourceState::Waiting => WARM,
+                    SourceState::Off => DIM,
+                    SourceState::Unavailable => CRIT,
+                };
+                ui.horizontal_wrapped(|ui| {
+                    widgets::status_dot(ui, col);
+                    ui.label(RichText::new(x.name).strong());
+                    ui.label(RichText::new(&x.detail).small().color(DIM));
+                });
+            }
+        });
+        let mut add: Option<String> = None;
+        let mut reset_mm = false;
+        group(ui, "All sensors", |ui| {
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.filter)
+                        .hint_text("filter")
+                        .desired_width(180.0),
+                );
+                reset_mm = ui.button("Reset min / max").clicked();
+            });
+            let store = self.sampler.store();
+            let f = self.filter.to_lowercase();
+            let mut last_group = "";
+            egui::Grid::new("sensors")
+                .num_columns(4)
+                .striped(true)
+                .show(ui, |ui| {
+                    for s in store.fresh() {
+                        if !f.is_empty()
+                            && !s.name.to_lowercase().contains(&f)
+                            && !s.group.to_lowercase().contains(&f)
+                        {
+                            continue;
+                        }
+                        if s.group != last_group {
+                            ui.label(RichText::new(&s.group).strong().color(ACCENT));
+                            ui.label("");
+                            ui.label("");
+                            ui.label("");
+                            ui.end_row();
+                            last_group = &s.group;
+                        }
+                        ui.label(&s.name).on_hover_text(&s.id);
+                        ui.colored_label(sensor_color(&self.cfg, s), fmt_value(&self.cfg, s));
+                        ui.label(
+                            RichText::new(format!(
+                                "{} – {}",
+                                fmt_at(&self.cfg, s, s.min),
+                                fmt_at(&self.cfg, s, s.max)
+                            ))
+                            .small()
+                            .color(DIM),
+                        )
+                        .on_hover_text("min – max since start");
+                        if ui.small_button("+ tile").clicked() {
+                            add = Some(s.id.clone());
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+        if let Some(id) = add {
+            self.add_tile(TileKind::Sensor, vec![id]);
+        }
+        if reset_mm {
+            self.sampler.store().reset_minmax();
+        }
+    }
+
+    fn page_fans(&mut self, ui: &mut Ui) {
+        struct View {
+            id: String,
+            where_: String,
+            auto_name: String,
+            value: String,
+            detected: FanRole,
+            pump_like: Option<f32>,
+        }
+        let (views, all_names) = {
+            let store = self.sampler.store();
+            let list = fans::all(&store);
+            let views: Vec<View> = list
+                .iter()
+                .map(|s| View {
+                    id: s.id.clone(),
+                    where_: s.group.clone(),
+                    auto_name: fans::auto_name(&store, s),
+                    value: if s.kind == Kind::Control {
+                        format!("{:.0}%", s.value)
+                    } else {
+                        format!("{:.0} rpm", s.value)
+                    },
+                    detected: fans::auto_role(&store, s),
+                    pump_like: fans::pump_like(s),
+                })
+                .collect();
+            let names: Vec<(String, String)> = list
+                .iter()
+                .map(|s| (s.id.clone(), fans::name(&self.cfg, &store, s)))
+                .collect();
+            (views, names)
+        };
+        let Config {
+            fans: fcfg, tiles, ..
+        } = &mut self.cfg;
+        group(ui, "CPU tile", |ui| {
+            row(ui, "Fan shown in the CPU tile", |ui| {
+                let cur = if fcfg.cpu_fan.is_empty() {
+                    "Automatic".to_string()
+                } else {
+                    all_names
+                        .iter()
+                        .find(|(i, _)| *i == fcfg.cpu_fan)
+                        .map(|(_, n)| n.clone())
+                        .unwrap_or_else(|| "(not present)".into())
+                };
+                egui::ComboBox::from_id_salt("cpu_fan")
+                    .selected_text(cur)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut fcfg.cpu_fan, String::new(), "Automatic");
+                        for (id, n) in &all_names {
+                            ui.selectable_value(&mut fcfg.cpu_fan, id.clone(), n);
+                        }
+                    });
+            });
+            toggle(
+                ui,
+                &mut fcfg.pump_in_cpu_tile,
+                "Show the pump in the CPU tile",
+                "",
+            );
+        });
+        group(ui, "Fans and pumps", |ui| {
+            if views.is_empty() {
+                note(
+                    ui,
+                    "No fan sensors yet. Board fans and pumps need the driver sensors (Sensors page).",
+                );
+                return;
+            }
+            let fan_tiles: Vec<(u64, String)> = tiles
+                .iter()
+                .filter(|t| t.kind == TileKind::Fans)
+                .enumerate()
+                .map(|(n, t)| {
+                    (
+                        t.id,
+                        if t.title.is_empty() {
+                            format!("Fans tile {}", n + 1)
+                        } else {
+                            t.title.clone()
+                        },
+                    )
+                })
+                .collect();
+            let visible_ids: Vec<String> = views
+                .iter()
+                .filter(|v| !fcfg.get(&v.id).is_some_and(|f| f.hidden))
+                .map(|v| v.id.clone())
+                .collect();
+            egui::ScrollArea::horizontal()
+                .id_salt("fans_h")
+                .show(ui, |ui| {
+                    egui::Grid::new("fans_grid")
+                        .num_columns(5)
+                        .spacing([10.0, 8.0])
+                        .striped(true)
+                        .show(ui, |ui| {
+                            for h in ["Show", "Sensor", "Name", "Role", "Icon"] {
+                                ui.label(RichText::new(h).small().color(DIM));
+                            }
+                            ui.end_row();
+                            for v in &views {
+                                let e = fcfg.entry(&v.id);
+                                let mut show = !e.hidden;
+                                if ui
+                                    .checkbox(&mut show, "")
+                                    .on_hover_text("Show in Fans tiles")
+                                    .changed()
+                                {
+                                    e.hidden = !show;
+                                }
+                                ui.vertical(|ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(format!("{}  {}", v.auto_name, v.value))
+                                                .strong(),
+                                        )
+                                        .wrap_mode(egui::TextWrapMode::Extend),
+                                    )
+                                    .on_hover_text(&v.id);
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&v.where_).small().color(DIM),
+                                        )
+                                        .wrap_mode(egui::TextWrapMode::Extend),
+                                    );
+                                    if let Some(m) = v.pump_like
+                                        && e.role == FanRole::Auto
+                                        && v.detected != FanRole::Pump
+                                    {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "steady {m:.0} rpm: a pump?"
+                                                ))
+                                                .small()
+                                                .color(WARM),
+                                            );
+                                            if ui.small_button("Mark as pump").clicked() {
+                                                e.role = FanRole::Pump;
+                                            }
+                                        });
+                                    }
+                                });
+                                ui.add_sized(
+                                    [100.0, 20.0],
+                                    egui::TextEdit::singleline(&mut e.name).hint_text(&v.auto_name),
+                                );
+                                let role_txt = |r: FanRole| {
+                                    if r == FanRole::Auto {
+                                        format!(
+                                            "Auto ({})",
+                                            if v.detected == FanRole::Auto {
+                                                "fan"
+                                            } else {
+                                                v.detected.label()
+                                            }
+                                        )
+                                    } else {
+                                        r.label().to_string()
+                                    }
+                                };
+                                egui::ComboBox::from_id_salt(("role", &v.id))
+                                    .width(118.0)
+                                    .selected_text(role_txt(e.role))
+                                    .show_ui(ui, |ui| {
+                                        for r in FanRole::ALL {
+                                            ui.selectable_value(&mut e.role, r, role_txt(r));
+                                        }
+                                    });
+                                egui::ComboBox::from_id_salt(("icon", &v.id))
+                                    .width(80.0)
+                                    .selected_text(e.icon.label())
+                                    .show_ui(ui, |ui| {
+                                        for i in FanIcon::ALL {
+                                            ui.selectable_value(&mut e.icon, i, i.label());
+                                        }
+                                    });
+                                ui.end_row();
+                                if fan_tiles.len() > 1 {
+                                    ui.label("");
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(RichText::new("in").small().color(DIM));
+                                        for (tid, tname) in &fan_tiles {
+                                            let Some(t) = tiles.iter_mut().find(|t| t.id == *tid)
+                                            else {
+                                                continue;
+                                            };
+                                            let mut on = if t.sensors.is_empty() {
+                                                show
+                                            } else {
+                                                t.sensors.contains(&v.id)
+                                            };
+                                            if ui
+                                                .checkbox(&mut on, RichText::new(tname).small())
+                                                .changed()
+                                            {
+                                                if t.sensors.is_empty() {
+                                                    t.sensors = visible_ids.clone();
+                                                }
+                                                t.sensors.retain(|x| x != &v.id);
+                                                if on {
+                                                    t.sensors.push(v.id.clone());
+                                                }
+                                            }
+                                        }
+                                    });
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                });
+            fcfg.prune();
+        });
+        note(
+            ui,
+            "Pumps are found by name (PUMP, AIO_PUMP, W_PUMP…) and on AIO coolers; a fan header that runs at a steady \
+             high speed is suggested. Any fan can be marked as a pump.",
+        );
+    }
+
+    fn page_alerts(&mut self, ui: &mut Ui) {
+        let al = &mut self.cfg.alerts;
+        group(ui, "Mode", |ui| {
+            toggle(
+                ui,
+                &mut al.enabled,
+                "Alert highlighting",
+                "Calm tiles fade into the background; a tile with a problem becomes solid and glows.",
+            );
+            ui.add_enabled_ui(al.enabled, |ui| {
+                slider(
+                    ui,
+                    "Calm tile opacity",
+                    &mut al.calm_opacity,
+                    0.05..=1.0,
+                    0.0,
+                    "",
+                );
+                toggle(ui, &mut al.glow, "Glow in the status colour", "");
+                toggle(ui, &mut al.pulse, "Pulse while critical", "");
+            });
+        });
+        group(ui, "Triggers", |ui| {
+            ui.add_enabled_ui(al.enabled, |ui| {
+                slider(ui, "Unstable: rise within 5 s", &mut al.temp_rise_c, 2.0..=20.0, 0.5, " °C");
+                slider(ui, "Fan high above", &mut al.fan_rpm_high, 800.0..=5000.0, 100.0, " rpm");
+                slider(ui, "Pump low below", &mut al.pump_rpm_low, 100.0..=3000.0, 50.0, " rpm");
+                slider(ui, "Disk low below", &mut al.disk_free_pct, 1.0..=50.0, 1.0, " % free");
+                slider(ui, "Memory high from", &mut al.ram_pct, 50.0..=99.0, 1.0, " %");
+                note(ui, "Temperatures and load use the thresholds in Appearance → Status colours. A stopped pump or CPU fan is always critical.");
+            });
+        });
+    }
+
+    fn page_burnin(&mut self, ui: &mut Ui) {
+        let o = &mut self.cfg.oled;
+        group(ui, "Mode", |ui| {
+            toggle(
+                ui,
+                &mut o.enabled,
+                "Protect OLED screens",
+                "Keeps static pixels from staying bright at the same spot for hours.",
+            );
+        });
+        ui.add_enabled_ui(o.enabled, |ui| {
+            group(ui, "Pixel shift", |ui| {
+                toggle(ui, &mut o.pixel_shift, "Move the layout slightly over time", "Walks a small 8-point orbit.");
+                ui.add_enabled_ui(o.pixel_shift, |ui| {
+                    slider(ui, "Radius", &mut o.shift_px, 1.0..=8.0, 1.0, " px");
+                    slider(ui, "Move every", &mut o.shift_every_s, 10..=600, 10.0, " s");
+                });
+            });
+            group(ui, "When idle", |ui| {
+                slider(ui, "Dim after", &mut o.dim_after_s, 0..=1800, 10.0, " s");
+                slider(ui, "Dimmed brightness", &mut o.dim_to, 0.1..=1.0, 0.0, "");
+                slider(ui, "Fade titles & labels after", &mut o.hide_labels_after_s, 0..=3600, 10.0, " s");
+                note(ui, "0 = never. Idle = no mouse or keyboard over the window; moving the mouse over it wakes it up.");
+            });
+            group(ui, "Black", |ui| {
+                toggle(ui, &mut o.pure_black, "Pure black", "Black window and tile backgrounds, no borders: unused pixels stay off.");
+            });
+        });
+    }
+
+    fn page_behavior(&mut self, ui: &mut Ui) {
+        let hotkey_ok = self.hotkey_ok;
+        let b = &mut self.cfg.behavior;
+        group(ui, "Updates", |ui| {
+            slider(
+                ui,
+                "Refresh every",
+                &mut b.refresh_ms,
+                250..=5000,
+                250.0,
+                " ms",
+            );
+            slider(ui, "Animation", &mut b.anim_fps, 0..=60, 1.0, " fps");
+            slider(
+                ui,
+                "Smooth value changes",
+                &mut b.smooth_ms,
+                0..=1000,
+                50.0,
+                " ms",
+            );
+            note(
+                ui,
+                "0 fps = fans don't spin. While hidden or minimized Mapulse reads no sensors and draws nothing.",
+            );
+        });
+        group(ui, "Tray & startup", |ui| {
+            toggle(
+                ui,
+                &mut b.close_to_tray,
+                "Close button hides to the tray",
+                "",
+            );
+            toggle(
+                ui,
+                &mut b.minimize_to_tray,
+                "Minimize hides to the tray",
+                "",
+            );
+            toggle(ui, &mut b.start_hidden, "Start hidden in the tray", "");
+            let mut auto = self.autostart;
+            if toggle(ui, &mut auto, "Start with Windows", "") {
+                crate::win::set_autostart(auto);
+                self.autostart = crate::win::autostart_enabled();
+            }
+        });
+        let b = &mut self.cfg.behavior;
+        group(ui, "Hotkey", |ui| {
+            row(ui, "Show / hide", |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut b.hotkey)
+                        .desired_width(140.0)
+                        .hint_text("off"),
+                );
+            });
+            note(
+                ui,
+                "Works from anywhere, e.g. Ctrl+Alt+M or Win+Shift+F9. Empty = off.",
+            );
+            if !hotkey_ok && !b.hotkey.trim().is_empty() {
+                ui.label(
+                    RichText::new("Not active: not a valid combination, or another app uses it.")
+                        .small()
+                        .color(CRIT),
+                );
+            }
+        });
+    }
+
+    fn page_about(&mut self, ui: &mut Ui) {
+        group(ui, "Mapulse", |ui| {
+            ui.label(RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION"))).color(TEXT));
+            note(ui, &format!("Config: {}", crate::config::path().display()));
+            ui.horizontal(|ui| {
+                if ui.button("Open config folder").clicked() {
+                    let _ = std::process::Command::new("explorer")
+                        .arg(crate::config::dir())
+                        .spawn();
+                }
+                if ui.button("Show the welcome screen").clicked() {
+                    self.welcome = true;
+                    self.settings_page = Page::Presets;
+                }
+            });
+        });
+        group(ui, "Reset", |ui| {
+            if ui.button("Reset all settings").clicked() {
+                self.undo = Some((LookCfg::capture(&self.cfg), self.cfg.look.clone()));
+                self.cfg = Config::fresh();
+            }
+            note(
+                ui,
+                "Back to the Dashboard preset with default sources and fans.",
+            );
+        });
+    }
+}
+
+fn fmt_at(cfg: &Config, s: &crate::sensors::Sensor, v: f32) -> String {
+    let mut x = s.clone();
+    x.value = v;
+    fmt_value(cfg, &x)
+}

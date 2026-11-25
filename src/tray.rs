@@ -4,7 +4,7 @@
 
 use crate::win;
 use std::sync::{Arc, Mutex};
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -15,6 +15,8 @@ pub enum Action {
     OnTopToggled,
     ClickThroughToggled,
     Quit,
+    /// switch to look n of `looks::all()` (usize::MAX = Custom)
+    Look(usize),
 }
 
 pub type Actions = Arc<Mutex<Vec<Action>>>;
@@ -50,10 +52,22 @@ pub fn create(
     let ontop_i = CheckMenuItem::with_id("ontop", "Always on top", true, ontop, None);
     let click_i = CheckMenuItem::with_id("click", "Click-through (lock)", true, click, None);
     let quit = MenuItem::with_id("quit", "Quit Mapulse", true, None);
+    let look = Submenu::new("Preset", true);
+    for (i, l) in crate::looks::all().iter().enumerate() {
+        let _ = look.append(&MenuItem::with_id(format!("look:{i}"), l.name, true, None));
+    }
+    let _ = look.append(&PredefinedMenuItem::separator());
+    let _ = look.append(&MenuItem::with_id(
+        "look:custom",
+        "Custom (my setup)",
+        true,
+        None,
+    ));
     menu.append_items(&[
         &show,
         &edit,
         &settings,
+        &look,
         &PredefinedMenuItem::separator(),
         &ontop_i,
         &click_i,
@@ -97,10 +111,14 @@ pub fn create(
                 "ontop" => Some(Action::OnTopToggled),
                 "click" => Some(Action::ClickThroughToggled),
                 "quit" => Some(Action::Quit),
-                _ => None,
+                "look:custom" => Some(Action::Look(usize::MAX)),
+                x => x
+                    .strip_prefix("look:")
+                    .and_then(|n| n.parse().ok())
+                    .map(Action::Look),
             };
             if let Some(a) = act {
-                if matches!(a, Action::Settings | Action::ToggleEdit) {
+                if matches!(a, Action::ToggleEdit | Action::Look(_)) {
                     win::show(hwnd);
                 }
                 actions.lock().unwrap().push(a);

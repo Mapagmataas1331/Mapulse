@@ -1,12 +1,13 @@
 //! The application: window/tray state machine, tile canvas, edit mode,
 //! settings and tile editor windows.
 
+mod settings;
+
 use crate::alerts;
-use crate::config::{Config, FanIcon, FanRole, Level, LhmMode, Preset};
-use crate::fans;
+use crate::config::{Config, Level, LhmMode};
 use crate::layout::{self, ALL_KINDS, SensorStyle, Tile, TileKind};
 use crate::sensors::lhm::{self, SetupError};
-use crate::sensors::{Kind, Role, Sampler, SourceOpts, SourceState};
+use crate::sensors::{Kind, Role, Sampler, SourceOpts};
 use crate::theme::{self, *};
 use crate::tiles::{self, Anim};
 use crate::tray::{self, Action, Actions};
@@ -105,6 +106,18 @@ pub struct MapulseApp {
     layout_msg: Option<(bool, String)>,
     /// sample tick the tray tooltip was last built from
     tray_tick: u64,
+    settings_page: settings::Page,
+    settings_search: String,
+    /// welcome banner on Settings → Presets (first run)
+    welcome: bool,
+    /// bring the Settings window to the front on the next frame
+    settings_focus: bool,
+    /// the monitor window's egui context (Settings runs in its own)
+    main_ctx: egui::Context,
+    /// logo for the Settings sidebar (lives in the Settings context)
+    logo_tex: Option<egui::TextureHandle>,
+    /// setup before the last look switch, and its look id
+    undo: Option<(crate::looks::LookCfg, String)>,
 }
 
 /// Exponential approach of `v` to `target` with time constant `tau`;
@@ -120,7 +133,13 @@ fn ease_to(v: &mut f32, target: f32, tau: f32, dt: f32) -> bool {
 }
 
 impl MapulseApp {
-    pub fn new(ctx: &egui::Context, hwnd: isize, cfg: Config, start_hidden: bool) -> Self {
+    pub fn new(
+        ctx: &egui::Context,
+        hwnd: isize,
+        cfg: Config,
+        start_hidden: bool,
+        first_run: bool,
+    ) -> Self {
         let ctx = ctx.clone();
         let actions: Actions = Arc::new(Mutex::new(Vec::new()));
         let tray = tray::create(
@@ -159,7 +178,9 @@ impl MapulseApp {
             actions,
             edit: std::env::var_os("MAPULSE_EDIT").is_some(),
             // MAPULSE_OPEN_SETTINGS=fans: open Settings → Fans & pumps (docs screenshots)
-            settings_open: std::env::var_os("MAPULSE_OPEN_SETTINGS").is_some(),
+            settings_open: std::env::var_os("MAPULSE_OPEN_SETTINGS").is_some()
+                || first_run
+                || std::env::var_os("MAPULSE_PICKER").is_some(),
             editing_tile: None,
             drag: None,
             anim: Anim {
@@ -184,8 +205,9 @@ impl MapulseApp {
             setup_msg: None,
             open_fans: std::env::var("MAPULSE_OPEN_SETTINGS").is_ok_and(|v| v == "fans"),
             frame_fix: 3,
-            no_save: std::env::var_os("MAPULSE_SIZE").is_some()
-                || std::env::var_os("MAPULSE_BORDERLESS").is_some(),
+            no_save: ["MAPULSE_SIZE", "MAPULSE_BORDERLESS", "MAPULSE_LOOK"]
+                .iter()
+                .any(|v| std::env::var_os(v).is_some()),
             // MAPULSE_IDLE=<s>: pretend the user has been away this long (screenshots)
             last_input: std::env::var("MAPULSE_IDLE")
                 .ok()
@@ -199,6 +221,13 @@ impl MapulseApp {
             preset_name: String::new(),
             layout_msg: None,
             tray_tick: 0,
+            settings_page: settings::Page::from_env().unwrap_or_default(),
+            settings_search: String::new(),
+            welcome: first_run || std::env::var_os("MAPULSE_PICKER").is_some(),
+            settings_focus: false,
+            main_ctx: ctx.clone(),
+            logo_tex: None,
+            undo: None,
         }
     }
 
@@ -274,7 +303,10 @@ impl MapulseApp {
         let acts: Vec<Action> = std::mem::take(&mut *self.actions.lock().unwrap());
         for a in acts {
             match a {
-                Action::Settings => self.settings_open = true,
+                Action::Settings => {
+                    self.settings_open = true;
+                    self.settings_focus = true;
+                }
                 Action::ToggleEdit => self.edit = !self.edit,
                 Action::OnTopToggled => {
                     let on = self.tray.as_ref().is_some_and(|t| t.ontop.is_checked());
@@ -285,6 +317,7 @@ impl MapulseApp {
                         self.tray.as_ref().is_some_and(|t| t.click.is_checked());
                 }
                 Action::Quit => self.quit(),
+                Action::Look(i) => self.apply_look(ctx, i),
             }
             ctx.request_repaint();
         }
@@ -351,8 +384,12 @@ impl MapulseApp {
             return;
         }
         if self.cfg != self.saved {
+            if self.dirty_at.is_none() {
+                self.track_look();
+            }
             let t = *self.dirty_at.get_or_insert_with(Instant::now);
             if t.elapsed() > Duration::from_millis(1200) && self.drag.is_none() {
+                self.track_look();
                 self.cfg.save();
                 self.saved = self.cfg.clone();
                 self.dirty_at = None;
@@ -437,6 +474,7 @@ impl MapulseApp {
         }
         if ui.button("Settings…").clicked() {
             self.settings_open = true;
+            self.settings_focus = true;
             ui.close();
         }
         ui.separator();
@@ -941,6 +979,7 @@ impl MapulseApp {
                 }
                 if ui.button("Settings…").clicked() {
                     self.settings_open = true;
+                    self.settings_focus = true;
                     ui.close();
                 }
                 if ui.button("Hide to tray").clicked() {
@@ -1064,6 +1103,7 @@ impl MapulseApp {
                             );
                             if ui.button("Settings").clicked() {
                                 self.settings_open = true;
+                                self.settings_focus = true;
                             }
                             if ui.button("Done").clicked() {
                                 self.edit = false;
@@ -1080,9 +1120,6 @@ impl MapulseApp {
                 });
         }
 
-        if self.settings_open {
-            self.settings_window(&ctx);
-        }
         if self.editing_tile.is_some() {
             self.tile_window(&ctx);
         }
@@ -1141,390 +1178,6 @@ impl MapulseApp {
 // ------------------------------------------------------------------ windows
 
 impl MapulseApp {
-    fn settings_window(&mut self, ctx: &egui::Context) {
-        let mut open = self.settings_open;
-        egui::Window::new("Settings")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(true)
-            .default_size([470.0, 520.0])
-            .show(ctx, |ui| {
-                egui::ScrollArea::both().show(ui, |ui| {
-                    self.settings_ui(ui);
-                });
-            });
-        self.settings_open = open;
-    }
-
-    fn settings_ui(&mut self, ui: &mut egui::Ui) {
-        egui::CollapsingHeader::new("Appearance")
-            .default_open(section_open("appearance"))
-            .show(ui, |ui| {
-                let a = &mut self.cfg.appearance;
-                ui.add(egui::Slider::new(&mut a.bg_opacity, 0.0..=1.0).text("Window background"));
-                ui.add(egui::Slider::new(&mut a.tile_opacity, 0.0..=1.0).text("Tile background"));
-                ui.checkbox(&mut a.borderless, "Borderless (hide title bar and frame)");
-                ui.horizontal(|ui| {
-                    ui.label("Window level");
-                    ui.selectable_value(&mut a.level, Level::Normal, "Normal");
-                    ui.selectable_value(&mut a.level, Level::OnTop, "On top");
-                    ui.selectable_value(&mut a.level, Level::OnBottom, "Desktop");
-                });
-                ui.checkbox(
-                    &mut a.click_through,
-                    "Click-through (turn off again from the tray menu)",
-                );
-                ui.checkbox(
-                    &mut a.show_in_taskbar,
-                    "Show in taskbar (applies after restart)",
-                );
-                ui.checkbox(&mut a.tile_titles, "Tile titles");
-                ui.checkbox(&mut a.tile_border, "Tile borders");
-                ui.add(egui::Slider::new(&mut a.ui_scale, 0.6..=2.0).text("UI scale"));
-                ui.checkbox(&mut a.fit_window, "Scale contents with the window size");
-                ui.add(
-                    egui::Slider::new(&mut a.grid, 12.0..=48.0)
-                        .step_by(1.0)
-                        .text("Grid cell (px)"),
-                );
-                ui.add(
-                    egui::Slider::new(&mut a.gap, 0.0..=16.0)
-                        .step_by(1.0)
-                        .text("Tile gap"),
-                );
-                ui.add(
-                    egui::Slider::new(&mut a.radius, 0.0..=24.0)
-                        .step_by(1.0)
-                        .text("Corner radius"),
-                );
-            });
-        let hotkey_ok = self.hotkey_ok;
-        egui::CollapsingHeader::new("Behavior")
-            .default_open(section_open("behavior"))
-            .show(ui, |ui| {
-                let b = &mut self.cfg.behavior;
-                ui.add(
-                    egui::Slider::new(&mut b.refresh_ms, 250..=5000)
-                        .step_by(250.0)
-                        .text("Refresh (ms)"),
-                );
-                ui.add(
-                    egui::Slider::new(&mut b.anim_fps, 0..=60)
-                        .text("Animation fps (0 = fans don't spin)"),
-                );
-                ui.add(
-                    egui::Slider::new(&mut b.smooth_ms, 0..=1000)
-                        .step_by(50.0)
-                        .text("Smooth value changes, ms (0 = jump)"),
-                );
-                ui.checkbox(&mut b.close_to_tray, "Close button hides to tray");
-                ui.checkbox(&mut b.minimize_to_tray, "Minimize hides to tray");
-                ui.checkbox(&mut b.start_hidden, "Start hidden in tray");
-                ui.horizontal(|ui| {
-                    ui.label("Show / hide hotkey");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut b.hotkey)
-                            .desired_width(120.0)
-                            .hint_text("off"),
-                    )
-                    .on_hover_text(
-                        "e.g. Ctrl+Alt+M, Win+Shift+F9. Works from anywhere; empty = off.",
-                    );
-                });
-                if !hotkey_ok && !b.hotkey.trim().is_empty() {
-                    ui.label(
-                        egui::RichText::new(
-                            "Hotkey not active: not a valid combination or used by another app.",
-                        )
-                        .small()
-                        .color(CRIT),
-                    );
-                }
-                if ui
-                    .checkbox(&mut self.autostart, "Start with Windows")
-                    .changed()
-                {
-                    win::set_autostart(self.autostart);
-                    self.autostart = win::autostart_enabled();
-                }
-                ui.label(
-                    egui::RichText::new(
-                        "While hidden or minimized Mapulse reads no sensors and draws nothing.",
-                    )
-                    .small()
-                    .color(DIM),
-                );
-            });
-        self.fans_ui(ui);
-        self.alerts_ui(ui);
-        self.oled_ui(ui);
-        self.layouts_ui(ui);
-        egui::CollapsingHeader::new("Units & colors").show(ui, |ui| {
-            ui.checkbox(&mut self.cfg.fahrenheit, "Fahrenheit");
-            let t = &mut self.cfg.thresholds;
-            ui.add(egui::Slider::new(&mut t.temp_cool, 20.0..=70.0).text("Cool below °C"));
-            ui.add(egui::Slider::new(&mut t.temp_warm, 40.0..=95.0).text("Warm from °C"));
-            ui.add(egui::Slider::new(&mut t.temp_hot, 50.0..=110.0).text("Hot from °C"));
-            ui.add(egui::Slider::new(&mut t.load_warn, 30.0..=95.0).text("Load warning %"));
-            ui.add(egui::Slider::new(&mut t.load_crit, 50.0..=100.0).text("Load critical %"));
-        });
-        egui::CollapsingHeader::new("Sensor sources").default_open(section_open("sources")).show(ui, |ui| {
-            let s = &mut self.cfg.sources;
-            ui.checkbox(&mut s.hwinfo, "Use HWiNFO shared memory when available (cheapest, most sensors)");
-            ui.checkbox(&mut s.nvml, "NVIDIA GPU via NVML");
-            ui.checkbox(&mut s.gpu_counters, "Generic GPU usage via Windows counters (AMD/Intel)");
-            ui.horizontal(|ui| {
-                ui.label("Driver sensors (CPU/board temps, fans, voltages):");
-                ui.selectable_value(&mut s.lhm, LhmMode::Auto, "On");
-                ui.selectable_value(&mut s.lhm, LhmMode::Off, "Off");
-            });
-            let installed = lhm::service_status().is_some();
-            let store_needs = self.sampler.store().setup_needed;
-            ui.horizontal_wrapped(|ui| {
-                let busy = self.setup_job.is_some();
-                let label = if installed { "Repair / update sensor service" } else { "Set up sensors (one admin prompt)" };
-                if ui.add_enabled(!busy, egui::Button::new(label)).on_hover_text(
-                    "Installs the PawnIO driver (official signed installer, downloaded from its GitHub release and verified) if it is missing, \
-                     and the small Mapulse Sensor Service. After that Mapulse reads CPU/board sensors without any prompt.").clicked() {
-                    self.start_setup(false, ui.ctx());
-                }
-                if installed && ui.add_enabled(!busy, egui::Button::new("Remove sensor service")).clicked() {
-                    self.start_setup(true, ui.ctx());
-                }
-                if ui.button("Reconnect").clicked() {
-                    self.lhm_generation += 1;
-                }
-            });
-            if let Some(why) = store_needs {
-                ui.label(egui::RichText::new(format!("Needed: {why}.")).small().color(WARM));
-            }
-            if let Some((ok, m)) = &self.setup_msg {
-                ui.label(egui::RichText::new(m).small().color(if *ok { GOOD } else { CRIT }));
-            }
-            let store = self.sampler.store();
-            ui.add_space(4.0);
-            for x in &store.sources {
-                let col = match x.state {
-                    SourceState::Active => GOOD,
-                    SourceState::Waiting => WARM,
-                    SourceState::Off => DIM,
-                    SourceState::Unavailable => CRIT,
-                };
-                ui.horizontal_wrapped(|ui| {
-                    crate::widgets::status_dot(ui, col);
-                    ui.label(egui::RichText::new(x.name).strong());
-                    ui.label(egui::RichText::new(&x.detail).small().color(DIM));
-                });
-            }
-        });
-        let mut add: Option<String> = None;
-        let mut reset_mm = false;
-        egui::CollapsingHeader::new("All sensors").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Filter");
-                ui.text_edit_singleline(&mut self.filter);
-                reset_mm = ui.button("Reset min / max").clicked();
-            });
-            let store = self.sampler.store();
-            let f = self.filter.to_lowercase();
-            let mut last_group = "";
-            egui::Grid::new("sensors")
-                .num_columns(4)
-                .striped(true)
-                .show(ui, |ui| {
-                    for s in store.fresh() {
-                        if !f.is_empty()
-                            && !s.name.to_lowercase().contains(&f)
-                            && !s.group.to_lowercase().contains(&f)
-                        {
-                            continue;
-                        }
-                        if s.group != last_group {
-                            ui.label(egui::RichText::new(&s.group).strong().color(ACCENT));
-                            ui.label("");
-                            ui.label("");
-                            ui.label("");
-                            ui.end_row();
-                            last_group = &s.group;
-                        }
-                        ui.label(&s.name).on_hover_text(&s.id);
-                        ui.colored_label(sensor_color(&self.cfg, s), fmt_value(&self.cfg, s));
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{} – {}",
-                                fmt_at(&self.cfg, s, s.min),
-                                fmt_at(&self.cfg, s, s.max)
-                            ))
-                            .small()
-                            .color(DIM),
-                        )
-                        .on_hover_text("min – max since start");
-                        if ui.small_button("+ tile").clicked() {
-                            add = Some(s.id.clone());
-                        }
-                        ui.end_row();
-                    }
-                });
-        });
-        if let Some(id) = add {
-            self.add_tile(TileKind::Sensor, vec![id]);
-        }
-        if reset_mm {
-            self.sampler.store().reset_minmax();
-        }
-        egui::CollapsingHeader::new("About").show(ui, |ui| {
-            ui.label(format!("Mapulse {}", env!("CARGO_PKG_VERSION")));
-            ui.label(format!("Config: {}", crate::config::path().display()));
-            if ui.button("Open config folder").clicked() {
-                let _ = std::process::Command::new("explorer")
-                    .arg(crate::config::dir())
-                    .spawn();
-            }
-            if ui.button("Reset all settings").clicked() {
-                self.cfg = Config::fresh();
-            }
-        });
-    }
-
-    /// Settings → Fans & pumps: rename, role, icon, visibility and tile
-    /// placement per fan; CPU tile fan; pump detection hints.
-    fn fans_ui(&mut self, ui: &mut egui::Ui) {
-        let mut h = egui::CollapsingHeader::new("Fans & pumps").id_salt("fans_section");
-        let jump = std::mem::take(&mut self.open_fans);
-        if jump {
-            h = h.open(Some(true));
-        }
-        let resp = h.show(ui, |ui| {
-            struct View {
-                id: String,
-                where_: String,
-                auto_name: String,
-                value: String,
-                detected: FanRole,
-                pump_like: Option<f32>,
-            }
-            let (views, all_names) = {
-                let store = self.sampler.store();
-                let list = fans::all(&store);
-                let views: Vec<View> = list
-                    .iter()
-                    .map(|s| {
-                        View {
-                            id: s.id.clone(),
-                            where_: s.group.clone(),
-                            auto_name: fans::auto_name(&store, s),
-                            value: if s.kind == Kind::Control { format!("{:.0}%", s.value) } else { format!("{:.0} rpm", s.value) },
-                            detected: fans::auto_role(&store, s),
-                            pump_like: fans::pump_like(s),
-                        }
-                    })
-                    .collect();
-                let names: Vec<(String, String)> = list.iter().map(|s| (s.id.clone(), fans::name(&self.cfg, &store, s))).collect();
-                (views, names)
-            };
-            if views.is_empty() {
-                ui.label(egui::RichText::new("No fan sensors yet. Board fans and pumps need the driver sensors (Sensor sources).").small().color(DIM));
-            }
-            let Config { fans: fcfg, tiles, .. } = &mut self.cfg;
-            ui.horizontal(|ui| {
-                ui.label("CPU tile fan");
-                let cur = if fcfg.cpu_fan.is_empty() {
-                    "Automatic".to_string()
-                } else {
-                    all_names.iter().find(|(i, _)| *i == fcfg.cpu_fan).map(|(_, n)| n.clone()).unwrap_or_else(|| "(not present)".into())
-                };
-                egui::ComboBox::from_id_salt("cpu_fan").selected_text(cur).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut fcfg.cpu_fan, String::new(), "Automatic");
-                    for (id, n) in &all_names {
-                        ui.selectable_value(&mut fcfg.cpu_fan, id.clone(), n);
-                    }
-                });
-            });
-            ui.checkbox(&mut fcfg.pump_in_cpu_tile, "Show the pump in the CPU tile");
-            ui.add_space(4.0);
-            let fan_tiles: Vec<(u64, String)> = tiles
-                .iter()
-                .filter(|t| t.kind == TileKind::Fans)
-                .enumerate()
-                .map(|(n, t)| (t.id, if t.title.is_empty() { format!("Fans tile {}", n + 1) } else { t.title.clone() }))
-                .collect();
-            let visible_ids: Vec<String> = views.iter().filter(|v| !fcfg.get(&v.id).is_some_and(|f| f.hidden)).map(|v| v.id.clone()).collect();
-            egui::Grid::new("fans_grid").num_columns(5).spacing([8.0, 6.0]).striped(true).show(ui, |ui| {
-                for h in ["Show", "Sensor", "Name", "Role", "Icon"] {
-                    ui.label(egui::RichText::new(h).small().color(DIM));
-                }
-                ui.end_row();
-                for v in &views {
-                    let e = fcfg.entry(&v.id);
-                    let mut show = !e.hidden;
-                    if ui.checkbox(&mut show, "").on_hover_text("Show in Fans tiles").changed() {
-                        e.hidden = !show;
-                    }
-                    ui.vertical(|ui| {
-                        ui.add(egui::Label::new(egui::RichText::new(format!("{}  {}", v.auto_name, v.value)).strong()).wrap_mode(egui::TextWrapMode::Extend)).on_hover_text(&v.id);
-                        ui.add(egui::Label::new(egui::RichText::new(&v.where_).small().color(DIM)).wrap_mode(egui::TextWrapMode::Extend));
-                        if let Some(m) = v.pump_like
-                            && e.role == FanRole::Auto && v.detected != FanRole::Pump {
-                                ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new(format!("steady {m:.0} rpm: a pump?")).small().color(WARM));
-                                    if ui.small_button("Mark as pump").clicked() {
-                                        e.role = FanRole::Pump;
-                                    }
-                                });
-                            }
-                    });
-                    ui.add_sized([92.0, 20.0], egui::TextEdit::singleline(&mut e.name).hint_text(&v.auto_name));
-                    let role_txt = |r: FanRole| if r == FanRole::Auto { format!("Auto ({})", if v.detected == FanRole::Auto { "fan" } else { v.detected.label() }) } else { r.label().to_string() };
-                    egui::ComboBox::from_id_salt(("role", &v.id)).width(118.0).selected_text(role_txt(e.role)).show_ui(ui, |ui| {
-                        for r in FanRole::ALL {
-                            ui.selectable_value(&mut e.role, r, role_txt(r));
-                        }
-                    });
-                    egui::ComboBox::from_id_salt(("icon", &v.id)).width(72.0).selected_text(e.icon.label()).show_ui(ui, |ui| {
-                        for i in FanIcon::ALL {
-                            ui.selectable_value(&mut e.icon, i, i.label());
-                        }
-                    });
-                    ui.end_row();
-                    // which Fans tiles show it (only worth asking with several)
-                    if fan_tiles.len() > 1 {
-                        ui.label("");
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(egui::RichText::new("in").small().color(DIM));
-                            for (tid, tname) in &fan_tiles {
-                                let Some(t) = tiles.iter_mut().find(|t| t.id == *tid) else { continue };
-                                let mut on = if t.sensors.is_empty() { show } else { t.sensors.contains(&v.id) };
-                                if ui.checkbox(&mut on, egui::RichText::new(tname).small()).changed() {
-                                    if t.sensors.is_empty() {
-                                        // "all fans" until now: pin the current set, then toggle
-                                        t.sensors = visible_ids.clone();
-                                    }
-                                    t.sensors.retain(|x| x != &v.id);
-                                    if on {
-                                        t.sensors.push(v.id.clone());
-                                    }
-                                }
-                            }
-                        });
-                        ui.end_row();
-                    }
-                }
-            });
-            fcfg.prune();
-            ui.label(
-                egui::RichText::new(
-                    "Pumps are found by name (PUMP, AIO_PUMP, W_PUMP…) and on AIO coolers; a fan header that runs at a steady high speed is suggested. \
-                     Any fan can be marked as a pump.",
-                )
-                .small()
-                .color(DIM),
-            );
-        });
-        if jump {
-            resp.header_response.scroll_to_me(Some(egui::Align::TOP));
-        }
-    }
-
     fn tile_window(&mut self, ctx: &egui::Context) {
         let Some(id) = self.editing_tile else { return };
         let Some(idx) = self.cfg.tiles.iter().position(|t| t.id == id) else {
@@ -1661,6 +1314,7 @@ impl MapulseApp {
         if open_fans {
             self.open_fans = true;
             self.settings_open = true;
+            self.settings_focus = true;
         }
         if remove {
             self.cfg.tiles.retain(|t| t.id != id);
@@ -1670,213 +1324,4 @@ impl MapulseApp {
             self.editing_tile = None;
         }
     }
-}
-
-fn fmt_at(cfg: &Config, s: &crate::sensors::Sensor, v: f32) -> String {
-    let mut x = s.clone();
-    x.value = v;
-    fmt_value(cfg, &x)
-}
-
-impl MapulseApp {
-    /// Settings → Alert highlighting.
-    fn alerts_ui(&mut self, ui: &mut egui::Ui) {
-        egui::CollapsingHeader::new("Alert highlighting")
-            .default_open(section_open("alerts") && sections_env().is_some())
-            .show(ui, |ui| {
-                let al = &mut self.cfg.alerts;
-                ui.checkbox(
-                    &mut al.enabled,
-                    "Fade calm tiles, bring tiles with problems forward",
-                );
-                ui.add_enabled_ui(al.enabled, |ui| {
-                    ui.add(
-                        egui::Slider::new(&mut al.calm_opacity, 0.05..=1.0)
-                            .text("Calm tile opacity"),
-                    );
-                    ui.checkbox(&mut al.glow, "Glow in the status colour");
-                    ui.checkbox(&mut al.pulse, "Pulse while critical");
-                    ui.add(
-                        egui::Slider::new(&mut al.temp_rise_c, 2.0..=20.0)
-                            .step_by(0.5)
-                            .text("Unstable: °C rise within 5 s"),
-                    );
-                    ui.add(
-                        egui::Slider::new(&mut al.fan_rpm_high, 800.0..=5000.0)
-                            .step_by(100.0)
-                            .text("Fan high above rpm"),
-                    );
-                    ui.add(
-                        egui::Slider::new(&mut al.pump_rpm_low, 100.0..=3000.0)
-                            .step_by(50.0)
-                            .text("Pump low below rpm"),
-                    );
-                    ui.add(
-                        egui::Slider::new(&mut al.disk_free_pct, 1.0..=50.0)
-                            .step_by(1.0)
-                            .text("Disk low below % free"),
-                    );
-                    ui.add(
-                        egui::Slider::new(&mut al.ram_pct, 50.0..=99.0)
-                            .step_by(1.0)
-                            .text("Memory high from %"),
-                    );
-                    ui.label(
-                        egui::RichText::new(
-                            "Temperatures and load use the warm/hot and load thresholds under \
-                         Units & colors. A stopped pump or CPU fan is always critical.",
-                        )
-                        .small()
-                        .color(DIM),
-                    );
-                });
-            });
-    }
-
-    /// Settings → Burn-in protection (OLED).
-    fn oled_ui(&mut self, ui: &mut egui::Ui) {
-        egui::CollapsingHeader::new("Burn-in protection (OLED)")
-            .default_open(section_open("oled") && sections_env().is_some())
-            .show(ui, |ui| {
-                let o = &mut self.cfg.oled;
-                ui.checkbox(&mut o.enabled, "Protect OLED screens");
-                ui.add_enabled_ui(o.enabled, |ui| {
-                    ui.checkbox(
-                        &mut o.pixel_shift,
-                        "Shift the layout a few pixels over time",
-                    );
-                    ui.add_enabled_ui(o.pixel_shift, |ui| {
-                        ui.add(
-                            egui::Slider::new(&mut o.shift_px, 1.0..=8.0)
-                                .step_by(1.0)
-                                .text("Shift radius, px"),
-                        );
-                        ui.add(
-                            egui::Slider::new(&mut o.shift_every_s, 10..=600)
-                                .step_by(10.0)
-                                .text("Move every, s"),
-                        );
-                    });
-                    ui.add(
-                        egui::Slider::new(&mut o.dim_after_s, 0..=1800)
-                            .step_by(10.0)
-                            .text("Dim after idle, s (0 = never)"),
-                    );
-                    ui.add(egui::Slider::new(&mut o.dim_to, 0.1..=1.0).text("Dimmed brightness"));
-                    ui.add(
-                        egui::Slider::new(&mut o.hide_labels_after_s, 0..=3600)
-                            .step_by(10.0)
-                            .text("Fade titles & labels after idle, s (0 = never)"),
-                    );
-                    ui.checkbox(&mut o.pure_black, "Pure black background, no tile borders");
-                    ui.label(
-                        egui::RichText::new(
-                            "Idle = no mouse or keyboard over the Mapulse window; moving the \
-                         mouse over it wakes it up. Values keep updating while dimmed.",
-                        )
-                        .small()
-                        .color(DIM),
-                    );
-                });
-            });
-    }
-
-    /// Settings → Layouts: built-in and saved presets, clipboard export/import.
-    fn layouts_ui(&mut self, ui: &mut egui::Ui) {
-        egui::CollapsingHeader::new("Layouts")
-            .default_open(section_open("layouts") && sections_env().is_some())
-            .show(ui, |ui| {
-                let mut apply: Option<Preset> = None;
-                let mut delete: Option<usize> = None;
-                egui::Grid::new("presets").num_columns(3).show(ui, |ui| {
-                    for p in layout::builtin_presets() {
-                        ui.label(&p.name);
-                        if ui.button("Apply").clicked() {
-                            apply = Some(p.clone());
-                        }
-                        ui.label(egui::RichText::new("built-in").small().color(DIM));
-                        ui.end_row();
-                    }
-                    for (i, p) in self.cfg.presets.iter().enumerate() {
-                        ui.label(&p.name);
-                        if ui.button("Apply").clicked() {
-                            apply = Some(p.clone());
-                        }
-                        if ui.button("Delete").clicked() {
-                            delete = Some(i);
-                        }
-                        ui.end_row();
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.preset_name)
-                            .desired_width(150.0)
-                            .hint_text("name"),
-                    );
-                    let name = self.preset_name.trim().to_owned();
-                    if ui
-                        .add_enabled(!name.is_empty(), egui::Button::new("Save current layout"))
-                        .clicked()
-                    {
-                        let p = Preset::of(&name, &self.cfg);
-                        match self.cfg.presets.iter_mut().find(|x| x.name == name) {
-                            Some(x) => *x = p,
-                            None => self.cfg.presets.push(p),
-                        }
-                        self.preset_name.clear();
-                    }
-                });
-                ui.horizontal(|ui| {
-                    if ui
-                        .button("Copy layout")
-                        .on_hover_text("as text, to share or back up")
-                        .clicked()
-                    {
-                        ui.ctx()
-                            .copy_text(Preset::of("Mapulse layout", &self.cfg).to_text());
-                        self.layout_msg = Some((true, "Layout copied to the clipboard.".into()));
-                    }
-                    if ui.button("Paste layout").clicked() {
-                        let text = arboard::Clipboard::new().and_then(|mut c| c.get_text());
-                        match text.ok().as_deref().and_then(Preset::from_text) {
-                            Some(p) => {
-                                apply = Some(p);
-                                self.layout_msg = Some((true, "Layout pasted.".into()));
-                            }
-                            None => {
-                                self.layout_msg =
-                                    Some((false, "The clipboard holds no Mapulse layout.".into()))
-                            }
-                        }
-                    }
-                });
-                if let Some((ok, m)) = &self.layout_msg {
-                    ui.label(
-                        egui::RichText::new(m)
-                            .small()
-                            .color(if *ok { GOOD } else { CRIT }),
-                    );
-                }
-                if let Some(p) = apply {
-                    p.apply(&mut self.cfg);
-                    self.anim.alert.clear();
-                }
-                if let Some(i) = delete {
-                    self.cfg.presets.remove(i);
-                }
-            });
-    }
-}
-
-/// MAPULSE_OPEN_SETTINGS=<a,b,..> (docs screenshots): which Settings sections
-/// start expanded. Unset or "1": the usual ones.
-fn sections_env() -> Option<String> {
-    std::env::var("MAPULSE_OPEN_SETTINGS")
-        .ok()
-        .filter(|v| !v.is_empty() && v != "1")
-}
-
-fn section_open(name: &str) -> bool {
-    sections_env().is_none_or(|v| v.split(',').any(|x| x == name))
 }
