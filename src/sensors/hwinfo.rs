@@ -118,6 +118,11 @@ fn role_for(group: &str, label: &str, kind: Kind) -> Option<Role> {
         Kind::Clock if is_gpu && l == "gpu memory clock" => Some(Role::GpuMemClock),
         Kind::Fan if is_gpu => Some(Role::GpuFanRpm),
         Kind::Fan if l.contains("cpu") => Some(Role::CpuFan),
+        Kind::Voltage if l == "vcore" || (is_cpu && l == "cpu core voltage (svi2 tfn)") => {
+            Some(Role::CpuVcore)
+        }
+        Kind::Voltage if is_gpu && l == "gpu core voltage" => Some(Role::GpuVoltage),
+        Kind::Power if is_cpu && l == "dram power" => Some(Role::DramPower),
         _ => None,
     }
 }

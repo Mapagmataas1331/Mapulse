@@ -265,6 +265,74 @@ pub fn private_bytes() -> usize {
     }
 }
 
+/// Map a file read-only for the life of the process. Used for the system
+/// fonts: mapped pages are shared with every other process using the font
+/// and can be dropped by Windows at will, unlike a private heap copy
+/// (~1.3 MB per window otherwise). Each path is mapped once and reused.
+pub fn map_file(path: &str) -> Option<&'static [u8]> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ, FILE_SHARE_READ, GetFileSizeEx,
+        OPEN_EXISTING,
+    };
+    use windows::Win32::System::Memory::{
+        CreateFileMappingW, FILE_MAP_READ, MapViewOfFile, PAGE_READONLY,
+    };
+    static MAPS: Mutex<Option<HashMap<String, (usize, usize)>>> = Mutex::new(None);
+    let mut maps = MAPS.lock().ok()?;
+    let maps = maps.get_or_insert_with(HashMap::new);
+    if let Some(&(ptr, len)) = maps.get(path) {
+        return Some(unsafe { std::slice::from_raw_parts(ptr as *const u8, len) });
+    }
+    unsafe {
+        let f = CreateFileW(
+            &HSTRING::from(path),
+            FILE_GENERIC_READ.0,
+            FILE_SHARE_READ,
+            None,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            None,
+        )
+        .ok()?;
+        let mut size = 0i64;
+        let ok = GetFileSizeEx(f, &mut size).is_ok() && size > 0;
+        let m = if ok {
+            CreateFileMappingW(f, None, PAGE_READONLY, 0, 0, PCWSTR::null()).ok()
+        } else {
+            None
+        };
+        let _ = CloseHandle(f);
+        let m = m?;
+        let view = MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0);
+        let _ = CloseHandle(m); // the view keeps the mapping alive
+        if view.Value.is_null() {
+            return None;
+        }
+        let (ptr, len) = (view.Value as usize, size as usize);
+        maps.insert(path.to_owned(), (ptr, len));
+        Some(std::slice::from_raw_parts(ptr as *const u8, len))
+    }
+}
+
+/// CPU time of the calling thread: (kernel, user) in microseconds.
+pub fn thread_times_us() -> (u64, u64) {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+    let (mut a, mut b, mut k, mut u) = (
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+    );
+    unsafe {
+        let _ = GetThreadTimes(GetCurrentThread(), &mut a, &mut b, &mut k, &mut u);
+    }
+    let f = |t: FILETIME| ((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64) / 10;
+    (f(k), f(u))
+}
+
 /// MAPULSE_PROFILE=<file>: append a line (timings, memory milestones).
 pub fn prof(line: impl AsRef<str>) {
     use std::io::Write;

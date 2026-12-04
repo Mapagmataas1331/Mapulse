@@ -13,6 +13,7 @@ struct Dev {
     rpm_ok: bool,
     power_ok: bool,
     codec_ok: bool,
+    limits_ok: bool,
 }
 
 pub struct Nv {
@@ -36,6 +37,7 @@ impl Nv {
                 rpm_ok: true,
                 power_ok: true,
                 codec_ok: true,
+                limits_ok: true,
             });
         }
         if devs.is_empty() {
@@ -150,14 +152,78 @@ impl Backend for Nv {
                     ),
                     Err(_) => dv.power_ok = false,
                 }
-                if let Ok(l) = d.power_management_limit() {
+                if let Ok(l) = d
+                    .enforced_power_limit()
+                    .or_else(|_| d.power_management_limit())
+                {
                     push(
-                        None,
+                        Some(Role::GpuPowerLimit),
                         "power/limit",
                         "Power limit",
                         Kind::Power,
                         l as f32 / 1000.0,
                     );
+                }
+            }
+            // what holds the clock back right now (overclocker view)
+            if dv.limits_ok {
+                match d.current_throttle_reasons() {
+                    Ok(r) => {
+                        use super::limits as L;
+                        use nvml_wrapper::bitmasks::device::ThrottleReasons as T;
+                        let mut v = 0;
+                        if r.intersects(T::SW_POWER_CAP) {
+                            v |= L::POWER;
+                        }
+                        if r.intersects(T::SW_THERMAL_SLOWDOWN | T::HW_THERMAL_SLOWDOWN) {
+                            v |= L::THERMAL;
+                        }
+                        if r.intersects(T::HW_SLOWDOWN | T::HW_POWER_BRAKE_SLOWDOWN) {
+                            v |= L::HW;
+                        }
+                        if r.intersects(T::GPU_IDLE) {
+                            v |= L::IDLE;
+                        }
+                        push(
+                            Some(Role::GpuLimits),
+                            "limits",
+                            "Clock limiters",
+                            Kind::Other,
+                            v as f32,
+                        );
+                    }
+                    Err(_) => dv.limits_ok = false,
+                }
+                if let Ok(ps) = d.performance_state() {
+                    use nvml_wrapper::enum_wrappers::device::PerformanceState as P;
+                    let n = match ps {
+                        P::Zero => 0,
+                        P::One => 1,
+                        P::Two => 2,
+                        P::Three => 3,
+                        P::Four => 4,
+                        P::Five => 5,
+                        P::Six => 6,
+                        P::Seven => 7,
+                        P::Eight => 8,
+                        P::Nine => 9,
+                        P::Ten => 10,
+                        P::Eleven => 11,
+                        P::Twelve => 12,
+                        P::Thirteen => 13,
+                        P::Fourteen => 14,
+                        P::Fifteen => 15,
+                        P::Unknown => 32,
+                    };
+                    if n < 32 {
+                        push(
+                            Some(Role::GpuPState),
+                            "pstate",
+                            "Performance state",
+                            Kind::Other,
+                            n as f32,
+                        );
+                    }
                 }
             }
             for f in 0..dv.fans {

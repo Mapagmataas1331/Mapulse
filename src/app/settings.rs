@@ -484,6 +484,34 @@ fn look_preview(p: &Painter, r: Rect, l: &LookCfg) {
                     TEXT.gamma_multiply(0.8 * k),
                 );
             }
+            TileKind::CpuDetail | TileKind::GpuDetail | TileKind::Power => {
+                // headline strip + rows
+                let cols = [GOOD, COOL, WARM, ACCENT];
+                let n = if t.kind == TileKind::Power { 1 } else { 4 };
+                for (j, col) in cols.iter().take(n).enumerate() {
+                    let x0 = tr.left() + tr.width() * (0.1 + j as f32 * 0.21);
+                    let w = if n == 1 {
+                        tr.width() * 0.4
+                    } else {
+                        tr.width() * 0.14
+                    };
+                    let y = tr.top() + tr.height() * 0.28;
+                    pp.line_segment(
+                        [pos2(x0, y), pos2(x0 + w, y)],
+                        Stroke::new(if n == 1 { 4.0 } else { 2.5 }, col.gamma_multiply(k)),
+                    );
+                }
+                for j in 0..2 {
+                    let y = tr.top() + tr.height() * (0.55 + j as f32 * 0.18);
+                    pp.line_segment(
+                        [
+                            pos2(tr.left() + tr.width() * 0.1, y),
+                            pos2(tr.right() - tr.width() * 0.1, y),
+                        ],
+                        Stroke::new(1.0, Color32::from_white_alpha((55.0 * k) as u8)),
+                    );
+                }
+            }
             TileKind::System => {
                 for j in 0..3 {
                     let y = tr.top() + tr.height() * (0.3 + j as f32 * 0.2);

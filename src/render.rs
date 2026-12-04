@@ -93,6 +93,8 @@ pub struct Renderer {
     prev_size: (i32, i32),
     full: bool,
     cur: Vec<Prim>,
+    prev_set: rustc_hash::FxHashSet<u64>,
+    cur_set: rustc_hash::FxHashSet<u64>,
 }
 
 impl Renderer {
@@ -106,6 +108,9 @@ impl Renderer {
                     && !matches!(id, TextureId::Managed(0));
                 match delta.pos {
                     None => {
+                        // a whole new image (atlas reset/resize): uvs of what
+                        // is on screen may now point elsewhere
+                        self.full = true;
                         self.tex.insert(
                             *id,
                             Tex {
@@ -131,8 +136,9 @@ impl Renderer {
                     }
                 }
             }
-            // text may be re-laid out against new atlas content
-            self.full = true;
+            // a partial update only fills unused atlas space (new glyphs);
+            // everything already on screen samples unchanged texels, and the
+            // new glyphs arrive in new meshes the damage tracker already sees
         }
     }
 
@@ -224,21 +230,20 @@ impl Renderer {
         if self.full {
             damage.push(screen);
         } else {
-            let mut prev_set: HashMap<u64, u32> = HashMap::with_capacity(self.prev.len());
-            for p in &self.prev {
-                *prev_set.entry(p.hash).or_default() += 1;
-            }
-            let mut cur_set: HashMap<u64, u32> = HashMap::with_capacity(self.cur.len());
+            // reused sets: no allocation per frame once warmed up
+            let prev_set = &mut self.prev_set;
+            prev_set.clear();
+            prev_set.extend(self.prev.iter().map(|p| p.hash));
+            let cur_set = &mut self.cur_set;
+            cur_set.clear();
+            cur_set.extend(self.cur.iter().map(|p| p.hash));
             for p in &self.cur {
-                *cur_set.entry(p.hash).or_default() += 1;
-            }
-            for p in &self.cur {
-                if !prev_set.contains_key(&p.hash) && !p.bbox.is_empty() {
+                if !prev_set.contains(&p.hash) && !p.bbox.is_empty() {
                     damage.push(p.bbox);
                 }
             }
             for p in &self.prev {
-                if !cur_set.contains_key(&p.hash) && !p.bbox.is_empty() {
+                if !cur_set.contains(&p.hash) && !p.bbox.is_empty() {
                     damage.push(p.bbox);
                 }
             }

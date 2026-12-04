@@ -219,11 +219,11 @@ pub fn install_fonts(ctx: &egui::Context) {
     use egui::{FontData, FontDefinitions, FontFamily};
     let mut fonts = FontDefinitions::default();
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
-    let load = |f: &str| std::fs::read(format!("{windir}\\Fonts\\{f}")).ok();
+    let load = |f: &str| crate::win::map_file(&format!("{windir}\\Fonts\\{f}"));
     if let Some(b) = load("segoeui.ttf") {
         fonts
             .font_data
-            .insert("segoe".into(), FontData::from_owned(b).into());
+            .insert("segoe".into(), FontData::from_static(b).into());
         fonts
             .families
             .entry(FontFamily::Proportional)
@@ -235,7 +235,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     if let Some(b) = load("bahnschrift.ttf") {
         fonts
             .font_data
-            .insert("bahn".into(), FontData::from_owned(b).into());
+            .insert("bahn".into(), FontData::from_static(b).into());
         num_list.push("bahn".to_string());
     }
     num_list.extend(
@@ -258,12 +258,26 @@ pub fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+/// Font sizes are snapped to half points: tiles compute sizes from their
+/// geometry and contents, and every distinct size means new glyphs in the
+/// atlas (memory) plus a texture upload. Snapping keeps the set tiny.
+#[inline]
+pub fn snap_size(size: f32) -> f32 {
+    (size * 2.0).round().max(2.0) * 0.5
+}
+
 pub fn num_font(size: f32) -> egui::FontId {
-    egui::FontId::new(size, egui::FontFamily::Name("num".into()))
+    thread_local! {
+        static NUM: std::sync::Arc<str> = "num".into();
+    }
+    egui::FontId::new(
+        snap_size(size),
+        egui::FontFamily::Name(NUM.with(|n| n.clone())),
+    )
 }
 
 pub fn ui_font(size: f32) -> egui::FontId {
-    egui::FontId::proportional(size)
+    egui::FontId::proportional(snap_size(size))
 }
 
 pub fn apply_visuals(ctx: &egui::Context) {
@@ -275,5 +289,10 @@ pub fn apply_visuals(ctx: &egui::Context) {
     v.selection.bg_fill = Color32::from_rgb(76, 58, 160);
     v.hyperlink_color = ACCENT;
     v.override_text_color = None;
+    // One bitmap per glyph instead of four subpixel variants: values move
+    // around every frame while they glide, and each variant costs atlas
+    // memory (kept twice: egui's copy and the renderer's) plus an upload.
+    // Whole-pixel glyphs also look crisper on this kind of display.
+    v.text_options.subpixel_binning = false;
     ctx.set_visuals(v);
 }

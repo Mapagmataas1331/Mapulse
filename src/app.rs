@@ -644,6 +644,7 @@ impl MapulseApp {
         self.last_frame = now;
         self.anim.fps = self.cfg.behavior.anim_fps;
         self.anim.animating = false;
+        self.anim.fan_fps = 0.0;
         let dt = self.anim.dt;
 
         // ---- OLED: idle dimming / label fade / pixel shift -------------------
@@ -1235,13 +1236,21 @@ impl MapulseApp {
         // Data-driven repaints come from the sampler thread. Extra frames are
         // only requested while something moves (spinning fans, values gliding
         // to a new reading) and stop as soon as everything has settled.
-        if self.active && self.anim.animating {
-            let fps = if self.cfg.behavior.anim_fps > 0 {
-                self.cfg.behavior.anim_fps
+        if self.active {
+            let fps = if self.anim.animating {
+                // values gliding / fades: full animation rate
+                (if self.cfg.behavior.anim_fps > 0 {
+                    self.cfg.behavior.anim_fps
+                } else {
+                    30
+                }) as f32
             } else {
-                30
+                // only fans spinning: just as many frames as they need
+                self.anim.fan_fps
             };
-            ctx.request_repaint_after(Duration::from_secs_f32(1.0 / fps as f32));
+            if fps > 0.0 {
+                ctx.request_repaint_after(Duration::from_secs_f32(1.0 / fps));
+            }
         }
     }
 }

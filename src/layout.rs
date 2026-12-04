@@ -18,6 +18,12 @@ pub enum TileKind {
     List,
     Clock,
     System,
+    /// overclocker view: clocks, Vcore, power, per-thread load
+    CpuDetail,
+    /// overclocker view: clocks, power vs limit, clock limiters
+    GpuDetail,
+    /// CPU + GPU (+ DRAM) power estimate
+    Power,
 }
 
 pub const ALL_KINDS: &[TileKind] = &[
@@ -32,6 +38,9 @@ pub const ALL_KINDS: &[TileKind] = &[
     TileKind::List,
     TileKind::Clock,
     TileKind::System,
+    TileKind::CpuDetail,
+    TileKind::GpuDetail,
+    TileKind::Power,
 ];
 
 impl TileKind {
@@ -48,6 +57,9 @@ impl TileKind {
             TileKind::List => "Sensor list",
             TileKind::Clock => "Clock",
             TileKind::System => "System",
+            TileKind::CpuDetail => "CPU detail",
+            TileKind::GpuDetail => "GPU detail",
+            TileKind::Power => "Power",
         }
     }
     pub fn default_size(self) -> (i32, i32) {
@@ -59,6 +71,8 @@ impl TileKind {
             TileKind::Sensor => (6, 5),
             TileKind::Clock => (8, 4),
             TileKind::System => (12, 5),
+            TileKind::CpuDetail | TileKind::GpuDetail => (12, 7),
+            TileKind::Power => (8, 7),
         }
     }
 }

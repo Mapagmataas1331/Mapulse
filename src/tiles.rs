@@ -10,6 +10,8 @@ use crate::widgets;
 use egui::{Align2, Color32, Painter, Pos2, Rect, Vec2, pos2, vec2};
 use std::collections::HashMap;
 
+mod oc;
+
 /// Animation + per-tile UI state that survives frames.
 #[derive(Default)]
 pub struct Anim {
@@ -19,11 +21,17 @@ pub struct Anim {
     pub fps: u32,
     /// set while painting when something wants to keep moving
     pub animating: bool,
+    /// frame rate the spinning fans need this frame (0 = none spinning).
+    /// Slow fans need far fewer frames for the same smoothness: each frame
+    /// turns the icon by about FAN_STEP_DEG, capped at the animation fps.
+    pub fan_fps: f32,
     pub scroll: HashMap<u64, f32>,
     /// per tile: eased alert level (alert opacity mode)
     pub alert: HashMap<u64, f32>,
     /// MAPULSE_DEBUG_SPIN: pretend every fan spins (to measure animation cost)
     pub debug_spin: bool,
+    /// Power tile: (store tick of the last sample, history of the total)
+    pub power: (u64, History),
 }
 
 /// Real fans turn 10–50 times a second, far too fast to draw. The icon turns
@@ -32,6 +40,8 @@ pub struct Anim {
 pub const FAN_SLOWDOWN: f32 = 30.0;
 /// how quickly the icon follows a speed change (spin-up / spin-down), seconds
 const FAN_TAU: f32 = 0.6;
+/// target blade travel per frame, degrees (7-blade icon: 51° between blades)
+const FAN_STEP_DEG: f32 = 7.0;
 /// duty-only fans (no tachometer): treat 100 % as this many rpm
 pub const DUTY_TO_RPM: f32 = 20.0;
 
@@ -72,7 +82,8 @@ impl Anim {
         }
         if e.1 > 0.0 {
             e.0 = (e.0 + e.1 * dt) % std::f32::consts::TAU;
-            self.animating = true;
+            let need = (e.1.to_degrees() / FAN_STEP_DEG).clamp(8.0, self.fps.max(1) as f32);
+            self.fan_fps = self.fan_fps.max(need);
         }
         e.0
     }
@@ -167,6 +178,9 @@ pub fn paint(p: &Painter, rect: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
         TileKind::List => list(p, body, t, c),
         TileKind::Clock => clock(p, body, c),
         TileKind::System => system(p, body, c),
+        TileKind::CpuDetail => oc::cpu_detail(p, body, c),
+        TileKind::GpuDetail => oc::gpu_detail(p, body, c),
+        TileKind::Power => oc::power(p, body, c),
     }
 }
 
@@ -209,8 +223,8 @@ fn title_of(t: &Tile, s: &Store) -> (String, String) {
         t.title.clone()
     };
     let right = match t.kind {
-        TileKind::Cpu => short_cpu(&s.info.cpu_name),
-        TileKind::Gpu => s
+        TileKind::Cpu | TileKind::CpuDetail => short_cpu(&s.info.cpu_name),
+        TileKind::Gpu | TileKind::GpuDetail => s
             .role(Role::GpuLoad)
             .map(|x| x.group.clone())
             .unwrap_or_else(|| s.info.gpu_name.clone()),
@@ -391,13 +405,23 @@ fn rows_need(p: &Painter, rows: &[Row], fs: f32, short: bool) -> f32 {
         let w = p.layout_no_wrap(l.to_owned(), ui_font(fs), DIM).size().x
             + if row.fan.is_some() { icon_w } else { 0.0 };
         lab = lab.max(w);
+        // measure with every digit as '8' so the size doesn't wobble as the
+        // value changes (and doesn't mint new glyph sizes each frame)
         val = val.max(
-            p.layout_no_wrap(row.value.clone(), num_font(fs * 1.08), DIM)
+            p.layout_no_wrap(widest_digits(&row.value), num_font(fs * 1.08), DIM)
                 .size()
                 .x,
         );
     }
     (lab + 12.0 + val).ceil()
+}
+
+/// `s` with every ASCII digit replaced by '8' (the widest digit) - for
+/// measuring a value's space independent of its current digits.
+fn widest_digits(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_ascii_digit() { '8' } else { c })
+        .collect()
 }
 
 fn paint_rows(p: &Painter, r: Rect, rows: &[Row], c: &mut Ctx) {
@@ -630,6 +654,13 @@ fn memory(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         ));
         rows.push(Row::new("Available", format!("{:.1} GB", gb(t - u)), GOOD));
     }
+    if let Some(x) = s.role(Role::RamSpeed) {
+        rows.push(Row::new(
+            "Speed",
+            format!("{:.0} {}", x.value, x.unit),
+            COOL,
+        ));
+    }
     if let (Some(u), Some(t)) = (s.val(Role::CommitUsed), s.val(Role::CommitLimit)) {
         rows.push(Row::new(
             "Committed",
@@ -684,9 +715,14 @@ fn dual(
     let widest = stats
         .iter()
         .map(|st| {
-            p.layout_no_wrap(st.value.clone(), num_font(fs), TEXT)
-                .size()
-                .x
+            // worst case of the format, not the current value: the size stays
+            // put while the numbers move
+            let t = if st.value.ends_with("/s") {
+                "8.88 GB/s".to_owned()
+            } else {
+                widest_digits(&st.value)
+            };
+            p.layout_no_wrap(t, num_font(fs), TEXT).size().x
         })
         .fold(0.0, f32::max);
     let fs = if widest > col_w - 10.0 {

@@ -44,6 +44,8 @@ pub struct Native {
     tmp: Vec<(String, f64)>,
     vols: Vec<Vol>,
     tick: u64,
+    /// configured memory speed (MT/s) and DDR generation, read once
+    ram_speed: Option<(u32, u8)>,
     gpu_vram_total: Option<f32>,
     gpu_name: String,
 }
@@ -143,6 +145,7 @@ impl Native {
             tmp: Vec::new(),
             vols: Vec::new(),
             tick: 0,
+            ram_speed: smbios_ram_speed(),
             gpu_vram_total: g.first().and_then(|g| g.vram).map(|v| v as f32),
             gpu_name: g
                 .first()
@@ -296,6 +299,16 @@ impl Backend for Native {
                 Kind::Data,
                 m.ullAvailPhys as f32,
             );
+            if let Some((mts, ddr)) = self.ram_speed {
+                let unit = match ddr {
+                    3 => "MT/s DDR3",
+                    4 => "MT/s DDR4",
+                    5 => "MT/s DDR5",
+                    _ => "MT/s",
+                };
+                b.push_unit("native/ram/speed", "Memory", "Speed", unit, mts as f32);
+                b.role_last(Role::RamSpeed);
+            }
             let cu = (m.ullTotalPageFile - m.ullAvailPageFile) as f32;
             b.push_role(
                 Role::CommitUsed,
@@ -555,5 +568,92 @@ impl Backend for Native {
                 t as f32,
             );
         }
+    }
+}
+
+/// Configured memory speed from the SMBIOS tables (type 17 "Memory Device"):
+/// the fastest populated module's configured speed in MT/s, and the DDR
+/// generation. One firmware-table read at startup, nothing per tick.
+fn smbios_ram_speed() -> Option<(u32, u8)> {
+    use windows::Win32::System::SystemInformation::{
+        FIRMWARE_TABLE_PROVIDER, GetSystemFirmwareTable,
+    };
+    let rsmb = FIRMWARE_TABLE_PROVIDER(u32::from_be_bytes(*b"RSMB"));
+    let n = unsafe { GetSystemFirmwareTable(rsmb, 0, None) } as usize;
+    if n < 8 {
+        return None;
+    }
+    let mut buf = vec![0u8; n];
+    let got = unsafe { GetSystemFirmwareTable(rsmb, 0, Some(&mut buf)) } as usize;
+    parse_smbios_ram(buf.get(8..got.min(n))?)
+}
+
+/// `t` is the raw structure table (after the 8-byte RawSMBIOSData header).
+fn parse_smbios_ram(t: &[u8]) -> Option<(u32, u8)> {
+    let mut best: Option<(u32, u8)> = None;
+    let mut i = 0;
+    while i + 4 <= t.len() {
+        let typ = t[i];
+        let len = t[i + 1] as usize;
+        if len < 4 || i + len > t.len() {
+            break;
+        }
+        let s = &t[i..i + len];
+        let w = |o: usize| {
+            s.get(o..o + 2)
+                .map(|b| u16::from_le_bytes([b[0], b[1]]) as u32)
+        };
+        let d = |o: usize| {
+            s.get(o..o + 4)
+                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        };
+        if typ == 17 && w(0x0C).is_some_and(|size| size != 0) {
+            // configured speed (2.7+), else the module's rated speed
+            let mut mts = w(0x20).filter(|&v| v != 0).or(w(0x15)).unwrap_or(0);
+            if mts == 0xFFFF {
+                mts = d(0x58).filter(|&v| v != 0).or(d(0x54)).unwrap_or(0);
+            }
+            let ddr = match s.get(0x12) {
+                Some(0x18) => 3,
+                Some(0x1A) => 4,
+                Some(0x22) => 5,
+                Some(0x1B) | Some(0x1D) => 3, // LPDDR3 variants
+                Some(0x1E) => 4,              // LPDDR4
+                Some(0x23) => 5,              // LPDDR5
+                _ => 0,
+            };
+            if mts > 0 && best.is_none_or(|b| mts > b.0) {
+                best = Some((mts, ddr));
+            }
+        }
+        if typ == 127 {
+            break;
+        }
+        // skip the formatted area, then the string set (ends with 00 00)
+        let mut j = i + len;
+        while j + 1 < t.len() && !(t[j] == 0 && t[j + 1] == 0) {
+            j += 1;
+        }
+        i = j + 2;
+    }
+    best
+}
+
+#[cfg(test)]
+mod smbios_tests {
+    #[test]
+    fn parses_type17() {
+        // one type-17 record (len 0x28) with size 16 GB, DDR4, configured 3200
+        let mut r = vec![0u8; 0x28];
+        r[0] = 17;
+        r[1] = 0x28;
+        r[0x0C] = 0x00;
+        r[0x0D] = 0x40; // 16384 MB
+        r[0x12] = 0x1A;
+        r[0x15..0x17].copy_from_slice(&2666u16.to_le_bytes());
+        r[0x20..0x22].copy_from_slice(&3200u16.to_le_bytes());
+        r.extend_from_slice(&[0, 0]);
+        r.extend_from_slice(&[127, 4, 0, 0, 0, 0]);
+        assert_eq!(super::parse_smbios_ram(&r), Some((3200, 4)));
     }
 }

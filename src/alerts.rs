@@ -144,7 +144,7 @@ pub fn of_tile(cfg: &Config, st: &Store, tile: &Tile) -> Alert {
     let t = &cfg.thresholds;
     let r = |role| st.role(role);
     match tile.kind {
-        TileKind::Cpu => {
+        TileKind::Cpu | TileKind::CpuDetail => {
             let mut a = temp(cfg, r(Role::CpuTemp), 0.0).max(load(
                 cfg,
                 st.val(Role::CpuLoad),
@@ -163,7 +163,7 @@ pub fn of_tile(cfg: &Config, st: &Store, tile: &Tile) -> Alert {
             }
             a
         }
-        TileKind::Gpu => temp(cfg, r(Role::GpuTemp), 0.0)
+        TileKind::Gpu | TileKind::GpuDetail => temp(cfg, r(Role::GpuTemp), 0.0)
             // the hotspot normally runs 10–15 °C above the edge temperature
             .max(temp(cfg, r(Role::GpuHotspot), 12.0))
             .max(load(
@@ -205,7 +205,7 @@ pub fn of_tile(cfg: &Config, st: &Store, tile: &Tile) -> Alert {
             .filter_map(|k| st.get(k))
             .map(|x| sensor(cfg, st, x))
             .fold(Alert::CALM, Alert::max),
-        TileKind::Network | TileKind::Clock | TileKind::System => Alert::CALM,
+        TileKind::Network | TileKind::Clock | TileKind::System | TileKind::Power => Alert::CALM,
     }
 }
 

@@ -417,6 +417,20 @@ fn role_for(id: &str, name: &str, kind: Kind) -> Option<Role> {
             Some(Role::MbTemp)
         }
         Kind::Fan if lpc && name.contains("CPU") => Some(Role::CpuFan),
+        // the board's measured Vcore comes first in the batch and wins over
+        // the CPU's own (VID-like) reading
+        Kind::Voltage if lpc && (name == "Vcore" || name == "CPU Core") => Some(Role::CpuVcore),
+        Kind::Voltage
+            if cpu
+                && (name == "CPU Core"
+                    || name == "Core (SVI2 TFN)"
+                    || name == "Core (SVI3 TFN)"
+                    || name == "Core #1 VID") =>
+        {
+            Some(Role::CpuVcore)
+        }
+        Kind::Voltage if gpu && name == "GPU Core" => Some(Role::GpuVoltage),
+        Kind::Power if cpu && (name == "CPU Memory" || name == "DRAM") => Some(Role::DramPower),
         _ => None,
     }
 }

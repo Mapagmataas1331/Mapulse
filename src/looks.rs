@@ -211,6 +211,32 @@ pub fn all() -> Vec<Look> {
         desc: "Big fan and temperature tiles; fans, pumps and heat raise alerts.",
         cfg: c,
     });
+
+    let mut c = base(
+        tiles(&[
+            (CpuDetail, 0, 0, 12, 7),
+            (GpuDetail, 12, 0, 12, 7),
+            (Memory, 0, 7, 10, 6),
+            (Power, 10, 7, 14, 6),
+        ]),
+        620.0,
+        400.0,
+    );
+    let a = &mut c.appearance;
+    a.borderless = true;
+    a.bg_opacity = 0.94;
+    a.tile_opacity = 0.6;
+    a.radius = 10.0;
+    a.gap = 6.0;
+    c.smooth_ms = 250;
+    c.alerts.enabled = true;
+    c.alerts.calm_opacity = 0.8;
+    v.push(Look {
+        id: "overclocker",
+        name: "Overclocker",
+        desc: "Compact and dense: clocks, Vcore, power vs limit, GPU limiters, RAM speed, total power.",
+        cfg: c,
+    });
     v
 }
 
@@ -225,7 +251,7 @@ mod tests {
     #[test]
     fn looks_apply_and_match() {
         let looks = all();
-        assert_eq!(looks.len(), 5);
+        assert_eq!(looks.len(), 6);
         let mut c = Config::fresh();
         c.appearance.ui_scale = 1.3;
         for l in &looks {

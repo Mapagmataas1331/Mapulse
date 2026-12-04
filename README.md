@@ -6,9 +6,9 @@ White-on-black, (semi-)transparent, made of tiles you can move and resize, with 
 
 ![Mapulse](assets/mapulse-256.png)
 
-## Features (v0.6)
+## Features (v0.7)
 
-- **Tiles**: CPU, GPU, Memory, Network, Disks, Fans, Temperatures, Single sensor (ring, graph or number), Sensor list, Clock, System.
+- **Tiles**: CPU, GPU, Memory, Network, Disks, Fans, Temperatures, Single sensor (ring, graph or number), Sensor list, Clock, System, plus the denser *CPU detail*, *GPU detail* and *Power* tiles used by the Overclocker preset.
   Move them, resize them, add or remove them, rename them, and choose which sensors they show. The layout snaps to a grid.
 - **Every sensor available** from the active sources (see below), all browsable in *Settings → All sensors* ("+ tile" on any of them).
 - **Look**: white on black, vivid status colors (cold → good → warm → hot → critical, thresholds configurable),
@@ -41,10 +41,12 @@ White-on-black, (semi-)transparent, made of tiles you can move and resize, with 
   - **pure black** window and tile backgrounds with no tile borders, so unused pixels are fully off.
 
   Moving the mouse over the window wakes everything up. All times and levels can be changed.
-- **Presets** – five ready-made setups, each with its own layout, window style, modes and update rate:
+- **Presets** – six ready-made setups, each with its own layout, window style, modes and update rate:
   *Dashboard* (everything, normal window), *Minimal widget* (small transparent strip, CPU / GPU / memory, 2 s
   updates), *Gamer overlay* (narrow, always on top, alert highlighting), *OLED desktop* (pinned to the desktop,
-  pure black, burn-in protection) and *Fans & cooling* (big fan and temperature tiles, alerts). Pick one on first run
+  pure black, burn-in protection), *Fans & cooling* (big fan and temperature tiles, alerts) and *Overclocker*
+  (compact and dense: CPU / GPU / RAM load, clocks, Vcore, per-part power and a labelled total *estimate*,
+  voltages, temps, GPU power vs limit and the active clock limiters). Pick one on first run
   (a picker with previews), in *Settings → Presets* or from the tray menu (*Preset*). Your own setup is kept as
   *Custom* and can be restored, and the last switch can be undone. Presets keep personal settings (UI scale, fan
   names, sensor sources, thresholds, hotkey). Changing anything after picking a preset makes it your Custom setup.
@@ -70,6 +72,10 @@ White-on-black, (semi-)transparent, made of tiles you can move and resize, with 
   row) with a clear gap between rows; CPU / GPU rows size their label column from the longest label (shrinking the
   ring before truncating) and draw fan icons right after their label; disk shows READ / WRITE / BUSY as three even
   columns, network DOWN / UP the same way.
+- **Leaner visible frames** (v0.7): system fonts are mapped (shared, not copied into the heap), glyph sizes are
+  snapped and drawn without subpixel variants so the font atlas stays small, a spinning fan only requests as many
+  frames as its blades need, and a sampler tick no longer forces a second paint. Hidden or minimized still means
+  zero work.
 - **Per-tile background**: a tile can have its own background opacity (tile editor → Background → own).
 - **Global hotkey**: `Ctrl+Alt+M` shows / hides Mapulse from anywhere (*Settings → Behavior*, any
   Ctrl/Alt/Shift/Win + letter, digit, F-key or Space; empty = off). It is handled in the message loop, so it costs
@@ -153,6 +159,7 @@ src/
   app.rs             visibility state machine, tile canvas, edit mode, OLED / alert effects, settings + tile editor
   alerts.rs          per-tile alert level and colour (alert highlighting)
   tiles.rs           painting of each tile kind (painter only, no layout widgets)
+  tiles/oc.rs        Overclocker tiles: CPU detail, GPU detail, Power estimate
   shell.rs           window + event loop (winit), egui input/output, frame scheduling, GDI DIB present
   render.rs          CPU rasterizer for egui meshes with damage tracking
   fans.rs            fan/pump roles, names, icons, pump detection

@@ -85,6 +85,16 @@ fn present(
     renderer.free_textures(&full.textures_delta);
 }
 
+/// Merge a pass's requested repaint delay into the next frame time.
+fn schedule(next: &mut Option<Instant>, delay: Option<Duration>) {
+    if let Some(d) = delay
+        && d < Duration::from_secs(86400)
+    {
+        let when = Instant::now() + d;
+        *next = Some(next.map_or(when, |n| n.min(when)));
+    }
+}
+
 fn write_snapshot(path: &str, px: &[u32], w: i32, h: i32) {
     let mut out = format!("{w} {h}\n").into_bytes();
     for p in px.iter() {
@@ -92,6 +102,14 @@ fn write_snapshot(path: &str, px: &[u32], w: i32, h: i32) {
     }
     let _ = std::fs::write(path, out);
 }
+
+thread_local! {
+    /// Set on the UI thread while the main context runs a pass. Requests from
+    /// other threads (the sampler) always post.
+    static IN_PASS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+static PROFILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+static PROFILE_ALL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 const SETTINGS_BG: [f32; 4] = [14.0 / 255.0, 14.0 / 255.0, 18.0 / 255.0, 1.0];
 
@@ -194,6 +212,18 @@ struct Shell {
     was_drawn: bool,
     frames: u64,
     settings: Option<SettingsView>,
+    stats: Stats,
+}
+
+/// MAPULSE_PROFILE: main-thread cost split into frames vs. the rest.
+#[derive(Default)]
+struct Stats {
+    since: Option<Instant>,
+    t0: (u64, u64),
+    frames: u32,
+    wakes: u32,
+    frame_k: u64,
+    frame_u: u64,
 }
 
 pub fn run(opts: Options, ctx: egui::Context, make: MakeApp) {
@@ -215,6 +245,11 @@ pub fn run(opts: Options, ctx: egui::Context, make: MakeApp) {
     let proxy = el.create_proxy();
     let p2 = proxy.clone();
     ctx.set_request_repaint_callback(move |info| {
+        // requests made while our own pass runs are read from its output
+        // afterwards; posting them would only wake the loop a second time
+        if IN_PASS.with(|c| c.get()) {
+            return;
+        }
         let when = Instant::now()
             .checked_add(info.delay)
             .unwrap_or_else(|| Instant::now() + Duration::from_secs(86400));
@@ -239,12 +274,48 @@ pub fn run(opts: Options, ctx: egui::Context, make: MakeApp) {
         was_drawn: false,
         frames: 0,
         settings: None,
+        stats: Stats::default(),
     };
     let _ = el.run_app(&mut shell);
 }
 
 impl Shell {
     fn frame(&mut self) {
+        if !*PROFILE.get_or_init(|| std::env::var_os("MAPULSE_PROFILE").is_some()) {
+            return self.frame_inner();
+        }
+        let (k0, u0) = crate::win::thread_times_us();
+        self.frame_inner();
+        let (k1, u1) = crate::win::thread_times_us();
+        let st = &mut self.stats;
+        st.frames += 1;
+        st.frame_k += k1 - k0;
+        st.frame_u += u1 - u0;
+        let now = Instant::now();
+        let since = *st.since.get_or_insert_with(|| {
+            st.t0 = (k0, u0);
+            now
+        });
+        let secs = (now - since).as_secs_f64();
+        if secs >= 10.0 {
+            let (tk, tu) = (k1 - st.t0.0, u1 - st.t0.1);
+            let atlas = self.ctx.fonts(|f| f.font_image_size());
+            crate::win::prof(format!(
+                "stats {:.1}s: {} frames, {} wakeups; main thread {:.2}% core (kernel {:.2}%), in frames user {} us + kernel {} us per frame; atlas {:?}",
+                secs,
+                st.frames,
+                st.wakes,
+                (tk + tu) as f64 / (secs * 1e4),
+                tk as f64 / (secs * 1e4),
+                st.frame_u / st.frames.max(1) as u64,
+                st.frame_k / st.frames.max(1) as u64,
+                atlas,
+            ));
+            *st = Stats::default();
+        }
+    }
+
+    fn frame_inner(&mut self) {
         let (Some(window), Some(state), Some(app)) =
             (self.window.as_ref(), self.state.as_mut(), self.app.as_mut())
         else {
@@ -260,10 +331,13 @@ impl Shell {
         let visible = crate::win::is_shown(self.hwnd.0 as isize) || self.show_after_first;
         let t0 = Instant::now();
         let full = if visible {
-            self.ctx.run_ui(raw, |ui| {
+            IN_PASS.with(|c| c.set(true));
+            let full = self.ctx.run_ui(raw, |ui| {
                 app.logic(ui.ctx());
                 app.ui(ui);
-            })
+            });
+            IN_PASS.with(|c| c.set(false));
+            full
         } else {
             // hidden: tick the app logic only (tray actions, visibility state)
             let out = self.ctx.run_logic(&raw, |ctx| app.logic(ctx));
@@ -289,6 +363,12 @@ impl Shell {
             return;
         };
         let t_ui = t0.elapsed();
+        schedule(
+            &mut self.next,
+            full.viewport_output
+                .get(&ViewportId::ROOT)
+                .map(|v| v.repaint_delay),
+        );
         state.handle_platform_output(window, full.platform_output);
         let cmds = full
             .viewport_output
@@ -342,7 +422,7 @@ impl Shell {
             self.frames += 1;
             if self.frames <= 3
                 || self.frames.is_multiple_of(300)
-                || std::env::var_os("MAPULSE_PROFILE_ALL").is_some()
+                || *PROFILE_ALL.get_or_init(|| std::env::var_os("MAPULSE_PROFILE_ALL").is_some())
             {
                 let px: i64 = damage
                     .iter()
@@ -668,6 +748,7 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        self.stats.wakes += 1;
         let now = Instant::now();
         if let Some(n) = self.next
             && n <= now

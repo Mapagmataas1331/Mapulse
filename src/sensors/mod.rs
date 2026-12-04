@@ -77,6 +77,27 @@ pub enum Role {
     Uptime,
     Processes,
     Threads,
+    /// CPU core voltage (board-measured Vcore preferred)
+    CpuVcore,
+    GpuVoltage,
+    GpuPowerLimit,
+    /// bit set of active GPU clock limiters, see `limits` (NVML)
+    GpuLimits,
+    /// performance state number (0 = P0)
+    GpuPState,
+    /// configured memory speed in MT/s (SMBIOS)
+    RamSpeed,
+    /// DRAM power where the CPU reports it
+    DramPower,
+}
+
+/// Bits of the `GpuLimits` value: what is holding the GPU clock back.
+pub mod limits {
+    pub const POWER: u32 = 1;
+    pub const THERMAL: u32 = 2;
+    /// hardware slowdown (power brake, external signal)
+    pub const HW: u32 = 4;
+    pub const IDLE: u32 = 8;
 }
 
 pub const ROLES: &[(Role, &str)] = &[
@@ -111,8 +132,15 @@ pub const ROLES: &[(Role, &str)] = &[
     (Role::Uptime, "uptime"),
     (Role::Processes, "processes"),
     (Role::Threads, "threads"),
+    (Role::CpuVcore, "cpu.vcore"),
+    (Role::GpuVoltage, "gpu.voltage"),
+    (Role::GpuPowerLimit, "gpu.power.limit"),
+    (Role::GpuLimits, "gpu.limits"),
+    (Role::GpuPState, "gpu.pstate"),
+    (Role::RamSpeed, "ram.speed"),
+    (Role::DramPower, "dram.power"),
 ];
-pub const ROLE_COUNT: usize = 31;
+pub const ROLE_COUNT: usize = 38;
 
 impl Role {
     pub fn from_key(s: &str) -> Option<Role> {
@@ -222,7 +250,6 @@ pub struct SourceStatus {
     pub detail: String,
 }
 
-#[derive(Default)]
 pub struct Store {
     pub sensors: Vec<Sensor>,
     index: HashMap<String, usize>,
@@ -236,6 +263,22 @@ pub struct Store {
     pub setup_needed: Option<&'static str>,
     /// progress 0..1 of the glide toward the latest sample
     glide: f32,
+}
+
+impl Default for Store {
+    fn default() -> Self {
+        Self {
+            sensors: Vec::new(),
+            index: HashMap::new(),
+            roles: [None; ROLE_COUNT],
+            info: Info::default(),
+            sources: Vec::new(),
+            tick: 0,
+            map: Vec::new(),
+            setup_needed: None,
+            glide: 0.0,
+        }
+    }
 }
 
 impl Store {
@@ -650,7 +693,8 @@ fn run(sh: Arc<Shared>, ctx: egui::Context) {
             }
         }
         sh.store.lock().unwrap().apply(&batch);
-        ctx.request_repaint();
+        // a zero-delay request makes egui paint twice; one frame is enough
+        ctx.request_repaint_after(Duration::from_micros(1));
 
         // --- wait for the next tick (wakes early on hide / settings change) --
         let deadline = t0 + interval;
