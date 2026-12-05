@@ -237,6 +237,32 @@ pub fn all() -> Vec<Look> {
         desc: "Compact and dense: clocks, Vcore, power vs limit, GPU limiters, RAM speed, total power.",
         cfg: c,
     });
+
+    let mut c = base(
+        tiles(&[
+            (Ups, 0, 0, 16, 11),
+            (Power, 16, 0, 8, 6),
+            (Clock, 16, 6, 8, 5),
+        ]),
+        640.0,
+        400.0,
+    );
+    let a = &mut c.appearance;
+    a.borderless = true;
+    a.bg_opacity = 0.9;
+    a.tile_opacity = 0.55;
+    a.radius = 14.0;
+    a.gap = 8.0;
+    c.refresh_ms = 2000;
+    c.anim_fps = 15;
+    c.alerts.enabled = true;
+    c.alerts.calm_opacity = 0.7;
+    v.push(Look {
+        id: "ups",
+        name: "UPS",
+        desc: "Mains, load, battery and UPS temperature, next to the PC's own power draw. Alerts on power loss.",
+        cfg: c,
+    });
     v
 }
 
@@ -251,7 +277,7 @@ mod tests {
     #[test]
     fn looks_apply_and_match() {
         let looks = all();
-        assert_eq!(looks.len(), 6);
+        assert_eq!(looks.len(), 7);
         let mut c = Config::fresh();
         c.appearance.ui_scale = 1.3;
         for l in &looks {

@@ -127,6 +127,7 @@ pub struct MapulseApp {
     toast: Option<edit::Toast>,
     /// a destructive Settings button waiting for "Yes"
     confirm: Option<String>,
+    ups_ui: settings::UpsUi,
     /// tile waiting for "Remove?" confirmation
     confirm_tile: Option<u64>,
 }
@@ -165,6 +166,7 @@ impl MapulseApp {
             Duration::from_millis(cfg.behavior.refresh_ms as u64),
             opts_of(&cfg, 0),
         );
+        crate::ups::spawn(ctx.clone(), cfg.ups.clone(), false);
         let logo = {
             static WHITE: &[u8] = include_bytes!("../assets/logo_white_64.rgba");
             let img = egui::ColorImage::from_rgba_unmultiplied([64, 64], WHITE);
@@ -241,6 +243,7 @@ impl MapulseApp {
             selected: None,
             toast: None,
             confirm: None,
+            ups_ui: Default::default(),
             confirm_tile: None,
             main_ctx: ctx.clone(),
             logo_tex: None,
@@ -310,6 +313,7 @@ impl MapulseApp {
             self.cfg.save();
         }
         self.sampler.shutdown();
+        crate::ups::shutdown();
         self.tray = None; // removes the tray icon
         // give the sampler a moment to stop the helper process cleanly
         std::thread::sleep(Duration::from_millis(60));
@@ -622,6 +626,19 @@ impl MapulseApp {
         self.poll_setup(ctx);
         self.sampler
             .set_opts(opts_of(&self.cfg, self.lhm_generation));
+        {
+            let want = self.cfg.tiles.iter().any(|t| t.kind == TileKind::Ups)
+                || self.settings_open && self.settings_page == settings::Page::Ups;
+            let amb = if self.active && !self.cfg.ups.ambient.is_empty() {
+                self.sampler
+                    .store()
+                    .get(&self.cfg.ups.ambient)
+                    .map(|s| s.value)
+            } else {
+                None
+            };
+            crate::ups::sync(self.active, want, &self.cfg.ups, amb);
+        }
         self.sync_window(ctx);
         self.track_geometry(ctx);
         self.maybe_save();

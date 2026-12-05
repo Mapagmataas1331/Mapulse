@@ -10,7 +10,7 @@ use super::*;
 use crate::sensors::limits;
 
 /// Headline numbers across the top of a tile. Returns the height used.
-fn strip(p: &Painter, r: Rect, stats: &[Stat], k: f32, labels: f32) -> f32 {
+pub(super) fn strip(p: &Painter, r: Rect, stats: &[Stat], k: f32, labels: f32) -> f32 {
     if stats.is_empty() || r.width() < 40.0 {
         return 0.0;
     }
@@ -49,7 +49,7 @@ fn strip(p: &Painter, r: Rect, stats: &[Stat], k: f32, labels: f32) -> f32 {
 }
 
 /// Rows in `cols` columns (filled top to bottom, then left to right).
-fn columns(p: &Painter, r: Rect, rows: Vec<Row>, c: &mut Ctx) {
+pub(super) fn columns(p: &Painter, r: Rect, rows: Vec<Row>, c: &mut Ctx) {
     if rows.is_empty() {
         return;
     }

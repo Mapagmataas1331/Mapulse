@@ -221,6 +221,7 @@ pub fn taskbar_is_light() -> bool {
 pub struct LocalTime {
     pub hour: u16,
     pub minute: u16,
+    pub second: u16,
     pub day: u16,
     pub month: u16,
     pub year: u16,
@@ -232,6 +233,7 @@ pub fn local_time() -> LocalTime {
     LocalTime {
         hour: t.wHour,
         minute: t.wMinute,
+        second: t.wSecond,
         day: t.wDay,
         month: t.wMonth,
         year: t.wYear,

@@ -1,6 +1,9 @@
 //! The Settings window (sidebar + pages), the look picker shown on first run,
 //! and the small styled widgets they use.
 
+mod ups;
+pub use ups::UpsUi;
+
 use super::MapulseApp;
 use crate::config::{Config, FanIcon, FanRole, Level, LhmMode, Preset};
 use crate::fans;
@@ -22,6 +25,7 @@ pub enum Page {
     Layout,
     Sensors,
     Fans,
+    Ups,
     Alerts,
     Burnin,
     Behavior,
@@ -29,12 +33,13 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 9] = [
+    pub const ALL: [Page; 10] = [
         Page::Presets,
         Page::Appearance,
         Page::Layout,
         Page::Sensors,
         Page::Fans,
+        Page::Ups,
         Page::Alerts,
         Page::Burnin,
         Page::Behavior,
@@ -47,6 +52,7 @@ impl Page {
             Page::Layout => "Layout",
             Page::Sensors => "Sensors",
             Page::Fans => "Fans & pumps",
+            Page::Ups => "UPS",
             Page::Alerts => "Alerts",
             Page::Burnin => "Burn-in",
             Page::Behavior => "Behavior",
@@ -60,6 +66,7 @@ impl Page {
             Page::Layout => "Grid, saved layouts and sharing.",
             Page::Sensors => "Where readings come from, and every sensor found.",
             Page::Fans => "Names, roles and icons for fans and pumps.",
+            Page::Ups => "Your UPS: readings, estimates, logging and the fan-swap comparison.",
             Page::Alerts => "Fade calm tiles, bring problems forward.",
             Page::Burnin => "Protect OLED screens from burn-in.",
             Page::Behavior => "Updates, tray, startup and hotkey.",
@@ -82,6 +89,9 @@ impl Page {
                 "hwinfo nvml nvidia gpu counters driver pawnio service setup repair sources all sensors min max filter"
             }
             Page::Fans => "fan pump radiator rpm role icon rename hide cpu fan aio",
+            Page::Ups => {
+                "ups battery mains power outage megatec nut load watts va runtime beeper self-test log csv marker fan swap"
+            }
             Page::Alerts => {
                 "alert highlight glow pulse calm unstable rise rpm pump disk memory ram threshold"
             }
@@ -484,7 +494,7 @@ fn look_preview(p: &Painter, r: Rect, l: &LookCfg) {
                     TEXT.gamma_multiply(0.8 * k),
                 );
             }
-            TileKind::CpuDetail | TileKind::GpuDetail | TileKind::Power => {
+            TileKind::CpuDetail | TileKind::GpuDetail | TileKind::Power | TileKind::Ups => {
                 // headline strip + rows
                 let cols = [GOOD, COOL, WARM, ACCENT];
                 let n = if t.kind == TileKind::Power { 1 } else { 4 };
@@ -930,6 +940,7 @@ impl MapulseApp {
                     Page::Layout => self.page_layout(ui),
                     Page::Sensors => self.page_sensors(ui),
                     Page::Fans => self.page_fans(ui),
+                    Page::Ups => self.page_ups(ui),
                     Page::Alerts => self.page_alerts(ui),
                     Page::Burnin => self.page_burnin(ui),
                     Page::Behavior => self.page_behavior(ui),

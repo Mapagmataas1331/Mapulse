@@ -410,6 +410,8 @@ pub struct Config {
     /// position / size of the Settings window
     #[serde(default = "settings_window_default")]
     pub settings_window: WindowCfg,
+    /// UPS monitoring (its own profile: source, logging, estimates, alerts)
+    pub ups: crate::ups::UpsCfg,
 }
 
 fn settings_window_default() -> WindowCfg {
@@ -439,6 +441,7 @@ impl Default for Config {
             look: String::new(),
             custom: None,
             settings_window: settings_window_default(),
+            ups: crate::ups::UpsCfg::default(),
         }
     }
 }

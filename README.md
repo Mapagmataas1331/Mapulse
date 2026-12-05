@@ -6,7 +6,7 @@ White-on-black, (semi-)transparent, made of tiles you can move and resize, with 
 
 ![Mapulse](assets/mapulse-256.png)
 
-## Features (v0.7)
+## Features (v0.8)
 
 - **Tiles**: CPU, GPU, Memory, Network, Disks, Fans, Temperatures, Single sensor (ring, graph or number), Sensor list, Clock, System, plus the denser *CPU detail*, *GPU detail* and *Power* tiles used by the Overclocker preset.
   Move them, resize them, add or remove them, rename them, and choose which sensors they show. The layout snaps to a grid.
@@ -93,6 +93,41 @@ White-on-black, (semi-)transparent, made of tiles you can move and resize, with 
   The close button hides to the tray (configurable). Optional *start hidden* and *start with Windows*.
 - **Persistence**: everything is saved to `%APPDATA%\Mapulse\config.toml` (human-editable).
 
+## UPS monitoring (v0.8)
+
+A separate **UPS** preset and *Settings → UPS* page. Primary target is the Systeme Electric Smart-Save SMT
+(SMTSE1500T, 1500 VA / 1200 W, 24 V battery, USB HID VID 0x0001 / PID 0x0000, product `MEC0003`).
+
+- **No driver needed**: Megatec/Voltronic `Q1` commands are carried in USB string descriptors
+  (`HidD_GetIndexedString`, 102-byte buffer, handle opened with no access rights and full sharing), the same way
+  Systeme's upsSmartView does it. Parachute / ViewPower and other UPS software are left alone.
+- **Readings**: input / output voltage, last input glitch voltage, load %, frequency, battery voltage, UPS temperature,
+  status bits (on battery, battery low, AVR, fault, test running, shutdown pending, beeper), battery % (`BL`, index
+  0xf3, verified on the real unit: `BL100`), ratings (`F`) and firmware (`I`).
+- **Estimates, labelled as such**: load in W (% x rated W) *and* VA (% x rated VA), because the UPS doesn't say which
+  one its % means; the rated-current basis (% x output V x 5.2 A) is shown too. A load-basis choice and a calibration
+  factor (wall-meter W / estimated W) live in Settings. Battery % falls back to a lead-acid voltage curve when the UPS
+  doesn't report it; runtime comes from battery Wh (default 2 x 12 V 9 Ah = 216 Wh), charge and load.
+- **Alerts**: on battery, battery low, fault, shutdown pending, UPS temperature and load thresholds.
+- **Controls, confirmed only**: beeper on/off (reads bit 0, sends the toggle only if it differs, reads it back) and
+  the 10-second battery test (refused on battery; the test bit is followed to a pass / fail / no-result outcome).
+  **Safety is structural**: every index Mapulse can touch is a variant of a closed enum (`ups::megatec::Cmd`: 0x03,
+  0x0c, 0x0d, 0xf3, 0x07, 0x04) and no function accepts a raw index. Shutdown, cancel and deep-test commands can't
+  be expressed. Index 0xf4 answered with an empty reply on the real unit, so it isn't used.
+- **CSV log** (`%APPDATA%\Mapulse\ups-log.csv`): one row per minute with an optional room-temperature sensor, plus
+  event markers ("fan swapped", "filter added"). *Load log and compare* shows UPS temperature over room temperature
+  per 10 % load bin, before vs after a marker.
+- **Efficiency**: its own small thread. While a UPS tile (or the UPS page) is visible it reads every 3 s (Q1 + BL).
+  While hidden, with *Keep logging while hidden* on (the default) and a UPS present, it does one Q1 read per minute
+  and draws nothing. With no UPS found, or logging off, a hidden Mapulse does no UPS work at all.
+- **Other UPS brands**: a read-only **NUT client** (`LIST VAR` over TCP 3493; no `INSTCMD` / `SET`) covers anything
+  NUT supports, including APC and SNMP units through their NUT drivers. Native SNMP (UPS-MIB, RFC 1628) and APC
+  HID power-device sources are planned as more `ups::Source` implementations.
+- **Fan**: the SMTSE1500T has **one fan** (rear) plus an **unused spare fan connector** (front). Neither is visible
+  over USB: no Megatec command reads or sets fan speed, and the fan is 2-wire with no tachometer. One observation:
+  the fan measured 17 V at medium speed while the empty connector measured 25 V, so the UPS already varies the fan
+  voltage itself in hardware. Mapulse doesn't control it; the temperature log is how you can judge a fan swap.
+
 ## Run
 
 ```powershell
@@ -158,6 +193,8 @@ src/
   app/edit.rs        layout undo / redo, undo toast, remove confirmation, duplicate / nudge, edit-mode keys
   app.rs             visibility state machine, tile canvas, edit mode, OLED / alert effects, settings + tile editor
   alerts.rs          per-tile alert level and colour (alert highlighting)
+  ups/               UPS thread + Source trait; megatec.rs (allowlisted Q1 over HID strings), hid.rs,
+                     nut.rs (read-only NUT client), log.rs (CSV, markers, before/after); tiles/ups.rs
   tiles.rs           painting of each tile kind (painter only, no layout widgets)
   tiles/oc.rs        Overclocker tiles: CPU detail, GPU detail, Power estimate
   shell.rs           window + event loop (winit), egui input/output, frame scheduling, GDI DIB present

@@ -24,6 +24,8 @@ pub enum TileKind {
     GpuDetail,
     /// CPU + GPU (+ DRAM) power estimate
     Power,
+    /// UPS status, load and battery estimates
+    Ups,
 }
 
 pub const ALL_KINDS: &[TileKind] = &[
@@ -41,6 +43,7 @@ pub const ALL_KINDS: &[TileKind] = &[
     TileKind::CpuDetail,
     TileKind::GpuDetail,
     TileKind::Power,
+    TileKind::Ups,
 ];
 
 impl TileKind {
@@ -60,6 +63,7 @@ impl TileKind {
             TileKind::CpuDetail => "CPU detail",
             TileKind::GpuDetail => "GPU detail",
             TileKind::Power => "Power",
+            TileKind::Ups => "UPS",
         }
     }
     pub fn default_size(self) -> (i32, i32) {
@@ -73,6 +77,7 @@ impl TileKind {
             TileKind::System => (12, 5),
             TileKind::CpuDetail | TileKind::GpuDetail => (12, 7),
             TileKind::Power => (8, 7),
+            TileKind::Ups => (14, 9),
         }
     }
 }

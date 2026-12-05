@@ -13,6 +13,7 @@ mod shell;
 mod theme;
 mod tiles;
 mod tray;
+mod ups;
 mod widgets;
 mod win;
 

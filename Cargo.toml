@@ -1,6 +1,6 @@
 [package]
 name = "mapulse"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 description = "Mapulse - a tiny, efficient hardware monitor with a tile layout, tray mode and transparency"
 license = "MIT"
@@ -18,6 +18,8 @@ serde = { version = "1", features = ["derive"] }
 toml = "1"
 nvml-wrapper = "0.13"
 windows = { version = "0.62", features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
     "Win32_Foundation",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dwm",

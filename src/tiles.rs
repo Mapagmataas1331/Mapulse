@@ -11,6 +11,7 @@ use egui::{Align2, Color32, Painter, Pos2, Rect, Vec2, pos2, vec2};
 use std::collections::HashMap;
 
 mod oc;
+mod ups;
 
 /// Animation + per-tile UI state that survives frames.
 #[derive(Default)]
@@ -181,6 +182,7 @@ pub fn paint(p: &Painter, rect: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
         TileKind::CpuDetail => oc::cpu_detail(p, body, c),
         TileKind::GpuDetail => oc::gpu_detail(p, body, c),
         TileKind::Power => oc::power(p, body, c),
+        TileKind::Ups => ups::ups(p, body, c),
     }
 }
 
@@ -233,6 +235,9 @@ fn title_of(t: &Tile, s: &Store) -> (String, String) {
             .first()
             .and_then(|k| s.get(k))
             .map(|x| x.group.clone())
+            .unwrap_or_default(),
+        TileKind::Ups => crate::ups::snap()
+            .map(|u| u.info.model.clone())
             .unwrap_or_default(),
         _ => String::new(),
     };
