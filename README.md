@@ -18,7 +18,7 @@
   <img src="https://img.shields.io/badge/Rust-2024-a78bfa?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024">
   <img src="https://img.shields.io/badge/RAM-~8%20MB-22d3ee?style=flat-square" alt="About 8 MB RAM">
   <img src="https://img.shields.io/badge/hidden-0%25%20CPU-34d399?style=flat-square" alt="0% CPU when hidden">
-  <img src="https://img.shields.io/badge/version-0.8.0-fbbf24?style=flat-square" alt="Version 0.8.0">
+  <img src="https://img.shields.io/github/v/release/Mapagmataas1331/Mapulse?style=flat-square&color=fbbf24&label=version" alt="Latest version">
 </p>
 
 <p align="center">
@@ -29,7 +29,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/dashboard.png" alt="Mapulse Dashboard preset: CPU, GPU, memory, fans, network, disks, temperatures, clock and system tiles" width="868">
+  <img src="docs/screenshots/dashboard.png" alt="Mapulse Dashboard preset: CPU, GPU, memory, fans, network, disks, temperatures, clock and system tiles" width="760">
 </p>
 
 A lighter alternative to Wallpaper Engine's system-info widgets. Mapulse is made of tiles you move, resize, add and remove;
