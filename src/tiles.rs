@@ -157,7 +157,7 @@ pub fn paint(p: &Painter, rect: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
     c.k = (rw * rh).sqrt().min(rw.min(rh) * 1.25).clamp(0.85, 1.8);
     let k = c.k;
     let inner = rect.shrink2(vec2(PAD_X * k, PAD_Y * k));
-    let (title, right) = title_of(t, c.store);
+    let (title, right) = title_of(t, c.store, c.cfg);
     let la = c.labels;
     let body = if cfg.appearance.tile_titles && inner.height() > 50.0 {
         if la > 0.01 {
@@ -209,13 +209,19 @@ fn title_text(p: &Painter, inner: Rect, title: &str, right: &str, k: f32, alpha:
     }
 }
 
-fn title_of(t: &Tile, s: &Store) -> (String, String) {
+fn title_of(t: &Tile, s: &Store, cfg: &Config) -> (String, String) {
     let auto = match t.kind {
         TileKind::Sensor => t
             .sensors
             .first()
             .and_then(|k| s.get(k))
-            .map(|x| x.name.clone())
+            .map(|x| {
+                if x.kind == Kind::Temperature {
+                    cfg.temp_label(&x.id, &x.name)
+                } else {
+                    x.name.clone()
+                }
+            })
             .unwrap_or_else(|| "Sensor".into()),
         k => k.label().to_string(),
     };
@@ -1264,10 +1270,15 @@ fn list_rows(p: &Painter, body: Rect, items: &[&Sensor], t: &Tile, c: &mut Ctx, 
         } else {
             vr.left() - x0 - 6.0
         };
-        let name = if s.name.len() < 14 && !s.group.is_empty() && !bars {
-            format!("{} · {}", short_group(&s.group), s.name)
+        let raw = if s.kind == Kind::Temperature {
+            c.cfg.temp_label(&s.id, &s.name)
         } else {
             s.name.clone()
+        };
+        let name = if raw.len() < 14 && !s.group.is_empty() && !bars {
+            format!("{} · {}", short_group(&s.group), raw)
+        } else {
+            raw
         };
         widgets::text_fit(
             &p,

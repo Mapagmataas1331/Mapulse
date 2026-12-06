@@ -1,11 +1,8 @@
-//! System tray icon + menu. Event handlers run on the UI thread inside the
-//! normal message loop; show/hide is done directly with Win32 so it works even
-//! while eframe is idle (no frames are produced while hidden).
+//! System tray icon + menu. Event handlers run off the UI thread on Linux
+//! (D-Bus) and on the UI thread on Windows; show/hide is done through
+//! `crate::win` so it works even while no frames are produced.
 
-use crate::win;
 use std::sync::{Arc, Mutex};
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
-use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Action {
@@ -23,6 +20,17 @@ pub enum Action {
 
 pub type Actions = Arc<Mutex<Vec<Action>>>;
 
+#[cfg(target_os = "linux")]
+pub use crate::linux::tray::{Tray, create};
+
+#[cfg(windows)]
+use crate::win;
+#[cfg(windows)]
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+#[cfg(windows)]
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+#[cfg(windows)]
 pub struct Tray {
     icon: TrayIcon,
     tooltip: String,
@@ -30,9 +38,13 @@ pub struct Tray {
     pub click: CheckMenuItem,
 }
 
+#[cfg(windows)]
 static WHITE: &[u8] = include_bytes!("../assets/logo_white_32.rgba");
+#[cfg(windows)]
 static BLACK: &[u8] = include_bytes!("../assets/logo_black_32.rgba");
+// Both files hold the color app icon, so the tray matches on a light or dark taskbar.
 
+#[cfg(windows)]
 pub fn create(
     hwnd: isize,
     ctx: egui::Context,
@@ -143,6 +155,7 @@ pub fn create(
     })
 }
 
+#[cfg(windows)]
 impl Tray {
     /// Update the hover text (only touches the shell when it changed).
     pub fn set_tooltip(&mut self, s: String) {
@@ -150,5 +163,17 @@ impl Tray {
             let _ = self.icon.set_tooltip(Some(&s));
             self.tooltip = s;
         }
+    }
+    pub fn ontop_checked(&self) -> bool {
+        self.ontop.is_checked()
+    }
+    pub fn click_checked(&self) -> bool {
+        self.click.is_checked()
+    }
+    pub fn set_ontop_checked(&self, v: bool) {
+        self.ontop.set_checked(v);
+    }
+    pub fn set_click_checked(&self, v: bool) {
+        self.click.set_checked(v);
     }
 }

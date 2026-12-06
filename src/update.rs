@@ -17,8 +17,9 @@
 //! Cost model: one HTTPS GET of a few hundred bytes on a short-lived thread,
 //! at most once a day, only while the window is visible (never while hidden
 //! or in the tray), and never when turned off. Nothing is downloaded until
-//! the user confirms. Files are SHA-256 checked, swapped in by renaming the
-//! running exe to `*.old` (Windows allows that), and Mapulse restarts.
+//! the user confirms. Files are SHA-256 checked. Windows swaps `mapulse.exe`
+//! (and the sensor helper) via WinHTTP; Linux downloads the arch tarball
+//! with `curl`, checks `SHA256SUMS`, and renames over the running binary.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -29,6 +30,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const MANIFEST_URL: &str =
     "https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/latest.toml";
 pub const RELEASES_PAGE: &str = "https://github.com/Mapagmataas1331/Mapulse/releases/latest";
+#[cfg(target_os = "linux")]
+const SUMS_URL: &str =
+    "https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/SHA256SUMS";
+#[cfg(target_os = "linux")]
+const LINUX_DL: &str = "https://github.com/Mapagmataas1331/Mapulse/releases/latest/download";
 
 const DAY: u64 = 24 * 3600;
 /// first automatic check this long after the window was first shown, so it
@@ -37,6 +43,7 @@ const SETTLE: Duration = Duration::from_secs(20);
 const MAX_MANIFEST: usize = 64 * 1024;
 const MAX_FILE: usize = 96 << 20;
 /// files the updater may replace (anything else in a manifest is ignored)
+#[cfg(windows)]
 const FILES: [&str; 2] = ["mapulse.exe", "mapulse-sensord.exe"];
 const UPDATED_ARG: &str = "--updated-from";
 
@@ -179,9 +186,15 @@ pub fn startup() {
         }
     }
     if let Some(dir) = exe_dir() {
+        #[cfg(windows)]
         for f in FILES {
             let _ = std::fs::remove_file(dir.join(format!("{f}.old")));
             let _ = std::fs::remove_file(dir.join(format!("{f}.new")));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let _ = std::fs::remove_file(dir.join(".mapulse.new"));
+            let _ = std::fs::remove_dir_all(dir.join(".mapulse-update"));
         }
     }
 }
@@ -253,9 +266,24 @@ pub fn take_restart() -> bool {
     std::mem::take(&mut ST.lock().unwrap().restart)
 }
 
+/// Path to start after a swap. On Linux, `/proc/self/exe` gains a
+/// ` (deleted)` suffix once the new binary has been renamed over the inode
+/// this process is running.
+fn relaunch_exe() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    #[cfg(target_os = "linux")]
+    {
+        let s = exe.to_string_lossy();
+        if let Some(p) = s.strip_suffix(" (deleted)") {
+            return Ok(PathBuf::from(p));
+        }
+    }
+    Ok(exe)
+}
+
 /// Start the freshly installed exe; it waits for this process to exit.
 pub fn relaunch() -> bool {
-    let Ok(exe) = std::env::current_exe() else {
+    let Ok(exe) = relaunch_exe() else {
         return false;
     };
     let ok = std::process::Command::new(exe)
@@ -340,13 +368,15 @@ pub fn ui(ui: &mut egui::Ui) {
         let size: u64 = r.files.iter().map(|f| f.size).sum();
         ui.horizontal(|ui| {
             if st.confirm {
-                ui.label(
-                    RichText::new(format!(
+                let ask = if cfg!(windows) {
+                    format!(
                         "Download {:.1} MB, replace Mapulse and restart?",
                         size as f64 / 1_048_576.0
-                    ))
-                    .color(WARM),
-                );
+                    )
+                } else {
+                    "Download the Linux build, replace Mapulse and restart?".to_string()
+                };
+                ui.label(RichText::new(ask).color(WARM));
                 if ui
                     .add(
                         egui::Button::new(RichText::new("Yes").color(TEXT))
@@ -396,6 +426,15 @@ pub fn ui(ui: &mut egui::Ui) {
         .small()
         .color(DIM),
     );
+    #[cfg(target_os = "linux")]
+    ui.label(
+        RichText::new(
+            "A copy in a folder you own, such as ~/.local/bin, can update itself. \
+             A package-managed install is left alone.",
+        )
+        .small()
+        .color(DIM),
+    );
 }
 
 fn ago(s: u64) -> String {
@@ -408,16 +447,30 @@ fn ago(s: u64) -> String {
 }
 
 fn open_url(url: &str) {
-    if url.starts_with("https://") {
-        let _ = std::process::Command::new("explorer").arg(url).spawn();
+    if !url.starts_with("https://") {
+        return;
     }
+    #[cfg(windows)]
+    let _ = std::process::Command::new("explorer").arg(url).spawn();
+    #[cfg(target_os = "linux")]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
 
 // ------------------------------------------------------------------ workers
 
 fn start_check(st: &mut State, ctx: egui::Context, auto: bool) {
-    st.status = Status::Checking;
     st.confirm = false;
+    #[cfg(target_os = "linux")]
+    if let Err(e) = linux_install_gate() {
+        st.status = Status::Failed(e);
+        let s = saved(st);
+        s.last_check = now();
+        let s = s.clone();
+        store(&s);
+        ctx.request_repaint();
+        return;
+    }
+    st.status = Status::Checking;
     let s = saved(st);
     s.last_check = now();
     let s = s.clone();
@@ -477,7 +530,17 @@ fn exe_dir() -> Option<PathBuf> {
 }
 
 fn start_download(st: &mut State, ctx: egui::Context, r: Release) {
-    st.status = Status::Downloading(0, r.files.iter().map(|f| f.size).sum());
+    let total = {
+        #[cfg(windows)]
+        {
+            r.files.iter().map(|f| f.size).sum()
+        }
+        #[cfg(not(windows))]
+        {
+            0u64
+        }
+    };
+    st.status = Status::Downloading(0, total);
     std::thread::Builder::new()
         .name("mapulse-update".into())
         .spawn(move || {
@@ -496,9 +559,21 @@ fn start_download(st: &mut State, ctx: egui::Context, r: Release) {
         .ok();
 }
 
+fn install(r: &Release, ctx: &egui::Context) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        install_windows(r, ctx)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        install_linux(r, ctx)
+    }
+}
+
 /// Download every changed file to `<name>.new`, verify it, then swap all of
 /// them in (rolling back if a rename fails).
-fn install(r: &Release, ctx: &egui::Context) -> Result<(), String> {
+#[cfg(windows)]
+fn install_windows(r: &Release, ctx: &egui::Context) -> Result<(), String> {
     let dir = exe_dir().ok_or("Can't find Mapulse's folder")?;
     let probe = dir.join("mapulse.update-probe");
     std::fs::write(&probe, b"").map_err(|_| {
@@ -550,6 +625,7 @@ fn install(r: &Release, ctx: &egui::Context) -> Result<(), String> {
     swap(&staged)
 }
 
+#[cfg(windows)]
 fn swap(staged: &[(PathBuf, PathBuf)]) -> Result<(), String> {
     let mut done: Vec<&Path> = Vec::new();
     for (new, target) in staged {
@@ -572,6 +648,194 @@ fn swap(staged: &[(PathBuf, PathBuf)]) -> Result<(), String> {
         done.push(target);
     }
     Ok(())
+}
+
+/// After the user confirms: `SHA256SUMS` + the arch tarball, hash check,
+/// extract only the `mapulse` binary, then rename over the running exe.
+#[cfg(target_os = "linux")]
+fn install_linux(_r: &Release, ctx: &egui::Context) -> Result<(), String> {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+
+    linux_install_gate()?;
+    let arch = linux_tarball_arch(std::env::consts::ARCH)?;
+    let name = format!("mapulse-linux-{arch}.tar.gz");
+    let url = format!("{LINUX_DL}/{name}");
+    let member = format!("mapulse-linux-{arch}/mapulse");
+
+    let sums = http_get(SUMS_URL, MAX_MANIFEST, &mut |_, _| {})?;
+    let sums_text = String::from_utf8(sums).map_err(|_| "Bad SHA256SUMS".to_string())?;
+    let want = parse_sha256sums(&sums_text, &name)?;
+
+    let body = http_get(&url, MAX_FILE, &mut |d, t| {
+        ST.lock().unwrap().status = Status::Downloading(d, t);
+        ctx.request_repaint();
+    })?;
+    if body.len() > MAX_FILE {
+        return Err("Download is unexpectedly large".into());
+    }
+    if hex(&sha256(&body)) != want {
+        return Err("The Linux build failed its checksum; nothing was changed".into());
+    }
+
+    let exe = std::env::current_exe().map_err(|_| "Can't find Mapulse".to_string())?;
+    let resolved = std::fs::canonicalize(&exe).unwrap_or(exe);
+    let dir = resolved
+        .parent()
+        .ok_or("Can't find Mapulse's folder")?
+        .to_path_buf();
+
+    let tmpdir = dir.join(".mapulse-update");
+    let _ = std::fs::remove_dir_all(&tmpdir);
+    std::fs::create_dir(&tmpdir).map_err(|e| format!("Can't write a temp folder: {e}"))?;
+    let tar_path = tmpdir.join("pkg.tar.gz");
+    std::fs::write(&tar_path, &body).map_err(|e| format!("Can't save the download: {e}"))?;
+
+    let status = Command::new("tar")
+        .arg("-xzf")
+        .arg(&tar_path)
+        .arg("-C")
+        .arg(&tmpdir)
+        .arg("--")
+        .arg(&member)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .status();
+    match status {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let _ = std::fs::remove_dir_all(&tmpdir);
+            return Err(format!(
+                "tar is not installed: download from {RELEASES_PAGE}"
+            ));
+        }
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&tmpdir);
+            return Err(format!("Couldn't unpack the update ({e})"));
+        }
+        Ok(s) if !s.success() => {
+            let _ = std::fs::remove_dir_all(&tmpdir);
+            return Err("Couldn't unpack the update".into());
+        }
+        Ok(_) => {}
+    }
+
+    let extracted = tmpdir.join(&member);
+    let meta = std::fs::symlink_metadata(&extracted).map_err(|_| {
+        let _ = std::fs::remove_dir_all(&tmpdir);
+        "The archive did not contain Mapulse".to_string()
+    })?;
+    if !meta.is_file() {
+        let _ = std::fs::remove_dir_all(&tmpdir);
+        return Err("The archive did not contain Mapulse".into());
+    }
+    let mut bin = Vec::new();
+    std::fs::File::open(&extracted)
+        .and_then(|mut f| f.read_to_end(&mut bin))
+        .map_err(|_| {
+            let _ = std::fs::remove_dir_all(&tmpdir);
+            "Couldn't read the new Mapulse".to_string()
+        })?;
+
+    let newp = dir.join(".mapulse.new");
+    let write_new = (|| {
+        let mut f = std::fs::File::create(&newp)?;
+        f.write_all(&bin)?;
+        f.sync_all()?;
+        let mut perms = f.metadata()?.permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&newp, perms)?;
+        Ok::<(), std::io::Error>(())
+    })();
+    if let Err(e) = write_new {
+        let _ = std::fs::remove_file(&newp);
+        let _ = std::fs::remove_dir_all(&tmpdir);
+        return Err(format!("Can't write the new Mapulse: {e}"));
+    }
+    if let Err(e) = std::fs::rename(&newp, &resolved) {
+        let _ = std::fs::remove_file(&newp);
+        let _ = std::fs::remove_dir_all(&tmpdir);
+        return Err(format!(
+            "Couldn't replace Mapulse; nothing was changed ({e})"
+        ));
+    }
+    let _ = std::fs::remove_dir_all(&tmpdir);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn linux_install_gate() -> Result<(), String> {
+    let _ = linux_tarball_arch(std::env::consts::ARCH)?;
+    let exe = std::env::current_exe().map_err(|_| "Can't find Mapulse".to_string())?;
+    let resolved = std::fs::canonicalize(&exe).unwrap_or(exe);
+    if package_managed(&resolved) {
+        return Err(format!(
+            "This copy is installed by a package manager and will not be updated. See {RELEASES_PAGE}"
+        ));
+    }
+    if !exe_writable_by_user(&resolved) {
+        return Err(format!(
+            "Can't write to {}: download from {RELEASES_PAGE}",
+            resolved.display()
+        ));
+    }
+    let dir = resolved.parent().ok_or("Can't find Mapulse's folder")?;
+    if !dir_writable(dir) {
+        return Err(format!(
+            "Can't write to {}: download from {RELEASES_PAGE}",
+            dir.display()
+        ));
+    }
+    if !have_cmd("curl") {
+        return Err(format!(
+            "curl is not installed: download from {RELEASES_PAGE}"
+        ));
+    }
+    if !have_cmd("tar") {
+        return Err(format!(
+            "tar is not installed: download from {RELEASES_PAGE}"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn exe_writable_by_user(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let c = match std::ffi::CString::new(path.as_os_str().as_bytes()) {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
+}
+
+#[cfg(target_os = "linux")]
+fn dir_writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".mapulse-write-{}", std::process::id()));
+    match std::fs::write(&probe, b"ok") {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn have_cmd(name: &str) -> bool {
+    use std::process::{Command, Stdio};
+    match Command::new(name)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+    {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => false,
+        Ok(_) => true,
+    }
 }
 
 // ------------------------------------------------------------------ HTTPS (WinHTTP)
@@ -692,8 +956,69 @@ fn http_get(url: &str, max: usize, progress: &mut dyn FnMut(u64, u64)) -> Result
 }
 
 #[cfg(not(windows))]
-fn http_get(_: &str, _: usize, _: &mut dyn FnMut(u64, u64)) -> Result<Vec<u8>, String> {
-    Err("Updates are Windows-only".into())
+fn http_get(url: &str, max: usize, progress: &mut dyn FnMut(u64, u64)) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+
+    if !url.starts_with("https://") {
+        return Err("Only HTTPS is allowed".into());
+    }
+    let mut child = match Command::new("curl")
+        .arg("-fsSL")
+        .arg("--max-time")
+        .arg("30")
+        .arg("--max-filesize")
+        .arg(max.to_string())
+        .arg("--")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(format!(
+                "curl is not installed: download from {RELEASES_PAGE}"
+            ));
+        }
+        Err(_) => return Err("Update server not reachable".into()),
+        Ok(c) => c,
+    };
+    let mut stdout = child.stdout.take().ok_or("Update server not reachable")?;
+    let mut out = Vec::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut last = Instant::now();
+    loop {
+        let n = stdout
+            .read(&mut buf)
+            .map_err(|_| "Update server not reachable".to_string())?;
+        if n == 0 {
+            break;
+        }
+        out.extend_from_slice(&buf[..n]);
+        if out.len() > max {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Download is unexpectedly large".into());
+        }
+        if last.elapsed() > Duration::from_millis(150) {
+            last = Instant::now();
+            progress(out.len() as u64, 0);
+        }
+    }
+    drop(stdout);
+    let status = child
+        .wait()
+        .map_err(|_| "Update server not reachable".to_string())?;
+    if !status.success() {
+        return Err(if status.code() == Some(22) {
+            "No published release found".into()
+        } else {
+            "Update server not reachable".into()
+        });
+    }
+    progress(out.len() as u64, out.len() as u64);
+    Ok(out)
 }
 
 #[cfg(windows)]
@@ -710,8 +1035,91 @@ fn wait_for_exit(pid: u32, ms: u32) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn wait_for_exit(pid: u32, ms: u32) {
+    let path = format!("/proc/{pid}");
+    let deadline = Instant::now() + Duration::from_millis(ms as u64);
+    while Instant::now() < deadline {
+        if !Path::new(&path).exists() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn wait_for_exit(_: u32, _: u32) {}
+
+/// `x86_64` / `aarch64` only; anything else has no published Linux tarball.
+#[cfg(any(test, target_os = "linux"))]
+fn linux_tarball_arch(arch: &str) -> Result<&'static str, String> {
+    match arch {
+        "x86_64" => Ok("x86_64"),
+        "aarch64" => Ok("aarch64"),
+        _ => Err(format!(
+            "Updates are not published for this CPU. See {RELEASES_PAGE}"
+        )),
+    }
+}
+
+/// SHA256SUMS line: 64 hex, then two spaces or space-star, then a filename.
+/// `filename` is matched against the basename only. A hash that is not listed
+/// for that file is rejected.
+#[cfg(any(test, target_os = "linux"))]
+fn parse_sha256sums(text: &str, filename: &str) -> Result<String, String> {
+    let want = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
+    let mut found: Option<String> = None;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (hash, rest) = if let Some(r) = line.get(64..) {
+            (&line[..64], r)
+        } else {
+            continue;
+        };
+        if !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let name = if let Some(n) = rest.strip_prefix("  ") {
+            n
+        } else if let Some(n) = rest.strip_prefix(" *") {
+            n
+        } else {
+            continue;
+        };
+        let base = name
+            .trim()
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(name)
+            .trim();
+        if base != want {
+            continue;
+        }
+        let h = hash.to_ascii_lowercase();
+        match &found {
+            None => found = Some(h),
+            Some(prev) if *prev != h => {
+                return Err("SHA256SUMS lists two different hashes for this file".into());
+            }
+            Some(_) => {}
+        }
+    }
+    found.ok_or_else(|| "SHA256SUMS has no hash for this file".into())
+}
+
+/// `/usr`, `/bin`, `/lib`, `/opt`, `/nix` (and anything under them).
+/// `~/.local/bin` and other user-owned folders are not package-managed.
+#[cfg(any(test, target_os = "linux"))]
+fn package_managed(path: &Path) -> bool {
+    let s = path.to_string_lossy().replace('\\', "/");
+    let s = s.trim_end_matches('/');
+    ["/usr", "/bin", "/lib", "/opt", "/nix"]
+        .into_iter()
+        .any(|p| s == p || s.starts_with(&format!("{p}/")))
+}
 
 // ------------------------------------------------------------------ SHA-256
 
@@ -870,5 +1278,63 @@ size = 10
             .is_err()
         );
         assert!(parse_manifest("version = \"1.0\"").is_err());
+    }
+
+    #[test]
+    fn sha256sums_parse() {
+        let h = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        let h2 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let text = format!(
+            "{h}  mapulse.exe\n{h}  mapulse-linux-x86_64.tar.gz\n{h2} *mapulse-linux-aarch64.tar.gz\n"
+        );
+        assert_eq!(
+            parse_sha256sums(&text, "mapulse-linux-x86_64.tar.gz").unwrap(),
+            h
+        );
+        assert_eq!(
+            parse_sha256sums(&text, "mapulse-linux-aarch64.tar.gz").unwrap(),
+            h2
+        );
+        // basename only: a path on the sums line still matches the file name
+        let nested = format!("{h}  dist/mapulse-linux-x86_64.tar.gz\n");
+        assert_eq!(
+            parse_sha256sums(&nested, "mapulse-linux-x86_64.tar.gz").unwrap(),
+            h
+        );
+        assert!(parse_sha256sums(&text, "mapulse-linux-riscv64.tar.gz").is_err());
+        assert!(parse_sha256sums("not a sums file\n", "mapulse-linux-x86_64.tar.gz").is_err());
+        // do not trust a hash that is not listed for this file
+        let wrong = format!("{h}  other.tar.gz\n");
+        assert!(parse_sha256sums(&wrong, "mapulse-linux-x86_64.tar.gz").is_err());
+        let clash =
+            format!("{h}  mapulse-linux-x86_64.tar.gz\n{h2}  mapulse-linux-x86_64.tar.gz\n");
+        assert!(parse_sha256sums(&clash, "mapulse-linux-x86_64.tar.gz").is_err());
+        assert!(linux_tarball_arch("x86_64").is_ok());
+        assert!(linux_tarball_arch("aarch64").is_ok());
+        assert!(linux_tarball_arch("riscv64").is_err());
+    }
+
+    #[test]
+    fn package_managed_paths() {
+        let yes = [
+            "/usr/bin/mapulse",
+            "/usr",
+            "/bin/mapulse",
+            "/lib/mapulse",
+            "/opt/mapulse/bin/mapulse",
+            "/nix/store/abc-mapulse/bin/mapulse",
+        ];
+        let no = [
+            "/home/me/.local/bin/mapulse",
+            "/home/me/src/mapulse/target/release/mapulse",
+            "/usrlocal/bin/mapulse",
+            "/optfoo/mapulse",
+        ];
+        for p in yes {
+            assert!(package_managed(Path::new(p)), "{p}");
+        }
+        for p in no {
+            assert!(!package_managed(Path::new(p)), "{p}");
+        }
     }
 }

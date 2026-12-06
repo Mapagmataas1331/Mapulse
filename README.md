@@ -200,10 +200,18 @@ compositors or X11. Nothing to install: Wayland, X11, NVIDIA NVML and fonts are 
 
 ```sh
 tar xzf mapulse-linux-x86_64.tar.gz && cd mapulse-linux-x86_64
-./mapulse                         # the dashboard in a window
+./mapulse                         # dashboard window, tray, Settings and layout editor
+./mapulse --tray                  # start hidden in the tray
 ./mapulse --install-screensaver   # idle stats screen (a systemd user service)
 ./mapulse --sensors               # everything Mapulse found on this machine
 ```
+
+The window behaves as on Windows: close hides to the tray, Quit exits, and **while hidden Mapulse reads no sensors
+and draws nothing**. The tray is a StatusNotifierItem in the top bar (same menu as Windows: show/hide, Edit layout,
+Settings, presets, always on top, click-through, quit). It needs a StatusNotifier host; on GNOME that is the
+AppIndicator / KStatusNotifierItem extension. Without one the window still runs, with no tray icon.
+If Mapulse is in a folder you can write to, such as `~/.local/bin`, it can update itself from Settings → About; a
+package-managed install is left alone.
 
 Sensors are found, not configured: every hwmon chip (CPU, chipset, Apple SMC, NVMe, drivetemp, batteries…), thermal
 zones as a fallback, AMD GPUs (load, VRAM, power, clock), Intel GPU clocks, NVIDIA through NVML, disks, mounted

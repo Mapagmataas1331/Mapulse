@@ -383,7 +383,7 @@ impl MapulseApp {
                     if ui.button("Open folder").clicked()
                         && let Some(d) = path.parent()
                     {
-                        let _ = std::process::Command::new("explorer").arg(d).spawn();
+                        crate::win::open_dir(d);
                     }
                 });
                 if let Some(s) = &snap {

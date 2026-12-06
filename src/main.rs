@@ -1,11 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Mapulse — a tiny, efficient hardware monitor.
-// the layout editor, settings and presets live in the Windows app for now;
-// the Linux build uses the shared model without them
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod alerts;
-#[cfg(windows)]
 mod app;
 mod config;
 mod fans;
@@ -22,9 +19,7 @@ mod sensors;
 mod shell;
 mod theme;
 mod tiles;
-#[cfg(windows)]
 mod tray;
-#[cfg(windows)]
 mod update;
 mod ups;
 mod widgets;

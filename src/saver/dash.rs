@@ -1,6 +1,6 @@
 //! The tile dashboard without the editing UI: the same tiles, alert glow and
-//! OLED options as the Windows window, drawn from a fixed layout. Used by the
-//! Linux window and by the idle stats screen.
+//! OLED options as the main window, drawn from a fixed layout. Used by the
+//! idle stats screen (and `--preview`).
 
 use crate::alerts;
 use crate::config::Config;
@@ -177,7 +177,7 @@ impl Dash {
         } else {
             Color32::from_rgb(22, 22, 28)
         };
-        let border = Color32::from_white_alpha(if a.tile_border && !black { 16 } else { 0 });
+        let border = Color32::from_white_alpha(a.border_alpha(black));
         let al = self.cfg.alerts.clone();
         let time = ctx.input(|i| i.time) as f32;
         let radius = a.radius.clamp(0.0, 40.0) as u8;

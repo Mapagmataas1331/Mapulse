@@ -207,6 +207,10 @@ pub fn set_autostart(enable: bool) -> bool {
     }
 }
 
+pub fn open_dir(path: &std::path::Path) {
+    let _ = std::process::Command::new("explorer").arg(path).spawn();
+}
+
 /// True when the taskbar uses the light theme (then we use the black logo).
 pub fn taskbar_is_light() -> bool {
     reg_u64(

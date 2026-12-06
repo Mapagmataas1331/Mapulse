@@ -88,8 +88,8 @@ White-on-black, (semi-)transparent, made of tiles you can move and resize, with 
   paused, the tooltip says so).
 - **Monitor safety**: if the saved window position is no longer on any monitor (a screen was unplugged), Windows
   places the window instead of opening it off-screen.
-- **Window**: normal app window, or borderless (drag anywhere, resize from the edges), window/tile background opacity
-  from 0 (fully transparent) to 1, always-on-top, "pin to desktop" (stays below other windows), click-through lock,
+- **Window**: normal app window, or borderless (drag anywhere, resize from the edges), window and tile background opacity
+  from 0 (fully transparent) to 1, and a separate tile border opacity, always-on-top, "pin to desktop" (stays below other windows), click-through lock,
   optional taskbar entry, UI scale.
 - **Tray**: left-click toggles the window. The menu has Show/hide, Edit layout, Settings, Always on top, Click-through, and Quit.
   The close button hides to the tray (configurable). Optional *start hidden* and *start with Windows*.

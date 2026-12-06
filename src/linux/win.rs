@@ -3,6 +3,9 @@
 
 #![allow(dead_code)]
 
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 pub const WINDOW_TITLE: &str = "Mapulse";
 
 pub struct LocalTime {
@@ -113,4 +116,161 @@ pub fn prof(line: impl AsRef<str>) {
             private_bytes() as f64 / 1048576.0
         );
     }
+}
+
+// ---- window visibility (hide to tray) -------------------------------------
+
+static SHOWN: AtomicBool = AtomicBool::new(true);
+static WAKE: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
+
+pub fn init_shown(on: bool) {
+    SHOWN.store(on, Ordering::SeqCst);
+}
+
+pub fn set_wake(f: impl Fn() + Send + 'static) {
+    *WAKE.lock().unwrap() = Some(Box::new(f));
+}
+
+fn ping() {
+    if let Ok(g) = WAKE.lock()
+        && let Some(f) = g.as_ref()
+    {
+        f();
+    }
+}
+
+pub fn is_visible(_: isize) -> bool {
+    SHOWN.load(Ordering::SeqCst)
+}
+
+pub fn is_minimized(_: isize) -> bool {
+    false
+}
+
+pub fn is_shown(_: isize) -> bool {
+    SHOWN.load(Ordering::SeqCst)
+}
+
+pub fn show(_: isize) {
+    SHOWN.store(true, Ordering::SeqCst);
+    ping();
+}
+
+pub fn hide(_: isize) {
+    SHOWN.store(false, Ordering::SeqCst);
+    ping();
+}
+
+pub fn toggle(h: isize) {
+    if is_shown(h) {
+        hide(h);
+    } else {
+        show(h);
+    }
+}
+
+pub fn set_frameless(_: isize, _: bool) {}
+
+pub fn set_hotkey(_: isize, spec: &str) -> bool {
+    spec.trim().is_empty()
+}
+
+pub fn position_visible(_: f32, _: f32) -> bool {
+    true
+}
+
+pub fn bring_to_front(_: isize) {}
+
+pub fn open_dir(path: &std::path::Path) {
+    let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+}
+
+fn autostart_path() -> std::path::PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    std::path::PathBuf::from(home).join(".config/autostart/mapulse.desktop")
+}
+
+pub fn autostart_enabled() -> bool {
+    autostart_path().is_file()
+}
+
+/// Launcher for the applications menu and, when the desktop shows icons, the desktop.
+pub fn install_launcher() {
+    let Ok(home) = std::env::var("HOME") else {
+        return;
+    };
+    let home = std::path::PathBuf::from(home);
+    let exe = std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "mapulse".into());
+    let exec = if exe.chars().any(char::is_whitespace) {
+        format!("\"{exe}\"")
+    } else {
+        exe
+    };
+    let icon_dir = home.join(".local/share/icons/hicolor/256x256/apps");
+    let icon = icon_dir.join("mapulse.png");
+    if std::fs::create_dir_all(&icon_dir).is_ok() {
+        let _ = std::fs::write(&icon, include_bytes!("../../assets/mapulse-256.png"));
+    }
+    let text = format!(
+        "[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Mapulse
+GenericName=Hardware monitor
+Comment=Hardware monitor
+Exec={exec}
+Icon={}
+Terminal=false
+Categories=System;Monitor;
+StartupWMClass=mapulse
+",
+        icon.display()
+    );
+    let apps = home.join(".local/share/applications");
+    if std::fs::create_dir_all(&apps).is_ok() {
+        write_desktop(&apps.join("mapulse.desktop"), &text);
+    }
+    let desk = home.join("Desktop");
+    if desk.is_dir() {
+        write_desktop(&desk.join("Mapulse.desktop"), &text);
+    }
+}
+
+fn write_desktop(path: &std::path::Path, text: &str) {
+    if std::fs::write(path, text).is_ok() {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+pub fn set_autostart(on: bool) {
+    let p = autostart_path();
+    if !on {
+        let _ = std::fs::remove_file(&p);
+        return;
+    }
+    let exe = std::env::current_exe()
+        .map(|x| x.display().to_string())
+        .unwrap_or_else(|_| "mapulse".into());
+    let exec = if exe.chars().any(char::is_whitespace) {
+        format!("\"{exe}\" --tray")
+    } else {
+        format!("{exe} --tray")
+    };
+    let text = format!(
+        "[Desktop Entry]
+Type=Application
+Name=Mapulse
+Comment=Hardware monitor
+Exec={exec}
+Terminal=false
+X-GNOME-Autostart-enabled=true
+"
+    );
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(p, text);
 }

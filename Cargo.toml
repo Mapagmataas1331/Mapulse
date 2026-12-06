@@ -55,6 +55,9 @@ windows = { version = "0.62", features = [
 # (shared memory, no GPU driver in the process); all client libraries are
 # loaded at run time, so the binary has no link-time dependency on them
 [target.'cfg(target_os = "linux")'.dependencies]
+# input for the dashboard / Settings; no clipboard feature (that would pull
+# arboard's X11/Wayland stack). Layout copy/paste is gated in the UI.
+egui-winit = { version = "0.37", default-features = false }
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "x11"] }
 softbuffer = { version = "0.4", default-features = false, features = ["wayland", "wayland-dlopen", "x11", "x11-dlopen"] }
 libc = "0.2"

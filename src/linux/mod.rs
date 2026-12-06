@@ -7,6 +7,7 @@
 
 mod dbus;
 mod idle;
+pub mod tray;
 
 use crate::config::Config;
 use crate::layout::{Tile, TileKind};
@@ -15,7 +16,8 @@ use crate::saver::{self, Mode};
 const HELP: &str = "Mapulse - a tiny, efficient hardware monitor
 
 usage: mapulse [option]
-  (none)                 open the dashboard in a window
+  (none)                 open the dashboard (window + tray; hide does no work)
+  --tray, --hidden       start in the tray
   --screensaver          run in the background and show the stats full screen
                          when the session is idle (GNOME, KDE, wlroots, X11);
                          any input hides it
@@ -27,12 +29,15 @@ usage: mapulse [option]
                          FILE \"-\" = standard output)
   --sensors              list every sensor id (for tiles in the config)
   --version
-config: ~/.config/mapulse/config.toml ([saver] idle_s, tiles; [linux] services, smart)";
+config: ~/.config/mapulse/config.toml
+tray: a StatusNotifier host (GNOME: AppIndicator / KStatusNotifierItem extension)";
 
 pub fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    crate::update::startup();
+    let args: Vec<String> = crate::update::passthrough_args();
+    let tray_only = args.iter().any(|a| a == "--tray" || a == "--hidden");
     let mode = match args.first().map(String::as_str) {
-        None => Mode::Window,
+        None | Some("--tray") | Some("--hidden") => Mode::Window,
         Some("--screensaver") => Mode::Idle,
         Some("--preview") => Mode::Full,
         Some("--render") => return saver::render_cmd(&args[1..], load_config()),
@@ -48,7 +53,27 @@ pub fn main() {
             return;
         }
     };
-    let cfg = load_config();
+    let first_run = !crate::config::path().exists();
+    let mut cfg = load_config();
+    if let Some(l) = std::env::var("MAPULSE_LOOK")
+        .ok()
+        .and_then(|id| crate::looks::find(&id))
+    {
+        l.cfg.apply(&mut cfg);
+        cfg.look = l.id.into();
+        cfg.window.w = l.cfg.w;
+        cfg.window.h = l.cfg.h;
+    }
+    if let Some((w, h)) = std::env::var("MAPULSE_SIZE").ok().and_then(|v| {
+        v.split_once('x')
+            .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+    }) {
+        cfg.window.w = w;
+        cfg.window.h = h;
+    }
+    if std::env::var_os("MAPULSE_BORDERLESS").is_some() {
+        cfg.appearance.borderless = true;
+    }
     if mode == Mode::Idle && !cfg.saver.enabled {
         eprintln!("mapulse: the screensaver is off ([saver] enabled = false)");
         return;
@@ -57,7 +82,20 @@ pub fn main() {
         let ms = cfg.saver.idle_s.max(10) as u64 * 1000;
         Box::new(move |sink| idle::spawn(ms, sink)) as saver::IdleStarter
     });
-    saver::run(mode, cfg, idle);
+    let hidden = tray_only || (mode == Mode::Window && cfg.behavior.start_hidden);
+    crate::win::init_shown(mode != Mode::Window || !hidden);
+    if matches!(mode, Mode::Window | Mode::Idle) {
+        crate::win::install_launcher();
+    }
+    saver::run_ex(
+        mode,
+        cfg,
+        idle,
+        saver::WindowOpts {
+            hidden,
+            first_run: first_run && mode == Mode::Window,
+        },
+    );
 }
 
 /// The config, with a default built for this machine written on first run

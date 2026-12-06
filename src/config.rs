@@ -52,6 +52,8 @@ pub struct Appearance {
     pub bg_opacity: f32,
     /// tile background alpha 0..1
     pub tile_opacity: f32,
+    /// tile border alpha 0..1, independent of the tile background
+    pub border_opacity: f32,
     pub borderless: bool,
     pub level: Level,
     pub show_in_taskbar: bool,
@@ -75,6 +77,7 @@ impl Default for Appearance {
         Self {
             bg_opacity: 0.88,
             tile_opacity: 0.55,
+            border_opacity: 16.0 / 255.0,
             borderless: false,
             level: Level::Normal,
             show_in_taskbar: true,
@@ -88,6 +91,17 @@ impl Default for Appearance {
             grid_cols: 0,
             grid_rows: 0,
             fit_window: true,
+        }
+    }
+}
+
+impl Appearance {
+    /// White-border alpha. Off when borders are disabled or pure black is on.
+    pub fn border_alpha(&self, pure_black: bool) -> u8 {
+        if !self.tile_border || pure_black {
+            0
+        } else {
+            (self.border_opacity.clamp(0.0, 1.0) * 255.0).round() as u8
         }
     }
 }
@@ -399,6 +413,9 @@ pub struct Config {
     pub thresholds: Thresholds,
     pub sources: Sources,
     pub fans: Fans,
+    /// custom labels for temperature sensors, keyed by sensor id
+    #[serde(default, rename = "temp_name")]
+    pub temp_names: Vec<TempName>,
     pub oled: Oled,
     pub alerts: Alerts,
     pub tiles: Vec<Tile>,
@@ -517,6 +534,7 @@ impl Default for Config {
             thresholds: Thresholds::default(),
             sources: Sources::default(),
             fans: Fans::default(),
+            temp_names: Vec::new(),
             oled: Oled::default(),
             alerts: Alerts::default(),
             tiles: crate::layout::default_tiles(),
@@ -531,7 +549,27 @@ impl Default for Config {
     }
 }
 
+/// A display name for one temperature sensor. An empty name keeps the
+/// sensor's own name.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[serde(default)]
+pub struct TempName {
+    pub id: String,
+    pub name: String,
+}
+
 impl Config {
+    /// Name to show for a temperature. Falls back to the sensor's own name.
+    pub fn temp_label(&self, id: &str, fallback: &str) -> String {
+        self.temp_names
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.name.trim())
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| fallback.to_string())
+    }
+
     /// Defaults with the grid sized to the default layout.
     pub fn fresh() -> Self {
         let mut c = Self::default();
@@ -608,10 +646,13 @@ impl Config {
         let a = &mut self.appearance;
         a.bg_opacity = a.bg_opacity.clamp(0.0, 1.0);
         a.tile_opacity = a.tile_opacity.clamp(0.0, 1.0);
+        a.border_opacity = a.border_opacity.clamp(0.0, 1.0);
         a.ui_scale = a.ui_scale.clamp(0.6, 2.5);
         a.grid = a.grid.clamp(8.0, 64.0);
         a.gap = a.gap.clamp(0.0, 24.0);
         self.fans.prune();
+        self.temp_names
+            .retain(|t| !t.id.is_empty() && !t.name.trim().is_empty());
         let o = &mut self.oled;
         o.shift_px = o.shift_px.clamp(1.0, 12.0);
         o.shift_every_s = o.shift_every_s.clamp(5, 3600);

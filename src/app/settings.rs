@@ -5,11 +5,15 @@ mod ups;
 pub use ups::UpsUi;
 
 use super::MapulseApp;
-use crate::config::{Config, FanIcon, FanRole, Level, LhmMode, Preset};
+#[cfg(windows)]
+use crate::config::LhmMode;
+use crate::config::{Config, FanIcon, FanRole, Level, Preset};
 use crate::fans;
 use crate::layout::{self, TileKind};
 use crate::looks::{self, LookCfg};
-use crate::sensors::{Kind, SourceState, lhm};
+#[cfg(windows)]
+use crate::sensors::lhm;
+use crate::sensors::{Kind, SourceState};
 use crate::theme::{self, *};
 use crate::widgets;
 use egui::{
@@ -86,7 +90,7 @@ impl Page {
                 "grid columns rows tiles edit reset saved layout copy paste clipboard share export import"
             }
             Page::Sensors => {
-                "hwinfo nvml nvidia gpu counters driver pawnio service setup repair sources all sensors min max filter"
+                "hwinfo nvml nvidia gpu counters driver pawnio service setup repair sources all sensors min max filter temperature name rename"
             }
             Page::Fans => "fan pump radiator rpm role icon rename hide cpu fan aio",
             Page::Ups => {
@@ -401,11 +405,11 @@ fn look_preview(p: &Painter, r: Rect, l: &LookCfg) {
         );
         if l.alerts.enabled && i == 0 {
             p.rect_stroke(tr, 4.0, Stroke::new(1.5, HOT), StrokeKind::Inside);
-        } else if a.tile_border && !black {
+        } else if a.border_alpha(black) > 0 {
             p.rect_stroke(
                 tr,
                 4.0,
-                Stroke::new(1.0, Color32::from_white_alpha(22)),
+                Stroke::new(1.0, Color32::from_white_alpha(a.border_alpha(black))),
                 StrokeKind::Inside,
             );
         }
@@ -1016,6 +1020,7 @@ impl MapulseApp {
                 "Click-through",
                 "Mouse clicks go to the windows below. Turn off from the tray menu.",
             );
+            #[cfg(windows)]
             toggle(
                 ui,
                 &mut a.show_in_taskbar,
@@ -1035,6 +1040,15 @@ impl MapulseApp {
             );
             toggle(ui, &mut a.tile_titles, "Titles", "");
             toggle(ui, &mut a.tile_border, "Borders", "");
+            slider(
+                ui,
+                "Border opacity",
+                &mut a.border_opacity,
+                0.0..=1.0,
+                D.appearance.border_opacity,
+                0.0,
+                "",
+            );
             slider(
                 ui,
                 "Corner radius",
@@ -1241,25 +1255,45 @@ impl MapulseApp {
                     .on_hover_text("Copy the tiles as text to the clipboard")
                     .clicked()
                 {
-                    ui.ctx()
-                        .copy_text(Preset::of("Mapulse layout", &self.cfg).to_text());
-                    self.layout_msg = Some((true, "Layout copied to the clipboard.".into()));
+                    #[cfg(windows)]
+                    {
+                        ui.ctx()
+                            .copy_text(Preset::of("Mapulse layout", &self.cfg).to_text());
+                        self.layout_msg = Some((true, "Layout copied to the clipboard.".into()));
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        self.layout_msg = Some((
+                            false,
+                            "On Linux, copy a layout from config.toml for now.".into(),
+                        ));
+                    }
                 }
                 if ui
                     .button("Paste layout")
                     .on_hover_text("Use a layout copied from Mapulse (Ctrl+Z undoes)")
                     .clicked()
                 {
-                    let text = arboard::Clipboard::new().and_then(|mut c| c.get_text());
-                    match text.ok().as_deref().and_then(Preset::from_text) {
-                        Some(p) => {
-                            apply = Some(p);
-                            self.layout_msg = Some((true, "Layout pasted.".into()));
+                    #[cfg(windows)]
+                    {
+                        let text = arboard::Clipboard::new().and_then(|mut c| c.get_text());
+                        match text.ok().as_deref().and_then(Preset::from_text) {
+                            Some(p) => {
+                                apply = Some(p);
+                                self.layout_msg = Some((true, "Layout pasted.".into()));
+                            }
+                            None => {
+                                self.layout_msg =
+                                    Some((false, "The clipboard holds no Mapulse layout.".into()))
+                            }
                         }
-                        None => {
-                            self.layout_msg =
-                                Some((false, "The clipboard holds no Mapulse layout.".into()))
-                        }
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        self.layout_msg = Some((
+                            false,
+                            "On Linux, paste a layout into config.toml for now.".into(),
+                        ));
                     }
                 }
             });
@@ -1289,68 +1323,79 @@ impl MapulseApp {
     fn page_sensors(&mut self, ui: &mut Ui) {
         group(ui, "Sources", |ui| {
             let s = &mut self.cfg.sources;
-            toggle(
-                ui,
-                &mut s.hwinfo,
-                "HWiNFO shared memory",
-                "Used automatically when HWiNFO runs with shared memory on: cheapest, most sensors.",
-            );
-            toggle(ui, &mut s.nvml, "NVIDIA GPU (NVML)", "");
-            toggle(
-                ui,
-                &mut s.gpu_counters,
-                "Generic GPU usage",
-                "Windows counters, for AMD and Intel GPUs.",
-            );
-            let mut drv = s.lhm == LhmMode::Auto;
-            if toggle(
-                ui,
-                &mut drv,
-                "Driver sensors",
-                "CPU and board temperatures, fans, voltages (PawnIO + Mapulse Sensor Service).",
-            ) {
-                s.lhm = if drv { LhmMode::Auto } else { LhmMode::Off };
-            }
-            let installed = lhm::service_status().is_some();
-            let store_needs = self.sampler.store().setup_needed;
-            ui.horizontal_wrapped(|ui| {
-                let busy = self.setup_job.is_some();
-                let label = if installed { "Repair / update sensor service" } else { "Set up sensors (one admin prompt)" };
-                if ui.add_enabled(!busy, egui::Button::new(label)).on_hover_text(
-                    "Installs the PawnIO driver (official signed installer, downloaded from its GitHub release and verified) if it is missing, \
-                     and the small Mapulse Sensor Service. After that Mapulse reads CPU/board sensors without any prompt.").clicked() {
-                    self.start_setup(false, ui.ctx());
-                }
-                if installed
-                    && confirm_button(
-                        ui,
-                        &mut self.confirm,
-                        "remove_service",
-                        "Remove sensor service",
-                        "Remove it? CPU and board sensors stop until set up again (admin prompt).",
-                        !busy,
-                    )
-                {
-                    self.start_setup(true, ui.ctx());
-                }
-                if ui
-                    .button("Reconnect")
-                    .on_hover_text("Reconnect to the sensor service (after it was restarted or updated)")
-                    .clicked()
-                {
-                    self.lhm_generation += 1;
-                }
-            });
-            if let Some(why) = store_needs {
-                ui.label(RichText::new(format!("Needed: {why}.")).small().color(WARM));
-            }
-            if let Some((ok, m)) = &self.setup_msg {
-                ui.label(
-                    RichText::new(m)
-                        .small()
-                        .color(if *ok { GOOD } else { CRIT }),
+            #[cfg(windows)]
+            {
+                toggle(
+                    ui,
+                    &mut s.hwinfo,
+                    "HWiNFO shared memory",
+                    "Used automatically when HWiNFO runs with shared memory on: cheapest, most sensors.",
                 );
             }
+            toggle(ui, &mut s.nvml, "NVIDIA GPU (NVML)", "");
+            #[cfg(windows)]
+            {
+                toggle(
+                    ui,
+                    &mut s.gpu_counters,
+                    "Generic GPU usage",
+                    "Windows counters, for AMD and Intel GPUs.",
+                );
+                let mut drv = s.lhm == LhmMode::Auto;
+                if toggle(
+                    ui,
+                    &mut drv,
+                    "Driver sensors",
+                    "CPU and board temperatures, fans, voltages (PawnIO + Mapulse Sensor Service).",
+                ) {
+                    s.lhm = if drv { LhmMode::Auto } else { LhmMode::Off };
+                }
+                let installed = lhm::service_status().is_some();
+                let store_needs = self.sampler.store().setup_needed;
+                ui.horizontal_wrapped(|ui| {
+                    let busy = self.setup_job.is_some();
+                    let label = if installed { "Repair / update sensor service" } else { "Set up sensors (one admin prompt)" };
+                    if ui.add_enabled(!busy, egui::Button::new(label)).on_hover_text(
+                        "Installs the PawnIO driver (official signed installer, downloaded from its GitHub release and verified) if it is missing, \
+                         and the small Mapulse Sensor Service. After that Mapulse reads CPU/board sensors without any prompt.").clicked() {
+                        self.start_setup(false, ui.ctx());
+                    }
+                    if installed
+                        && confirm_button(
+                            ui,
+                            &mut self.confirm,
+                            "remove_service",
+                            "Remove sensor service",
+                            "Remove it? CPU and board sensors stop until set up again (admin prompt).",
+                            !busy,
+                        )
+                    {
+                        self.start_setup(true, ui.ctx());
+                    }
+                    if ui
+                        .button("Reconnect")
+                        .on_hover_text("Reconnect to the sensor service (after it was restarted or updated)")
+                        .clicked()
+                    {
+                        self.lhm_generation += 1;
+                    }
+                });
+                if let Some(why) = store_needs {
+                    ui.label(RichText::new(format!("Needed: {why}.")).small().color(WARM));
+                }
+                if let Some((ok, m)) = &self.setup_msg {
+                    ui.label(
+                        RichText::new(m)
+                            .small()
+                            .color(if *ok { GOOD } else { CRIT }),
+                    );
+                }
+            }
+            #[cfg(not(windows))]
+            note(
+                ui,
+                "Readings come from hwmon, thermal zones, GPUs, disks, network and services on this machine.",
+            );
             ui.add_space(4.0);
             let store = self.sampler.store();
             for x in &store.sources {
@@ -1717,7 +1762,6 @@ impl MapulseApp {
     }
 
     fn page_behavior(&mut self, ui: &mut Ui) {
-        let hotkey_ok = self.hotkey_ok;
         let b = &mut self.cfg.behavior;
         group(ui, "Updates", |ui| {
             slider(
@@ -1773,12 +1817,32 @@ impl MapulseApp {
                 "Removed tiles can always be restored with Undo (Ctrl+Z).",
             );
             let mut auto = self.autostart;
-            if toggle(ui, &mut auto, "Start with Windows", "") {
+            if toggle(
+                ui,
+                &mut auto,
+                if cfg!(windows) {
+                    "Start with Windows"
+                } else {
+                    "Start with the session"
+                },
+                "",
+            ) {
                 crate::win::set_autostart(auto);
                 self.autostart = crate::win::autostart_enabled();
             }
         });
         let sv = &mut self.cfg.saver;
+        #[cfg(not(windows))]
+        {
+            let _ = sv;
+            group(ui, "Screensaver", |ui| {
+                note(
+                    ui,
+                    "Idle stats screen: mapulse --install-screensaver. Hidden, it reads no sensors.",
+                );
+            });
+        }
+        #[cfg(windows)]
         group(ui, "Screensaver", |ui| {
             let mut on = crate::scr::installed_cached();
             if toggle(
@@ -1824,9 +1888,14 @@ impl MapulseApp {
             });
             note(
                 ui,
-                "Works from anywhere, e.g. Ctrl+Alt+M or Win+Shift+F9. Empty = off.",
+                if cfg!(windows) {
+                    "Works from anywhere, e.g. Ctrl+Alt+M or Win+Shift+F9. Empty = off."
+                } else {
+                    "Global hotkeys are not on Linux yet. Empty = off."
+                },
             );
-            if !hotkey_ok && !b.hotkey.trim().is_empty() {
+            #[cfg(windows)]
+            if !self.hotkey_ok && !b.hotkey.trim().is_empty() {
                 ui.label(
                     RichText::new("Not active: not a valid combination, or another app uses it.")
                         .small()
@@ -1843,12 +1912,10 @@ impl MapulseApp {
             ui.horizontal(|ui| {
                 if ui
                     .button("Open config folder")
-                    .on_hover_text("Open the folder with config.toml in Explorer")
+                    .on_hover_text("Open the folder with config.toml")
                     .clicked()
                 {
-                    let _ = std::process::Command::new("explorer")
-                        .arg(crate::config::dir())
-                        .spawn();
+                    crate::win::open_dir(&crate::config::dir());
                 }
                 if ui.button("Show the welcome screen").clicked() {
                     self.welcome = true;

@@ -7,6 +7,7 @@ mod settings;
 use crate::alerts;
 use crate::config::{Config, Level, LhmMode};
 use crate::layout::{self, ALL_KINDS, SensorStyle, Tile, TileKind};
+#[cfg(windows)]
 use crate::sensors::lhm::{self, SetupError};
 use crate::sensors::{Kind, Role, Sampler, SourceOpts};
 use crate::theme::{self, *};
@@ -59,7 +60,7 @@ struct Applied {
 }
 
 pub struct MapulseApp {
-    cfg: Config,
+    pub(crate) cfg: Config,
     saved: Config,
     dirty_at: Option<Instant>,
     sampler: Sampler,
@@ -85,6 +86,7 @@ pub struct MapulseApp {
     snapshot_now: Option<String>,
     dump: Option<String>,
     /// one-time sensor setup (UAC) running on a worker thread
+    #[cfg(windows)]
     setup_job: Option<std::sync::mpsc::Receiver<Result<String, SetupError>>>,
     setup_tried: bool,
     setup_msg: Option<(bool, String)>,
@@ -214,6 +216,7 @@ impl MapulseApp {
             snapshot: std::env::var("MAPULSE_SNAPSHOT").ok(),
             snapshot_now: None,
             dump: std::env::var("MAPULSE_DUMP").ok(),
+            #[cfg(windows)]
             setup_job: None,
             // MAPULSE_NO_SETUP=1: never prompt automatically (testing)
             setup_tried: std::env::var_os("MAPULSE_NO_SETUP").is_some(),
@@ -255,6 +258,7 @@ impl MapulseApp {
     }
 
     /// Start the one-time elevated setup (PawnIO driver + sensor service).
+    #[cfg(windows)]
     fn start_setup(&mut self, uninstall: bool, ctx: &egui::Context) {
         if self.setup_job.is_some() {
             return;
@@ -278,6 +282,7 @@ impl MapulseApp {
         self.setup_job = Some(rx);
     }
 
+    #[cfg(windows)]
     fn poll_setup(&mut self, ctx: &egui::Context) {
         if let Some(rx) = &self.setup_job {
             if let Ok(r) = rx.try_recv() {
@@ -333,12 +338,12 @@ impl MapulseApp {
                 }
                 Action::ToggleEdit => self.edit = !self.edit,
                 Action::OnTopToggled => {
-                    let on = self.tray.as_ref().is_some_and(|t| t.ontop.is_checked());
+                    let on = self.tray.as_ref().is_some_and(|t| t.ontop_checked());
                     self.cfg.appearance.level = if on { Level::OnTop } else { Level::Normal };
                 }
                 Action::ClickThroughToggled => {
                     self.cfg.appearance.click_through =
-                        self.tray.as_ref().is_some_and(|t| t.click.is_checked());
+                        self.tray.as_ref().is_some_and(|t| t.click_checked());
                 }
                 Action::Quit => self.quit(),
                 Action::Look(i) => self.apply_look(ctx, i),
@@ -355,10 +360,13 @@ impl MapulseApp {
 
     fn sync_window(&mut self, ctx: &egui::Context) {
         let a = &self.cfg.appearance;
+        // Layout editing needs clicks on the tiles. The saved setting stays;
+        // only the window stops passing clicks through until edit mode ends.
+        let editing = self.edit || self.editing_tile.is_some();
         let want = Applied {
             borderless: a.borderless,
             level: a.level,
-            click_through: a.click_through,
+            click_through: a.click_through && !editing,
             scale: a.ui_scale,
         };
         if want == self.applied {
@@ -373,16 +381,37 @@ impl MapulseApp {
         if want.level != self.applied.level {
             ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level(want.level)));
             if let Some(t) = &self.tray {
-                t.ontop.set_checked(want.level == Level::OnTop);
+                t.set_ontop_checked(want.level == Level::OnTop);
             }
         }
         if want.click_through != self.applied.click_through {
             ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(want.click_through));
-            if let Some(t) = &self.tray {
-                t.click.set_checked(want.click_through);
+            if !editing
+                && let Some(t) = &self.tray
+            {
+                t.set_click_checked(a.click_through);
             }
         }
         self.applied = want;
+    }
+
+    /// The window's renderer is new, so the logo texture has to be uploaded again.
+    #[cfg(target_os = "linux")]
+    pub fn reload_logo(&mut self, ctx: &egui::Context) {
+        static WHITE: &[u8] = include_bytes!("../assets/logo_white_64.rgba");
+        let img = egui::ColorImage::from_rgba_unmultiplied([64, 64], WHITE);
+        self.logo = Some(ctx.load_texture("logo", img, egui::TextureOptions::LINEAR));
+    }
+
+    /// The native window was created again (first show, or after hide-to-tray).
+    /// Decorations and window level are set on the new window; click-through
+    /// is not, so the next `sync_window` must send it.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn note_window_rebuilt(&mut self) {
+        let pass = self.cfg.appearance.click_through
+            && !self.edit
+            && self.editing_tile.is_none();
+        self.applied.click_through = !pass;
     }
 
     fn track_geometry(&mut self, ctx: &egui::Context) {
@@ -642,6 +671,7 @@ impl MapulseApp {
         }
         self.sampler
             .set_interval(Duration::from_millis(self.cfg.behavior.refresh_ms as u64));
+        #[cfg(windows)]
         self.poll_setup(ctx);
         self.sampler
             .set_opts(opts_of(&self.cfg, self.lhm_generation));
@@ -825,7 +855,7 @@ impl MapulseApp {
         } else {
             Color32::from_rgb(22, 22, 28)
         };
-        let border = Color32::from_white_alpha(if a.tile_border && !black { 16 } else { 0 });
+        let border = Color32::from_white_alpha(a.border_alpha(black));
         let al = self.cfg.alerts.clone();
         let time = ctx.input(|i| i.time) as f32;
         let mut reset_minmax = false;
@@ -1317,6 +1347,11 @@ impl MapulseApp {
         let mut open_fans = false;
         let store = self.sampler.store();
         let view_cfg = self.cfg.clone();
+        let mut name_draft: Vec<(String, String)> = view_cfg
+            .temp_names
+            .iter()
+            .map(|n| (n.id.clone(), n.name.clone()))
+            .collect();
         let t = &mut self.cfg.tiles[idx];
         egui::Window::new("Tile")
             .id(Id::unique("tile_editor"))
@@ -1382,53 +1417,60 @@ impl MapulseApp {
                 );
                 if picks {
                     ui.separator();
-                    let single = t.kind == TileKind::Sensor;
-                    ui.label(match t.kind {
-                        TileKind::Sensor => "Sensor",
-                        TileKind::List => "Sensors to show",
-                        _ => "Only show these (none = all)",
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("Filter");
-                        ui.text_edit_singleline(&mut self.filter);
-                    });
-                    let f = self.filter.to_lowercase();
-                    egui::ScrollArea::vertical()
-                        .max_height(300.0)
-                        .show(ui, |ui| {
-                            for s in store.fresh() {
-                                let kind_ok = match t.kind {
-                                    TileKind::Temps => s.kind == Kind::Temperature,
-                                    TileKind::Fans => matches!(s.kind, Kind::Fan | Kind::Control),
-                                    _ => true,
-                                };
-                                if !kind_ok {
-                                    continue;
-                                }
-                                if !f.is_empty()
-                                    && !s.name.to_lowercase().contains(&f)
-                                    && !s.group.to_lowercase().contains(&f)
-                                {
-                                    continue;
-                                }
-                                let mut on = t.sensors.iter().any(|x| x == &s.id);
-                                let label = format!(
-                                    "{} · {}  ({})",
-                                    s.group,
-                                    s.name,
-                                    fmt_value(&view_cfg, s)
-                                );
-                                if ui.checkbox(&mut on, label).changed() {
-                                    if single {
-                                        t.sensors = if on { vec![s.id.clone()] } else { vec![] };
-                                    } else if on {
-                                        t.sensors.push(s.id.clone());
-                                    } else {
-                                        t.sensors.retain(|x| x != &s.id);
+                    if t.kind == TileKind::Temps {
+                        let rows = temp_rows(&store, &view_cfg);
+                        edit_temp_rows(ui, &mut self.filter, &mut name_draft, t, &rows);
+                    } else {
+                        let single = t.kind == TileKind::Sensor;
+                        ui.label(match t.kind {
+                            TileKind::Sensor => "Sensor",
+                            TileKind::List => "Sensors to show",
+                            _ => "Only show these (none = all)",
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Filter");
+                            ui.text_edit_singleline(&mut self.filter);
+                        });
+                        let f = self.filter.to_lowercase();
+                        egui::ScrollArea::vertical()
+                            .max_height(300.0)
+                            .show(ui, |ui| {
+                                for s in store.fresh() {
+                                    let kind_ok = match t.kind {
+                                        TileKind::Fans => {
+                                            matches!(s.kind, Kind::Fan | Kind::Control)
+                                        }
+                                        _ => true,
+                                    };
+                                    if !kind_ok {
+                                        continue;
+                                    }
+                                    if !f.is_empty()
+                                        && !s.name.to_lowercase().contains(&f)
+                                        && !s.group.to_lowercase().contains(&f)
+                                    {
+                                        continue;
+                                    }
+                                    let mut on = t.sensors.iter().any(|x| x == &s.id);
+                                    let label = format!(
+                                        "{} · {}  ({})",
+                                        s.group,
+                                        s.name,
+                                        fmt_value(&view_cfg, s)
+                                    );
+                                    if ui.checkbox(&mut on, label).changed() {
+                                        if single {
+                                            t.sensors =
+                                                if on { vec![s.id.clone()] } else { vec![] };
+                                        } else if on {
+                                            t.sensors.push(s.id.clone());
+                                        } else {
+                                            t.sensors.retain(|x| x != &s.id);
+                                        }
                                     }
                                 }
-                            }
-                        });
+                            });
+                    }
                 }
                 if t.kind == TileKind::Fans && ui.button("Fan names, roles & pumps…").clicked() {
                     open_fans = true;
@@ -1452,6 +1494,7 @@ impl MapulseApp {
                 });
             });
         drop(store);
+        commit_temp_draft(&mut self.cfg, name_draft);
         if open_fans {
             self.open_fans = true;
             self.settings_open = true;
@@ -1467,5 +1510,248 @@ impl MapulseApp {
         if !open {
             self.editing_tile = None;
         }
+    }
+}
+
+struct TempPick {
+    id: String,
+    group: String,
+    name: String,
+    value: String,
+}
+
+/// Temperatures the tile would list on its own: same skips and the same
+/// key-role-first order as `tiles::temps` when nothing is picked.
+fn temp_rows(store: &crate::sensors::Store, cfg: &Config) -> Vec<TempPick> {
+    let key: Vec<String> = [Role::CpuTemp, Role::GpuTemp, Role::GpuHotspot, Role::MbTemp]
+        .into_iter()
+        .filter_map(|r| store.role(r).map(|s| s.id.clone()))
+        .collect();
+    let mut v: Vec<TempPick> = store
+        .fresh()
+        .filter(|s| {
+            s.kind == Kind::Temperature
+                && s.target > -50.0
+                && s.target < 150.0
+                && s.target != 0.0
+                && !s.name.contains("Distance to TjMax")
+        })
+        .map(|s| TempPick {
+            id: s.id.clone(),
+            group: s.group.clone(),
+            name: s.name.clone(),
+            value: fmt_value(cfg, s),
+        })
+        .collect();
+    v.sort_by_key(|p| key.iter().position(|k| k == &p.id).unwrap_or(usize::MAX));
+    v
+}
+
+fn commit_temp_draft(cfg: &mut Config, draft: Vec<(String, String)>) {
+    let next: Vec<crate::config::TempName> = draft
+        .into_iter()
+        .filter_map(|(id, name)| {
+            let name = name.trim().to_string();
+            (!id.is_empty() && !name.is_empty()).then_some(crate::config::TempName { id, name })
+        })
+        .collect();
+    if cfg.temp_names != next {
+        cfg.temp_names = next;
+    }
+}
+
+fn draft_name(draft: &[(String, String)], id: &str) -> String {
+    draft
+        .iter()
+        .find(|(i, _)| i == id)
+        .map(|(_, n)| n.clone())
+        .unwrap_or_default()
+}
+
+fn set_draft(draft: &mut Vec<(String, String)>, id: &str, name: String) {
+    if let Some((_, n)) = draft.iter_mut().find(|(i, _)| i == id) {
+        *n = name;
+    } else {
+        draft.push((id.to_owned(), name));
+    }
+}
+
+fn move_sensor(ids: &mut Vec<String>, from: &str, to: &str) {
+    if from == to {
+        return;
+    }
+    let Some(i) = ids.iter().position(|x| x == from) else {
+        return;
+    };
+    let id = ids.remove(i);
+    let j = ids.iter().position(|x| x == to).unwrap_or(ids.len());
+    ids.insert(j, id);
+}
+
+/// Checked temperatures, in tile order, with a name and a way to reorder.
+/// Unchecked ones stay below. An empty name keeps the sensor's own name.
+/// Names are shared by every temperature tile; the order is this tile only.
+fn edit_temp_rows(
+    ui: &mut egui::Ui,
+    filter: &mut String,
+    names: &mut Vec<(String, String)>,
+    t: &mut crate::layout::Tile,
+    picks: &[TempPick],
+) {
+    ui.label("Only these, in this order (none = all)");
+    ui.horizontal(|ui| {
+        ui.label("Filter");
+        ui.add(
+            egui::TextEdit::singleline(filter)
+                .desired_width(160.0)
+                .hint_text("name"),
+        );
+    });
+    let f = filter.to_lowercase();
+    let can_move = f.is_empty();
+    ui.label(
+        egui::RichText::new(if can_move {
+            "Drag the handle, or use Up and Down. An empty name keeps the sensor name."
+        } else {
+            "Clear the filter to reorder. An empty name keeps the sensor name."
+        })
+        .small()
+        .color(DIM),
+    );
+    let tile_id = t.id;
+    let mut shift: Option<(usize, isize)> = None;
+    let mut dropped_on: Option<(String, String)> = None;
+    let zone = egui::Frame::NONE
+        .inner_margin(egui::Margin::symmetric(4, 1))
+        .fill(Color32::from_white_alpha(1));
+
+    egui::ScrollArea::vertical()
+        .max_height(300.0)
+        .show(ui, |ui| {
+            if t.sensors.is_empty() {
+                ui.label("Every temperature, key ones first.");
+                if ui.button("Arrange by hand").clicked() {
+                    t.sensors = picks.iter().map(|p| p.id.clone()).collect();
+                }
+            }
+            let order: Vec<String> = t.sensors.clone();
+            if !order.is_empty() {
+                ui.label(egui::RichText::new("Shown").small().color(DIM));
+            }
+            for (i, id) in order.iter().enumerate() {
+                let pick = picks.iter().find(|p| &p.id == id);
+                let auto = pick.map(|p| p.name.as_str()).unwrap_or("not present");
+                let group = pick.map(|p| p.group.as_str()).unwrap_or("");
+                let value = pick.map(|p| p.value.as_str()).unwrap_or("");
+                let hint = if group.is_empty() {
+                    auto.to_string()
+                } else {
+                    format!("{group} · {auto}")
+                };
+                if !f.is_empty() {
+                    let custom = draft_name(names, id);
+                    let blob = format!("{hint} {custom}").to_lowercase();
+                    if !blob.contains(&f) {
+                        continue;
+                    }
+                }
+                let row_id = id.clone();
+                let (_inner, dropped) = ui.dnd_drop_zone::<String, _>(zone, |ui| {
+                    ui.horizontal(|ui| {
+                        if can_move {
+                            ui.dnd_drag_source(
+                                Id::unique(("temp-order", tile_id, row_id.as_str())),
+                                row_id.clone(),
+                                |ui| {
+                                    ui.label(egui::RichText::new("drag").small().color(DIM))
+                                        .on_hover_text("Drag to reorder");
+                                },
+                            );
+                            if ui
+                                .add_enabled(i > 0, egui::Button::new("Up").small())
+                                .clicked()
+                            {
+                                shift = Some((i, -1));
+                            }
+                            if ui
+                                .add_enabled(i + 1 < order.len(), egui::Button::new("Down").small())
+                                .clicked()
+                            {
+                                shift = Some((i, 1));
+                            }
+                        }
+                        let mut on = true;
+                        if ui.checkbox(&mut on, "").changed() && !on {
+                            t.sensors.retain(|x| x != &row_id);
+                        }
+                        let mut name = draft_name(names, &row_id);
+                        let w = (ui.available_width() - 56.0).max(80.0);
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(&mut name)
+                                    .id(Id::unique(("temp-name", tile_id, row_id.as_str())))
+                                    .hint_text(&hint)
+                                    .desired_width(w),
+                            )
+                            .on_hover_text(&hint)
+                            .changed()
+                        {
+                            set_draft(names, &row_id, name);
+                        }
+                        ui.label(value);
+                    });
+                });
+                if let Some(src) = dropped {
+                    dropped_on = Some(((*src).clone(), row_id));
+                }
+            }
+            let rest: Vec<&TempPick> = picks.iter().filter(|p| !order.contains(&p.id)).collect();
+            if !rest.is_empty() && !order.is_empty() {
+                ui.label(egui::RichText::new("Others").small().color(DIM));
+            }
+            for p in rest {
+                let hint = if p.group.is_empty() {
+                    p.name.clone()
+                } else {
+                    format!("{} · {}", p.group, p.name)
+                };
+                if !f.is_empty() {
+                    let custom = draft_name(names, &p.id);
+                    let blob = format!("{hint} {custom}").to_lowercase();
+                    if !blob.contains(&f) {
+                        continue;
+                    }
+                }
+                ui.horizontal(|ui| {
+                    let mut on = false;
+                    if ui.checkbox(&mut on, "").changed() && on {
+                        t.sensors.push(p.id.clone());
+                    }
+                    let mut name = draft_name(names, &p.id);
+                    let w = (ui.available_width() - 56.0).max(80.0);
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut name)
+                                .id(Id::unique(("temp-name", tile_id, p.id.as_str())))
+                                .hint_text(&hint)
+                                .desired_width(w),
+                        )
+                        .on_hover_text(&hint)
+                        .changed()
+                    {
+                        set_draft(names, &p.id, name);
+                    }
+                    ui.label(&p.value);
+                });
+            }
+        });
+    if let Some((i, d)) = shift {
+        let j = i as isize + d;
+        if j >= 0 && (j as usize) < t.sensors.len() {
+            t.sensors.swap(i, j as usize);
+        }
+    }
+    if let Some((src, dst)) = dropped_on {
+        move_sensor(&mut t.sensors, &src, &dst);
     }
 }

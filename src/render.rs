@@ -153,6 +153,10 @@ impl Renderer {
         self.full = true;
     }
 
+    pub fn has(&self, id: TextureId) -> bool {
+        self.tex.contains_key(&id)
+    }
+
     /// Draw a frame. Returns the damaged rectangles that must be blitted.
     pub fn render(
         &mut self,
