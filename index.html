@@ -23,7 +23,7 @@
   <meta property="og:site_name" content="Mapulse">
   <meta property="og:url" content="https://pulse.ma.cyou/">
   <meta property="og:title" content="Mapulse — a tiny hardware monitor for Windows">
-  <meta property="og:description" content="Temps, fans that spin at their real speed, usage, network, disks and UPS in movable tiles. About 0.4% of one CPU thread, and zero work while hidden.">
+  <meta property="og:description" content="Temps, fans that spin at their real speed, usage, network, disks and UPS in movable tiles. About 0.4% of one CPU thread and 9 MB of RAM, and zero work while hidden.">
   <meta property="og:locale" content="en_US">
   <meta property="og:image" content="https://pulse.ma.cyou/images/og.png">
   <meta property="og:image:type" content="image/png">
@@ -122,7 +122,7 @@
       </div>
       <div class="hero-meta rise" style="animation-delay:240ms">
         <span class="tag">~0.4% of one CPU thread</span>
-        <span class="tag">~13 MB RAM</span>
+        <span class="tag">~9 MB RAM</span>
         <span class="tag">0% hidden</span>
         <span class="tag">native Rust, no runtime</span>
       </div>
@@ -251,7 +251,7 @@
           <div class="meter" aria-hidden="true"><i style="width:4%"></i></div>
         </div>
         <div class="surface stat reveal">
-          <div class="num">13<small>MB</small></div>
+          <div class="num">9<small>MB</small></div>
           <div class="what">of RAM, window visible</div>
           <p>No browser engine, no runtime, no GPU context to keep alive.</p>
           <div class="meter" aria-hidden="true"><i style="width:7%"></i></div>
@@ -259,7 +259,7 @@
         <div class="surface stat reveal">
           <div class="num">0<small>%</small></div>
           <div class="what">CPU while hidden</div>
-          <p>Minimized or in the tray it does no work, and holds about 1 MB.</p>
+          <p>Minimized or in the tray it does no work, and holds about 4.5 MB.</p>
           <div class="meter" aria-hidden="true"><i style="width:0"></i></div>
         </div>
       </div>
@@ -368,7 +368,7 @@
         <details class="surface reveal" id="faq-gpu"><summary>Does it work with NVIDIA, AMD and Intel GPUs?</summary><div class="ans"><p>NVIDIA gets the richest data through NVML, which ships with the driver: temperature, load, VRAM, clocks, power and limit, and fan rpm. AMD and Intel GPUs report load and VRAM through Windows counters, and the driver sensors add temperatures and clocks where they are supported.</p></div></details>
         <details class="surface reveal" id="faq-control"><summary>Can it control my fans?</summary><div class="ans"><p>No. Mapulse only reads sensors. It shows the speeds, detects water pumps (by header name, and on AIO controllers LibreHardwareMonitor supports) and lets you set fan names, roles and icons. It never changes fan curves or speeds.</p></div></details>
         <details class="surface reveal" id="faq-ups"><summary>Which UPS does it support?</summary><div class="ans"><p>Megatec/Voltronic units over USB are read directly with no driver, which is how it was built against a Systeme Electric Smart-Save SMT. Anything the NUT project supports, including APC and SNMP units through their NUT drivers, works through a read-only NUT client. Native SNMP and APC HID are planned.</p><p>Controls are limited on purpose: a beeper toggle and a 10-second battery test, both confirmed first. Shutdown commands can't be sent at all.</p></div></details>
-        <details class="surface reveal" id="faq-cpu"><summary>Will it slow my games down?</summary><div class="ans"><p>It uses about 0.4% of one CPU thread and roughly 13 MB of RAM with the window visible, and nothing when hidden. The Gamer overlay preset is a narrow, calm column made for sitting beside a game. Always-on-top and click-through are one switch each.</p></div></details>
+        <details class="surface reveal" id="faq-cpu"><summary>Will it slow my games down?</summary><div class="ans"><p>It uses about 0.4% of one CPU thread and about 9 MB of RAM with the window visible, and 0% CPU / about 4.5 MB in the tray. The Gamer overlay preset is a narrow, calm column made for sitting beside a game. Always-on-top and click-through are one switch each.</p></div></details>
         <details class="surface reveal" id="faq-smartscreen"><summary>Windows shows a SmartScreen warning.</summary><div class="ans"><p>Windows can warn about small, new apps it hasn't seen many times. If you downloaded Mapulse from this site, choose <b>More info, Run anyway</b>. You can compare the file's SHA-256 with the one in the Download section first.</p></div></details>
         <details class="surface reveal" id="faq-data"><summary>Where are my settings?</summary><div class="ans"><p>In <code>%APPDATA%\Mapulse\config.toml</code>, a plain text file you can edit, back up or copy to another PC. You can also copy and paste a layout as text from Settings.</p></div></details>
       </div>

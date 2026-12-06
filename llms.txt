@@ -4,7 +4,7 @@
 
 ## Key facts
 
-- About 0.4% of one CPU thread and about 13 MB of RAM with the window visible; 0% CPU while hidden or in the tray (measured on the developer's PC).
+- About 0.4% of one CPU thread and about 9 MB of RAM with the window visible; 0% CPU and about 4.5 MB in the tray (measured on the developer's PC).
 - Sensors: Windows counters (no setup), NVIDIA NVML, optional HWiNFO shared memory, and driver sensors via the PawnIO driver plus a small on-demand Mapulse Sensor Service (one-time setup).
 - Seven one-click presets: Dashboard, Overclocker, Fans & cooling, OLED desktop, Minimal widget, Gamer overlay, UPS.
 - UPS monitor: Megatec/Voltronic over USB without a driver, and NUT; read-only apart from a beeper toggle and a 10-second battery test. Shutdown is never sent.
