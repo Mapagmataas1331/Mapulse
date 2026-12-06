@@ -173,6 +173,12 @@ impl Linux {
         s.discover_misc();
         s.volumes();
         for d in &lc.smart {
+            // see SmartDisk::allow_usb: a SMART poll can knock a USB disk
+            // off the bus, so USB disks are opt-in per disk
+            let usb = d.dev.contains("/usb-") || d.dev.contains("usb-");
+            if usb && !d.allow_usb {
+                continue;
+            }
             let key: String = d
                 .name
                 .chars()

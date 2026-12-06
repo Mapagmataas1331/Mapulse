@@ -215,23 +215,21 @@ locked session is never covered. Hidden, it reads no sensors and draws nothing (
 2016 MacBook Pro at 2560×1600: about 1.5% of one core. Turn it off with `./mapulse --remove-screensaver`, or set
 `[saver] enabled = false`.
 
-**Disk temperatures over USB** need `smartctl` as root. To allow just one read-only command, add a sudoers file, for example
-`/etc/sudoers.d/mapulse-smartctl` (check it with `visudo -c`):
-
-```text
-ma ALL=(root) NOPASSWD: /usr/bin/smartctl -j -A -d sat /dev/disk/by-id/usb-YOUR_DISK
-```
-
-and list the disk in `~/.config/mapulse/config.toml`:
+**Disk temperatures over USB: off, and not recommended.** Mapulse can read a disk's SMART temperature with
+`sudo -n smartctl`, but **for USB disks this is opt-in per disk and risky**: smartctl always sends an ATA IDENTIFY
+through the USB-SATA bridge, and some bridges drop off the bus when that collides with normal I/O. On the developer's
+server a Kingston XS1000 disconnected mid-poll, which unmounted its btrfs volume and stopped the services using it.
+Internal NVMe and SATA disks already show their temperature without smartctl (kernel hwmon / `drivetemp`). If you
+still want it for a bridge you trust, add a sudoers rule for exactly that command and list the disk with
+`allow_usb = true`:
 
 ```toml
 [[linux.smart]]
 dev = "/dev/disk/by-id/usb-YOUR_DISK"
 name = "data"
 type = "sat"
+allow_usb = true   # at your own risk, see above
 ```
-
-Without the rule the tile simply leaves that temperature out.
 
 ## Files Mapulse creates
 

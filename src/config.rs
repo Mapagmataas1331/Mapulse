@@ -479,6 +479,11 @@ pub struct SmartDisk {
     /// smartctl -d type ("sat" for USB-SATA bridges)
     #[serde(rename = "type")]
     pub dtype: String,
+    /// USB disks are skipped unless this is set. smartctl always sends an
+    /// ATA IDENTIFY through the USB bridge, and some bridges (seen with a
+    /// Kingston XS1000) drop off the bus when that races normal I/O, which
+    /// unmounts the disk. Only for bridges known to be safe.
+    pub allow_usb: bool,
 }
 
 impl Default for SmartDisk {
@@ -487,6 +492,7 @@ impl Default for SmartDisk {
             dev: String::new(),
             name: "disk".into(),
             dtype: "sat".into(),
+            allow_usb: false,
         }
     }
 }

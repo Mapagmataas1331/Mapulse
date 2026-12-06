@@ -179,7 +179,9 @@ animate = false
 
 [linux]
 services = []       # systemd units; empty = well-known ones that exist
-[[linux.smart]]     # SMART temperature via `sudo -n smartctl` (needs a sudoers rule)
+[[linux.smart]]     # SMART temperature via `sudo -n smartctl` (needs a sudoers rule);
+                    # USB disks are skipped unless allow_usb = true: the IDENTIFY smartctl
+                    # sends can knock a USB bridge off the bus
 dev = "/dev/disk/by-id/..."
 name = "data"
 type = "sat"
