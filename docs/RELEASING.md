@@ -11,9 +11,7 @@ Same layout as PocketCam: one public repo. `main` is the app, the `website` bran
    - creates the GitHub Release `vX.Y.Z` with `mapulse.exe`, `mapulse-sensord.exe`, `Mapulse-windows-x64.zip`,
      `SHA256SUMS` and `latest.toml`; the notes are the commit subjects since the last tag.
 
-Pushing a `vX.Y.Z` tag (matching `Cargo.toml`) or running the workflow by hand does the same and refreshes the assets
-of an existing release. A push to `main` whose version already has a release does nothing. The workflow never commits,
-so it adds no contributors.
+A push to `main` or a tag whose version already has a release exits green and does nothing, so a second run from the same push (a version bump plus its tag) never shows as a failed check. To rebuild and replace the assets, run the workflow by hand. The workflow never commits, so it adds no contributors.
 
 GitHub won't let the workflow token create a tag on a commit that itself changes `.github/workflows/`. If a version
 bump comes in the same commit as a workflow change, push the tag yourself: `git tag vX.Y.Z && git push origin vX.Y.Z`.

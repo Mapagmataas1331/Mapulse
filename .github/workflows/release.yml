@@ -43,7 +43,11 @@ jobs:
           gh release view $tag *> $null
           $exists = $LASTEXITCODE -eq 0
           $global:LASTEXITCODE = 0
-          $skip = $exists -and $env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_TYPE -eq 'branch'
+          # A version bump often lands with its tag in the same `git push`, which
+          # starts two Release runs. Never cancel either one (a cancelled check
+          # shows as a red X on the commit). The second run just succeeds and
+          # exits: only a manual workflow_dispatch rebuilds an existing release.
+          $skip = $exists -and $env:GITHUB_EVENT_NAME -ne 'workflow_dispatch'
           "version=$ver" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "skip=$($skip.ToString().ToLower())" >> $env:GITHUB_OUTPUT
