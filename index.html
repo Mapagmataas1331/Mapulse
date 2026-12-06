@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <!-- Pre-paint theme: same cookie as every ma.cyou site (ma.theme = {"mode":"dark|light|system","accentH":n}), then the system setting. -->
   <script>(function(){try{var d=document.documentElement,c=('; '+document.cookie).split('; ma.theme='),s={};if(c.length>1)try{s=JSON.parse(decodeURIComponent(c[1].split(';')[0]))||{}}catch(e){}if(!s.mode)try{s=JSON.parse(localStorage.getItem('ma.theme')||'{}')||{}}catch(e){}var m=s.mode;d.classList.toggle('dark',m==='dark'||(m!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches));if(typeof s.accentH==='number')d.style.setProperty('--accent-h',String(s.accentH));d.classList.add('js')}catch(e){}})()</script>
-  <title>Mapulse — a tiny hardware monitor for Windows</title>
-  <meta name="description" content="Mapulse is a lightweight Rust hardware monitor for Windows: temperatures, fans that spin at their real speed, CPU, GPU, RAM, network, disks and UPS in tiles you can move and resize. Transparent, borderless, and zero work while hidden.">
+  <title>Mapulse — a tiny hardware monitor for Windows and Linux</title>
+  <meta name="description" content="Mapulse is a lightweight Rust hardware monitor for Windows and Linux: temperatures, fans that spin at their real speed, CPU, GPU, RAM, network, disks and UPS in tiles you can move and resize. A screensaver, a tray mode, and zero work while hidden.">
+  <meta name="keywords" content="hardware monitor, system monitor, temperature, fan speed, UPS, NUT, screensaver, Windows, Linux, Wayland, Rust, tray, sensors">
   <link rel="canonical" href="https://pulse.ma.cyou/">
   <link rel="icon" href="/favicon.ico" sizes="48x48">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -22,17 +23,17 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Mapulse">
   <meta property="og:url" content="https://pulse.ma.cyou/">
-  <meta property="og:title" content="Mapulse — a tiny hardware monitor for Windows">
-  <meta property="og:description" content="Temps, fans that spin at their real speed, usage, network, disks and UPS in movable tiles. About 0.4% of one CPU thread and 9 MB of RAM, and zero work while hidden.">
+  <meta property="og:title" content="Mapulse — a tiny hardware monitor for Windows and Linux">
+  <meta property="og:description" content="Temps, fans, usage, disks and UPS in movable tiles on Windows and Linux. About 0.4% of one CPU thread and 9 MB of RAM, a screensaver, and zero work while hidden.">
   <meta property="og:locale" content="en_US">
   <meta property="og:image" content="https://pulse.ma.cyou/images/og.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Mapulse: a tiny hardware monitor for Windows. The Mapulse window with CPU, GPU, memory, fans, network, disks and temperature tiles.">
+  <meta property="og:image:alt" content="Mapulse: a tiny hardware monitor for Windows and Linux. The Mapulse window with CPU, GPU, memory, fans, network, disks and temperature tiles.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Mapulse — a tiny hardware monitor for Windows">
-  <meta name="twitter:description" content="Temps, fans that spin at their real speed, usage, network, disks and UPS. Zero work while hidden.">
+  <meta name="twitter:title" content="Mapulse — a tiny hardware monitor for Windows and Linux">
+  <meta name="twitter:description" content="Temps, fans, usage, disks and UPS on Windows and Linux. A screensaver, and zero work while hidden.">
   <meta name="twitter:image" content="https://pulse.ma.cyou/images/og.png">
 
   <script type="application/ld+json">
@@ -41,10 +42,13 @@
     "@type": "SoftwareApplication",
     "@id": "https://pulse.ma.cyou/#app",
     "name": "Mapulse",
-    "operatingSystem": "Windows",
+    "operatingSystem": "Windows, Linux",
+    "softwareVersion": "0.11.1",
     "applicationCategory": "UtilitiesApplication",
-    "description": "A lightweight hardware monitor for Windows written in Rust: temperatures, fan speeds with animated fans, CPU, GPU, RAM, network, disk and UPS usage in movable, resizable tiles. Does no work while hidden in the tray.",
+    "description": "A lightweight hardware monitor for Windows and Linux written in Rust: temperatures, fan speeds with animated fans, CPU, GPU, RAM, network, disk and UPS usage in movable, resizable tiles. A screensaver, and no work while hidden in the tray.",
     "url": "https://pulse.ma.cyou/",
+    "downloadUrl": "https://github.com/Mapagmataas1331/Mapulse/releases/latest",
+    "releaseNotes": "https://github.com/Mapagmataas1331/Mapulse/releases/latest",
     "image": "https://pulse.ma.cyou/images/og.png",
     "screenshot": [
       "https://pulse.ma.cyou/images/hero-main.webp",
@@ -58,8 +62,11 @@
       "UPS monitor (Megatec/Voltronic over USB, and NUT)",
       "Seven one-click presets including Overclocker and OLED desktop",
       "Transparent or borderless window, always on top, click-through",
-      "Lives in the tray and does no work while hidden"
+      "Lives in the tray and does no work while hidden",
+      "Windows and Linux (x86_64 and ARM64, Wayland or X11)",
+      "Screensaver: a Windows .scr with live preview, or Linux idle detection"
     ],
+    "sameAs": ["https://github.com/Mapagmataas1331/Mapulse", "https://projects.ma.cyou/p/mapulse"],
     "author": { "@type": "Person", "name": "Timofey - Mapagmataas", "url": "https://ma.cyou/" }
   }
   </script>
@@ -108,7 +115,7 @@
   <main id="main">
     <!-- Hero -->
     <div class="wrap hero">
-      <p class="tag rise" style="animation-delay:20ms"><span class="dot"></span><span id="eyebrow">Windows hardware monitor</span></p>
+      <p class="tag rise" style="animation-delay:20ms"><span class="dot"></span><span id="eyebrow">Windows and Linux hardware monitor</span></p>
       <h1 class="rise" style="animation-delay:60ms">
         <span class="wordmark"><span class="a">ma</span><span class="b">pulse</span></span>
         <span class="subtitle">A tiny hardware monitor</span>
@@ -124,6 +131,7 @@
         <span class="tag">~0.4% of one CPU thread</span>
         <span class="tag">~9 MB RAM</span>
         <span class="tag">0% hidden</span>
+        <span class="tag">Windows and Linux</span>
         <span class="tag">native Rust, no runtime</span>
       </div>
       <figure class="surface hero-shot rise" style="animation-delay:300ms">

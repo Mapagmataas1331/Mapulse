@@ -155,7 +155,7 @@
       var cp = $("#dl-copy"); cp.hidden = false;
       cp.addEventListener("click", function () { navigator.clipboard && navigator.clipboard.writeText(sha).then(function () { cp.textContent = "Copied"; setTimeout(function () { cp.textContent = "Copy"; }, 1500); }); });
     }
-    $("#eyebrow").textContent = "v" + ver + " · Windows hardware monitor";
+    $("#eyebrow").textContent = "v" + ver + " · Windows and Linux hardware monitor";
   }).catch(function (status) {
     /* API rate limit or offline: the stable link still works once a release exists */
     if (status === 404) return;

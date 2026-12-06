@@ -1,7 +1,7 @@
 {
   "name": "Mapulse",
   "short_name": "Mapulse",
-  "description": "A tiny hardware monitor for Windows: temps, fans at real speed, usage, network, disks and UPS in movable tiles.",
+  "description": "A tiny hardware monitor for Windows and Linux: temps, fans at real speed, usage, network, disks, UPS and a screensaver, in movable tiles.",
   "start_url": "/",
   "scope": "/",
   "lang": "en",

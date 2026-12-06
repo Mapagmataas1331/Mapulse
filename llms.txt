@@ -1,6 +1,6 @@
 # Mapulse
 
-> Tiny, efficient hardware monitor for Windows, written in Rust. Shows CPU, GPU, motherboard and drive temperatures, fan speeds with fan icons that spin at the real rpm, CPU/GPU/RAM/network/disk usage and UPS status in tiles you can move and resize. White on black, optionally transparent or borderless. Lives in the tray and does no work while hidden.
+> Tiny, efficient hardware monitor for Windows and Linux, written in Rust. Shows CPU, GPU, motherboard and drive temperatures, fan speeds with fan icons that spin at the real rpm, CPU/GPU/RAM/network/disk usage and UPS status in tiles you can move and resize. White on black, optionally transparent or borderless. A screensaver, a tray mode, and no work while hidden.
 
 ## Key facts
 
@@ -13,6 +13,8 @@
 ## Links
 
 - [Home and download](https://pulse.ma.cyou/)
-- [Download](https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/Mapulse-windows-x64.zip)
+- [Download for Windows](https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/Mapulse-windows-x64.zip)
+- [Download for Linux x86_64](https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse-linux-x86_64.tar.gz)
+- [Download for Linux ARM64](https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse-linux-aarch64.tar.gz)
 - [Source and releases](https://github.com/Mapagmataas1331/Mapulse)
 - [Author](https://ma.cyou/)
