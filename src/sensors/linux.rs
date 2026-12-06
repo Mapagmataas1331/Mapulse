@@ -100,6 +100,10 @@ struct Smart {
     last: Option<Instant>,
     temp: Option<f32>,
     failed: bool,
+    /// polls still to skip after a trouble sign (see poll_smart)
+    skip: u32,
+    /// the back-off was already logged for this streak
+    warned: bool,
 }
 
 struct Svc {
@@ -194,6 +198,8 @@ impl Linux {
                 last: None,
                 temp: None,
                 failed: false,
+                skip: 0,
+                warned: false,
             });
         }
         let units = if lc.services.is_empty() {
@@ -600,17 +606,45 @@ impl Linux {
                 s.child = None;
                 // smartctl's exit code is a bit mask of disk health flags;
                 // only "could not run" (sudo refused, bad device) is fatal
+                // bits 1-2: the device could not be opened or the command
+                // failed. That, a vanished device node or no reading at all
+                // may mean the disk (or its USB bridge) is in trouble: leave
+                // it alone for SMART_BACKOFF polls instead of retrying
+                let code = st.code().unwrap_or(-1);
+                let trouble =
+                    code < 0 || code & 0b110 != 0 || !std::path::Path::new(&s.dev).exists();
                 match parse_smart_temp(&out) {
-                    Some(t) => {
+                    Some(t) if !trouble => {
                         s.temp = Some(t);
                         s.failed = false;
+                        s.warned = false;
                     }
-                    None => {
-                        s.failed = st.code() == Some(1) || out.is_empty();
+                    _ => {
+                        s.failed = code == 1 || out.is_empty();
+                        s.temp = None;
+                        s.skip = SMART_BACKOFF;
+                        if !s.warned {
+                            s.warned = true;
+                            eprintln!(
+                                "mapulse: SMART read of {} failed (exit {code}); pausing it for {SMART_BACKOFF} min",
+                                s.dev
+                            );
+                        }
                     }
                 }
             }
-            let due = s.last.is_none_or(|t| t.elapsed().as_secs() >= 60);
+            let mut due = s.last.is_none_or(|t| t.elapsed().as_secs() >= 60);
+            if due && s.skip > 0 {
+                s.skip -= 1;
+                s.last = Some(Instant::now());
+                due = false;
+            }
+            // never knock on a device that is not there
+            if due && !std::path::Path::new(&s.dev).exists() {
+                s.last = Some(Instant::now());
+                s.temp = None;
+                due = false;
+            }
             if due && s.child.is_none() {
                 s.last = Some(Instant::now());
                 // exactly the command line the sudoers rule allows
@@ -643,13 +677,17 @@ impl Linux {
 impl Drop for Linux {
     fn drop(&mut self) {
         for s in &mut self.smart {
+            // let a read in flight finish: killing smartctl half way through
+            // an ATA pass-through is exactly what a USB bridge dislikes
             if let Some(mut c) = s.child.take() {
-                let _ = c.kill();
                 let _ = c.wait();
             }
         }
     }
 }
+
+/// polls (minutes) to skip after a failed or suspicious SMART read
+const SMART_BACKOFF: u32 = 10;
 
 fn parse_smart_temp(json: &str) -> Option<f32> {
     // {"temperature": {"current": 33, ...}} — no JSON parser needed
