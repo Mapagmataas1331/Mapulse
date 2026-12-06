@@ -386,9 +386,7 @@ impl MapulseApp {
         }
         if want.click_through != self.applied.click_through {
             ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(want.click_through));
-            if !editing
-                && let Some(t) = &self.tray
-            {
+            if !editing && let Some(t) = &self.tray {
                 t.set_click_checked(a.click_through);
             }
         }
@@ -408,9 +406,7 @@ impl MapulseApp {
     /// is not, so the next `sync_window` must send it.
     #[cfg(target_os = "linux")]
     pub(crate) fn note_window_rebuilt(&mut self) {
-        let pass = self.cfg.appearance.click_through
-            && !self.edit
-            && self.editing_tile.is_none();
+        let pass = self.cfg.appearance.click_through && !self.edit && self.editing_tile.is_none();
         self.applied.click_through = !pass;
     }
 
