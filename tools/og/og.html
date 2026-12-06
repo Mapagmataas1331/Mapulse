@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Mapulse OG card</title>
+<style>
+@font-face{font-family:"Inter Variable";font-weight:100 900;src:url("../../assets/fonts/inter-latin-wght-normal.woff2") format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-weight:400;src:url("../../assets/fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2")}
+*{box-sizing:border-box}html,body{margin:0}
+body{width:1200px;height:630px;overflow:hidden;position:relative;color:oklch(.96 .008 262);font-family:"Inter Variable",system-ui,sans-serif;
+ background:radial-gradient(54rem 30rem at 12% 30%,oklch(.32 .07 215/.4),transparent 70%),radial-gradient(60rem 34rem at 78% -10%,oklch(.36 .1 275/.6),transparent 70%),linear-gradient(180deg,oklch(.15 .02 265),oklch(.17 .03 268))}
+.stars{position:absolute;inset:0;background:radial-gradient(1.5px 1.5px at 8% 18%,#fff,transparent 60%),radial-gradient(1px 1px at 24% 9%,#fff,transparent 60%),radial-gradient(2px 2px at 33% 40%,#fff,transparent 60%),radial-gradient(1px 1px at 52% 14%,#fff,transparent 60%),radial-gradient(1px 1px at 59% 74%,#fff,transparent 60%),radial-gradient(1.5px 1.5px at 90% 12%,#fff,transparent 60%),radial-gradient(1px 1px at 95% 58%,#fff,transparent 60%),radial-gradient(1px 1px at 12% 86%,#fff,transparent 60%);opacity:.7}
+.horizon{position:absolute;left:50%;top:560px;width:2200px;aspect-ratio:1;translate:-50% 0;border-radius:50%;background:radial-gradient(closest-side,oklch(.12 .015 264) 96%,transparent);box-shadow:0 -2px 4px oklch(.8 .1 250/.55),0 -14px 46px oklch(.6 .16 262/.45),inset 0 3px 18px oklch(.7 .14 262/.35)}
+.left{position:absolute;left:72px;top:0;bottom:0;width:560px;display:flex;flex-direction:column;justify-content:center}
+.logo{width:64px;height:64px;fill:#fff;margin-bottom:26px}
+.word{font-size:132px;line-height:1;font-weight:600;letter-spacing:-.045em;text-shadow:0 0 48px oklch(.72 .14 262/.28)}
+.word b{font-weight:600;background:linear-gradient(100deg,oklch(.72 .14 262/.7),oklch(.78 .12 225));-webkit-background-clip:text;color:transparent;text-shadow:none}
+.sub{margin-top:20px;font-size:29px;white-space:nowrap;font-weight:500;letter-spacing:-.015em;color:oklch(.88 .01 262)}
+.tags{margin-top:30px;display:flex;gap:10px;font-family:"JetBrains Mono",monospace;font-size:19px;color:oklch(.74 .02 262)}
+.tags span{padding:6px 14px;border-radius:99px;background:oklch(.205 .02 262/.7);box-shadow:inset 0 0 0 1px oklch(.96 .01 262/.1)}
+.shot{position:absolute;left:640px;top:96px;width:520px;padding:10px;border-radius:24px;background:oklch(.205 .02 262/.6);box-shadow:inset 0 1px 0 oklch(1 0 0/.07),0 30px 80px -20px #000,0 0 90px oklch(.72 .14 262/.25);border:1px solid oklch(.96 .01 262/.1);transform:rotate(1.5deg)}
+.shot img{display:block;width:100%;border-radius:15px}
+.ma{position:absolute;right:56px;bottom:34px;font-size:26px;font-weight:600;letter-spacing:-.03em;color:oklch(.74 .02 262)}
+</style></head><body>
+<div class="stars"></div><div class="horizon"></div>
+<div class="left">
+ <svg class="logo" viewBox="0 0 100 100"><path d="M100,50c0,18.29-9.83,34.3-24.5,43.01v-23.15l21.5-5.86-21.5-5.86V24.25h-.51l-24.99,23.75-24.99-23.75h-.51v68.76C9.83,84.3,0,68.29,0,50,0,22.39,22.39,0,50,0s50,22.39,50,50Z"/><polygon points="75.5 58.14 75.5 69.86 53 76 53 52 75.5 58.14"/></svg>
+ <div class="word">ma<b>pulse</b></div>
+ <div class="sub">A tiny hardware monitor for Windows</div>
+ <div class="tags"><span>~0.4% CPU</span><span>~13 MB</span><span>0% hidden</span></div>
+</div>
+<div class="shot"><img src="../../images/hero-main.webp" alt=""></div>
+<div class="ma">mapulse.ma.cyou</div>
+</body></html>

@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "status": "placeholder",
+  "name": "Mapulse",
+  "version": "0.0.0",
+  "pub_date": null,
+  "notes": "PLACEHOLDER. Replace this file with a real release (status \"released\") when the first public build exists.",
+  "notes_url": "REPLACE_WITH_PUBLIC_RELEASE_NOTES_URL",
+  "min_supported": "0.0.0",
+  "platforms": {
+    "windows-x86_64": {
+      "url": "REPLACE_WITH_PUBLIC_HTTPS_DOWNLOAD_URL",
+      "asset": "REPLACE_WITH_ASSET_FILE_NAME",
+      "size": 0,
+      "sha256": "REPLACE_WITH_SHA256_OF_THE_ASSET"
+    }
+  }
+}

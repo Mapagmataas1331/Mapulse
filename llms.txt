@@ -1,0 +1,17 @@
+# Mapulse
+
+> Tiny, efficient hardware monitor for Windows, written in Rust. Shows CPU, GPU, motherboard and drive temperatures, fan speeds with fan icons that spin at the real rpm, CPU/GPU/RAM/network/disk usage and UPS status in tiles you can move and resize. White on black, optionally transparent or borderless. Lives in the tray and does no work while hidden.
+
+## Key facts
+
+- About 0.4% of one CPU thread and about 13 MB of RAM with the window visible; 0% CPU while hidden or in the tray (measured on the developer's PC).
+- Sensors: Windows counters (no setup), NVIDIA NVML, optional HWiNFO shared memory, and driver sensors via the PawnIO driver plus a small on-demand Mapulse Sensor Service (one-time setup).
+- Seven one-click presets: Dashboard, Overclocker, Fans & cooling, OLED desktop, Minimal widget, Gamer overlay, UPS.
+- UPS monitor: Megatec/Voltronic over USB without a driver, and NUT; read-only apart from a beeper toggle and a 10-second battery test. Shutdown is never sent.
+- Read-only: Mapulse does not control fans.
+
+## Links
+
+- [Home and download](https://mapulse.ma.cyou/)
+- [Update manifest](https://mapulse.ma.cyou/latest.json)
+- [Author](https://ma.cyou/)
