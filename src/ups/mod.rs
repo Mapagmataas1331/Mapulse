@@ -355,6 +355,7 @@ struct Ctl {
     dirty: bool,
     quit: bool,
     acts: Vec<Act>,
+    rescan: bool,
     ambient: Option<f32>,
 }
 
@@ -380,6 +381,7 @@ pub fn spawn(ctx: egui::Context, cfg: UpsCfg, visible: bool) {
             dirty: false,
             quit: false,
             acts: Vec::new(),
+            rescan: false,
             ambient: None,
         }),
         cv: Condvar::new(),
@@ -418,6 +420,14 @@ pub fn sync(visible: bool, want: bool, cfg: &UpsCfg, ambient: Option<f32>) {
             wake = true;
         }
         wake
+    });
+}
+
+/// Forget the connection and look for the UPS again right away.
+pub fn rescan() {
+    ctl(|c| {
+        c.rescan = true;
+        true
     });
 }
 
@@ -481,6 +491,7 @@ fn open(cfg: &UpsCfg) -> Option<Box<dyn Source>> {
 }
 
 fn run(s: Arc<Sh>, ctx: egui::Context) {
+    let cfg0 = s.ctl.lock().unwrap().cfg.clone();
     let mut src: Option<Box<dyn Source>> = None;
     let mut next_find = Instant::now();
     let mut next_poll = Instant::now();
@@ -488,17 +499,36 @@ fn run(s: Arc<Sh>, ctx: egui::Context) {
     let mut watch = megatec::TestWatch::default();
     let mut ever_found = false;
     let mut was_live = false;
+    // a settings change / "look again" allows one search even when hidden
+    let mut force_find = false;
+    let mut src_key = (
+        cfg0.source,
+        cfg0.nut_host.clone(),
+        cfg0.nut_port,
+        cfg0.nut_ups.clone(),
+    );
     loop {
         let (visible, want, cfg, acts, ambient) = {
             let mut c = s.ctl.lock().unwrap();
             if c.quit {
                 return;
             }
-            if std::mem::take(&mut c.dirty) {
+            let key = (
+                c.cfg.source,
+                c.cfg.nut_host.clone(),
+                c.cfg.nut_port,
+                c.cfg.nut_ups.clone(),
+            );
+            let changed = key != src_key;
+            if std::mem::take(&mut c.rescan) || changed {
+                // other settings (polling, thresholds, ...) keep the connection
+                src_key = key;
+                force_find = true;
                 src = None;
                 next_find = Instant::now();
                 next_poll = Instant::now();
             }
+            c.dirty = false;
             (
                 c.visible,
                 c.want,
@@ -512,6 +542,9 @@ fn run(s: Arc<Sh>, ctx: egui::Context) {
         // a tile just came on screen: read now, not at the next log slot
         if live && !was_live {
             next_poll = now;
+            if src.is_none() {
+                next_find = now;
+            }
         }
         was_live = live;
         let logging = cfg.log && (visible || cfg.log_hidden);
@@ -520,11 +553,18 @@ fn run(s: Arc<Sh>, ctx: egui::Context) {
 
         if off {
             *s.snap.lock().unwrap() = Snap::default();
-        } else if src.is_none() && (live || logging || !acts.is_empty()) {
-            // search: at start (even from the tray), then only while visible
+        } else if src.is_none() && (live || logging || force_find || !acts.is_empty()) {
+            // search: once at start (even from the tray); after that only while
+            // a UPS tile / the UPS page is on screen, or to find a UPS that
+            // was lost while we are logging it. A PC without a UPS and
+            // without a UPS tile never scans USB again.
             if now >= next_find
-                && (visible || ever_found && logging || !ever_found && next_find_is_first(&s))
+                && (live
+                    || force_find
+                    || ever_found && logging
+                    || !ever_found && next_find_is_first(&s))
             {
+                force_find = false;
                 s.snap.lock().unwrap().state = State::Searching;
                 src = open(&cfg);
                 let mut sn = s.snap.lock().unwrap();
@@ -556,7 +596,7 @@ fn run(s: Arc<Sh>, ctx: egui::Context) {
                 }
                 sn.tick += 1;
             }
-            if src.is_none() && (visible || ever_found && logging) {
+            if src.is_none() && (live || ever_found && logging) {
                 wait = Some(next_find);
             }
         }
@@ -681,6 +721,21 @@ fn run(s: Arc<Sh>, ctx: egui::Context) {
 /// UPS once; a hidden app without a UPS then does no work at all).
 fn next_find_is_first(s: &Sh) -> bool {
     s.snap.lock().unwrap().tick == 0
+}
+
+/// One tooltip line with the latest reading, if a UPS has been read.
+pub fn summary() -> Option<String> {
+    let sn = snap()?;
+    let r = sn.last.filter(|_| sn.state == State::Ok)?;
+    let (word, _) = status(&r);
+    let mut s = format!("UPS {} · load {:.0}%", word.to_lowercase(), r.load);
+    if let Some(t) = r.temp {
+        s += &format!(" · {t:.0}°C");
+    }
+    if let Some(c) = r.charge {
+        s += &format!(" · batt {c:.0}%");
+    }
+    Some(s)
 }
 
 /// Alert level for the UPS tile: (0..1, colour class 1 warm / 2 critical).

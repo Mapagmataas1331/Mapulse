@@ -238,5 +238,8 @@ pub(super) fn ups(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         let max = sn.temp.max().max(cfg.temp_warn);
         widgets::sparkline(p, r2, &sn.temp, max, tcol(r.temp.unwrap_or(0.0)));
     }
-    None
+    Some(
+        "Load % comes from the UPS. W and VA are estimates from it; battery % and runtime are estimated unless the UPS reports them. Details: Settings, UPS."
+            .into(),
+    )
 }

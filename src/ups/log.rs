@@ -6,6 +6,8 @@ use super::Reading;
 use std::io::Write;
 use std::path::Path;
 
+const MAX_BYTES: u64 = 8 << 20;
+
 pub const HEADER: &str =
     "time,input_v,fault_v,output_v,load_pct,hz,battery_v,temp_c,flags,battery_pct,ambient_c,marker";
 
@@ -55,6 +57,10 @@ pub fn row(time: &str, r: Option<&Reading>, ambient: Option<f32>, marker: &str) 
 pub fn append(path: &Path, line: &str) -> Result<(), String> {
     if let Some(d) = path.parent() {
         let _ = std::fs::create_dir_all(d);
+    }
+    // keep one old file: 8 MB is about 60 000 rows (40 days at one a minute)
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_BYTES) {
+        let _ = std::fs::rename(path, path.with_extension("old.csv"));
     }
     let new = std::fs::metadata(path)
         .map(|m| m.len() == 0)

@@ -232,7 +232,6 @@ pub struct Info {
     pub gpu_name: String,
     pub os: String,
     pub host: String,
-    pub elevated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -591,7 +590,7 @@ struct Backends {
     using_hwinfo: bool,
 }
 
-fn build(opts: &SourceOpts, info: &Info) -> Backends {
+fn build(opts: &SourceOpts, elevated: bool) -> Backends {
     let mut list: Vec<Box<dyn Backend>> = Vec::new();
     let hw = if opts.hwinfo {
         hwinfo::HwInfo::open()
@@ -625,7 +624,7 @@ fn build(opts: &SourceOpts, info: &Info) -> Backends {
         opts.lhm,
         using_hwinfo,
         have_nv,
-        info.elevated,
+        elevated,
     )));
     if opts.sim_pump {
         list.push(Box::new(sim::Sim::new()));
@@ -639,11 +638,16 @@ fn run(sh: Arc<Shared>, ctx: egui::Context) {
     let mut info: Option<Info> = None;
     let mut probe = 0u32;
     let mut trim_in = 0u8;
+    // wall clock of the previous poll while continuously visible; a big gap
+    // means the PC slept (monotonic clocks may not count sleep) and drivers
+    // and counters may be stale
+    let mut last_wall: Option<std::time::SystemTime> = None;
     loop {
         // --- idle: block until visible -------------------------------------
-        let (interval, rebuild, opts) = {
+        let (interval, mut rebuild, opts) = {
             let mut c = sh.ctl.lock().unwrap();
             while !c.active && !c.quit {
+                last_wall = None;
                 c = sh.cv.wait(c).unwrap();
             }
             if c.quit {
@@ -653,12 +657,18 @@ fn run(sh: Arc<Shared>, ctx: egui::Context) {
             (c.interval, rebuild, c.opts.clone())
         };
         let t0 = Instant::now();
-
-        if info.is_none() {
-            let i = sysinfo::collect();
-            sh.store.lock().unwrap().info = i.clone();
-            info = Some(i);
+        let wall = std::time::SystemTime::now();
+        if let Some(prev) = last_wall.replace(wall)
+            && wall.duration_since(prev).unwrap_or_default()
+                > (interval * 4).max(Duration::from_secs(20))
+        {
+            rebuild = true; // resumed from sleep: start the backends afresh
+            crate::win::prof("resume detected: rebuilding sensor backends");
         }
+
+        // names / OS (DXGI, registry) take a few hundred ms the first time:
+        // collect them while the backends start
+        let info_job = info.is_none().then(|| std::thread::spawn(sysinfo::collect));
         // Re-check every ~15 polls whether HWiNFO shared memory appeared/vanished.
         probe += 1;
         let mut need = rebuild || backends.is_none();
@@ -671,15 +681,24 @@ fn run(sh: Arc<Shared>, ctx: egui::Context) {
         if need {
             drop(backends.take()); // drop old ones first (stops helper processes)
             crate::win::prof("building backends");
-            backends = Some(build(&opts, info.as_ref().unwrap()));
+            backends = Some(build(&opts, crate::win::is_elevated()));
             crate::win::prof("backends built");
             trim_in = 2;
             sh.store.lock().unwrap().clear();
         }
+        if let Some(j) = info_job {
+            let i = j.join().unwrap_or_default();
+            sh.store.lock().unwrap().info = i.clone();
+            info = Some(i);
+        }
 
         batch.reset();
-        for b in &mut backends.as_mut().unwrap().list {
+        for (i, b) in backends.as_mut().unwrap().list.iter_mut().enumerate() {
+            let tb = Instant::now();
             b.poll(&mut batch);
+            if probe <= 1 {
+                crate::win::prof(format!("  backend {i} first poll {:?}", tb.elapsed()));
+            }
         }
         if probe <= 3 {
             crate::win::prof(format!("poll {probe}: {:?}", t0.elapsed()));

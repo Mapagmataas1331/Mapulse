@@ -107,6 +107,8 @@ pub struct MapulseApp {
     layout_msg: Option<(bool, String)>,
     /// sample tick the tray tooltip was last built from
     tray_tick: u64,
+    /// hidden at start: give back start-up memory once
+    boot_trim: bool,
     settings_page: settings::Page,
     settings_search: String,
     /// welcome banner on Settings → Presets (first run)
@@ -234,6 +236,7 @@ impl MapulseApp {
             preset_name: String::new(),
             layout_msg: None,
             tray_tick: 0,
+            boot_trim: true,
             settings_page: settings::Page::from_env().unwrap_or_default(),
             settings_search: String::new(),
             welcome: first_run || std::env::var_os("MAPULSE_PICKER").is_some(),
@@ -619,13 +622,23 @@ impl MapulseApp {
                 self.last_frame = Instant::now();
                 self.shown_at = Instant::now();
             } else {
-                if let Some(t) = &mut self.tray {
-                    t.set_tooltip("Mapulse (hidden, sensors paused)".into());
-                }
                 self.tray_tick = 0;
                 // Hand RAM back to Windows while we sit in the tray.
                 win::trim_working_set();
             }
+        }
+        if !shown && self.boot_trim && self.pending_hide == 0 {
+            // started in the tray: nothing will ever transition shown -> hidden
+            self.boot_trim = false;
+            win::trim_working_set();
+        }
+        if !shown && let Some(t) = &mut self.tray {
+            // UPS summary on hover (the tray's hover event wakes this pass)
+            let mut tip = String::from("Mapulse (hidden, sensors paused)");
+            if let Some(u) = crate::ups::summary() {
+                tip += &format!("\n{u}");
+            }
+            t.set_tooltip(tip);
         }
         self.sampler
             .set_interval(Duration::from_millis(self.cfg.behavior.refresh_ms as u64));
@@ -1104,6 +1117,9 @@ impl MapulseApp {
             line("CPU", store.val(Role::CpuLoad), store.val(Role::CpuTemp));
             line("GPU", store.val(Role::GpuLoad), store.val(Role::GpuTemp));
             line("RAM", store.val(Role::RamLoad), None);
+            if let Some(u) = crate::ups::summary() {
+                tip += &format!("\n{u}");
+            }
             tray.set_tooltip(tip);
         }
         drop(store);

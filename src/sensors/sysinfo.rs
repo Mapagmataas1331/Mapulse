@@ -80,6 +80,5 @@ pub fn collect() -> Info {
         gpu_name,
         os,
         host: std::env::var("COMPUTERNAME").unwrap_or_default(),
-        elevated: crate::win::is_elevated(),
     }
 }

@@ -125,9 +125,23 @@ impl<T: Transport> Megatec<T> {
             settle: Duration::from_millis(400),
         }
     }
+    /// Q1 with one retry: a single glitch (USB hiccup, the controller busy
+    /// with its own housekeeping) must not look like an unplugged UPS.
     fn status(&mut self) -> Result<Reading, String> {
-        let s = self.t.query(Cmd::Status)?;
-        parse_q1(&s).ok_or_else(|| format!("bad Q1 reply {s:?}"))
+        let mut last = String::new();
+        for attempt in 0..2 {
+            if attempt > 0 {
+                std::thread::sleep(self.settle);
+            }
+            match self.t.query(Cmd::Status) {
+                Ok(s) => match parse_q1(&s) {
+                    Some(r) => return Ok(r),
+                    None => last = format!("bad Q1 reply {s:?}"),
+                },
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
     }
 }
 
@@ -401,6 +415,32 @@ pub mod tests {
             o => panic!("{o:?}"),
         }
         assert!(!w.running());
+    }
+
+    /// fails the first `n` queries, then answers normally
+    struct Flaky(Mock, u32);
+    impl Transport for Flaky {
+        fn query(&mut self, c: Cmd) -> Result<String, String> {
+            if self.1 > 0 {
+                self.1 -= 1;
+                return Err("the UPS did not answer (unplugged?)".into());
+            }
+            self.0.query(c)
+        }
+    }
+
+    #[test]
+    fn one_glitch_is_retried_but_unplugging_is_an_error() {
+        let mut d = Megatec::new(Flaky(Mock::new(0b1001), 1), "x");
+        d.settle = Duration::ZERO;
+        assert!(d.poll(false).is_ok(), "single failure survives");
+        let mut d = Megatec::new(Flaky(Mock::new(0b1001), 2), "x");
+        d.settle = Duration::ZERO;
+        assert!(d.poll(false).is_err(), "two failures in a row = lost");
+        assert!(
+            d.poll(false).is_ok(),
+            "and it recovers once it answers again"
+        );
     }
 
     #[test]

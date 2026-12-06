@@ -91,14 +91,18 @@ pub fn create(
     {
         let ctx = ctx.clone();
         TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = e
-            {
-                win::toggle(hwnd);
-                ctx.request_repaint();
+            match e {
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } => {
+                    win::toggle(hwnd);
+                    ctx.request_repaint();
+                }
+                // hovering while hidden: refresh the tooltip (one cheap pass)
+                TrayIconEvent::Enter { .. } if !win::is_shown(hwnd) => ctx.request_repaint(),
+                _ => {}
             }
         }));
     }

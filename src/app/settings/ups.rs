@@ -66,7 +66,10 @@ impl MapulseApp {
                 let (word, col) = match s.state {
                     State::Ok => ("Connected", GOOD),
                     State::Searching => ("Searching", WARM),
-                    State::NotFound => ("No UPS found (retrying every 30 s while visible)", WARM),
+                    State::NotFound => (
+                        "No UPS found (looks again every 30 s while a UPS tile is shown)",
+                        WARM,
+                    ),
                     State::Lost => ("Lost connection (retrying)", CRIT),
                     State::Off => ("Off", DIM),
                 };
@@ -101,6 +104,14 @@ impl MapulseApp {
                 }
                 if !s.error.is_empty() {
                     note(ui, &s.error);
+                }
+                if matches!(s.state, State::NotFound | State::Lost)
+                    && ui
+                        .button("Look for the UPS again")
+                        .on_hover_text("Scans USB (or asks the NUT server) now")
+                        .clicked()
+                {
+                    ups::rescan();
                 }
             }
             note(
