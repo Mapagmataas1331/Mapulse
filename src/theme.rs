@@ -80,9 +80,19 @@ pub fn sensor_color(cfg: &Config, s: &Sensor) -> Color32 {
         Kind::Power => ACCENT,
         Kind::Clock => COOL,
         Kind::Throughput => DOWN,
+        Kind::Other if s.unit == SERVICE_UNIT => {
+            if s.value > 0.5 {
+                GOOD
+            } else {
+                CRIT
+            }
+        }
         _ => TEXT,
     }
 }
+
+/// Unit of the 1/0 "service running" readings (Linux systemd units).
+pub const SERVICE_UNIT: &str = "svc";
 
 /// Pumps run at a fixed high speed, so rpm says little about heat: any
 /// running pump is "good" (cool cyan); a stopped pump is critical.
@@ -181,6 +191,13 @@ pub fn fmt_value(cfg: &Config, s: &Sensor) -> String {
         Kind::Data => fmt_bytes(v),
         Kind::Throughput => fmt_rate(v),
         Kind::Duration => fmt_duration(v),
+        Kind::Other if s.unit == SERVICE_UNIT => {
+            if v > 0.5 {
+                "running".into()
+            } else {
+                "stopped".into()
+            }
+        }
         Kind::Other => {
             let n = if v.abs() >= 100.0 || v.fract() == 0.0 {
                 format!("{:.0}", v)
@@ -214,13 +231,21 @@ pub fn split_value(cfg: &Config, s: &Sensor) -> (String, String) {
 }
 
 /// Install fonts: Segoe UI (text) + Bahnschrift (numbers) from the system,
-/// falling back to egui's built-ins when they are missing.
+/// falling back to egui's built-ins when they are missing. On Linux the
+/// desktop's own sans serif (Adwaita Sans, Cantarell, Noto Sans, DejaVu Sans,
+/// whichever is installed) is used for both.
 pub fn install_fonts(ctx: &egui::Context) {
     use egui::{FontData, FontDefinitions, FontFamily};
     let mut fonts = FontDefinitions::default();
-    let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
-    let load = |f: &str| crate::win::map_file(&format!("{windir}\\Fonts\\{f}"));
-    if let Some(b) = load("segoeui.ttf") {
+    #[cfg(windows)]
+    let (text_font, num_font) = {
+        let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+        let load = |f: &str| crate::win::map_file(&format!("{windir}\\Fonts\\{f}"));
+        (load("segoeui.ttf"), load("bahnschrift.ttf"))
+    };
+    #[cfg(not(windows))]
+    let (text_font, num_font) = (linux_font(), None::<&'static [u8]>);
+    if let Some(b) = text_font {
         fonts
             .font_data
             .insert("segoe".into(), FontData::from_static(b).into());
@@ -232,7 +257,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     }
     let num = FontFamily::Name("num".into());
     let mut num_list = Vec::new();
-    if let Some(b) = load("bahnschrift.ttf") {
+    if let Some(b) = num_font {
         fonts
             .font_data
             .insert("bahn".into(), FontData::from_static(b).into());
@@ -256,6 +281,31 @@ pub fn install_fonts(ctx: &egui::Context) {
         .unwrap_or_default();
     fonts.families.insert(FontFamily::Monospace, prop);
     ctx.set_fonts(fonts);
+}
+
+/// First installed sans serif with wide glyph coverage (arrows, degree sign,
+/// middle dot): MAPULSE_FONT=<file> overrides.
+#[cfg(not(windows))]
+fn linux_font() -> Option<&'static [u8]> {
+    if let Some(f) = std::env::var_os("MAPULSE_FONT")
+        && let Some(b) = crate::win::map_file(&f.to_string_lossy())
+    {
+        return Some(b);
+    }
+    const CANDIDATES: &[&str] = &[
+        "/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf",
+        "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf",
+        "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/cantarell/Cantarell-VF.otf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+    ];
+    CANDIDATES.iter().find_map(|p| crate::win::map_file(p))
 }
 
 /// Font sizes are snapped to half points: tiles compute sizes from their

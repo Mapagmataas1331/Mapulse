@@ -1,0 +1,674 @@
+#![cfg_attr(windows, allow(dead_code))]
+//! The stats screen shared by the Linux app and the screensaver on both
+//! platforms: a winit window, the CPU renderer and softbuffer (GDI on
+//! Windows, shared memory on Wayland / X11), so no GPU driver is ever loaded.
+//! Nothing exists while nothing is shown: the window, renderer, glyph atlas
+//! and pixels are created on show and dropped on hide.
+
+pub mod dash;
+pub mod png;
+
+use crate::config::Config;
+use crate::render::{IRect, Renderer, Target};
+use dash::Dash;
+use egui::{ViewportId, ViewportInfo};
+use std::num::NonZeroU32;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+use winit::application::ApplicationHandler;
+use winit::event::{ElementState, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::window::{Fullscreen, Window, WindowId};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mode {
+    /// a normal window with the dashboard (Linux app)
+    Window,
+    /// background: show full screen while the session is idle (Linux)
+    Idle,
+    /// full screen now, any input exits (`--preview`, Windows `/s`)
+    Full,
+    /// inside another window (Windows Screen Saver Settings preview, `/p`)
+    Child(isize),
+}
+
+pub enum IdleEvent {
+    Idle,
+    Active,
+    /// the desktop's lock screen came up / went away
+    Locked(bool),
+    Failed(String),
+}
+
+pub type IdleSink = Box<dyn Fn(IdleEvent) + Send>;
+/// Starts an idle watcher that reports through the sink.
+pub type IdleStarter = Box<dyn FnOnce(IdleSink)>;
+
+enum UserEvent {
+    Repaint(Instant),
+    Idle(IdleEvent),
+}
+
+/// The config the stats screen draws: its own tiles if it has some.
+pub fn saver_config(cfg: &Config) -> Config {
+    let mut c = cfg.clone();
+    if !cfg.saver.tiles.is_empty() {
+        c.tiles = cfg.saver.tiles.clone();
+        let (ex, ey) = crate::layout::extent(&c.tiles);
+        c.appearance.grid_cols = if cfg.saver.grid_cols > 0 {
+            cfg.saver.grid_cols
+        } else {
+            ex
+        };
+        c.appearance.grid_rows = if cfg.saver.grid_rows > 0 {
+            cfg.saver.grid_rows
+        } else {
+            ey
+        };
+    }
+    c.behavior.refresh_ms = cfg.saver.refresh_ms.clamp(500, 10_000);
+    c.appearance.bg_opacity = 1.0;
+    if !cfg.saver.animate {
+        c.behavior.anim_fps = 0;
+        c.behavior.smooth_ms = 0;
+    }
+    c
+}
+
+// ---- the window ---------------------------------------------------------------
+
+type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
+
+/// One open window with everything needed to draw it. Dropping it frees
+/// all of that (pixels, glyph atlas, compositor buffers).
+struct View {
+    window: Rc<Window>,
+    surface: Surface,
+    ctx: egui::Context,
+    renderer: Renderer,
+    pix: Vec<u32>,
+    size: (i32, i32),
+    prev_damage: Vec<IRect>,
+    shown_at: Instant,
+    cursor0: Option<(f64, f64)>,
+    snapshot: Option<String>,
+    /// plain black windows on the other monitors (full-screen saver)
+    others: Vec<(Rc<Window>, Surface)>,
+    frames: u32,
+}
+
+struct App {
+    mode: Mode,
+    cfg: Config,
+    dash: Dash,
+    proxy: EventLoopProxy<UserEvent>,
+    view: Option<View>,
+    next: Option<Instant>,
+    start: Instant,
+    locked: bool,
+    want_view: bool,
+    profile: Option<Profile>,
+}
+
+#[derive(Default)]
+struct Profile {
+    since: Option<Instant>,
+    t0: (u64, u64),
+    frames: u32,
+}
+
+pub fn run(mode: Mode, cfg: Config, idle: Option<IdleStarter>) {
+    let el = match EventLoop::<UserEvent>::with_user_event().build() {
+        Ok(el) => el,
+        Err(e) => {
+            eprintln!("mapulse: no display available: {e}");
+            return;
+        }
+    };
+    let proxy = el.create_proxy();
+    // the sampler's repaint requests (new data) wake the loop; this context
+    // never draws, so it never loads fonts
+    let bg = egui::Context::default();
+    let p2 = proxy.clone();
+    bg.set_request_repaint_callback(move |info| {
+        let when = Instant::now()
+            .checked_add(info.delay)
+            .unwrap_or_else(|| Instant::now() + Duration::from_secs(86400));
+        let _ = p2.send_event(UserEvent::Repaint(when));
+    });
+    let dcfg = if mode == Mode::Window {
+        cfg.clone()
+    } else {
+        saver_config(&cfg)
+    };
+    let dash = Dash::new(&bg, dcfg);
+    let p4 = proxy.clone();
+    dash.sampler.set_notify(Box::new(move || {
+        let _ = p4.send_event(UserEvent::Repaint(Instant::now()));
+    }));
+    if let Some(start) = idle {
+        let p3 = proxy.clone();
+        start(Box::new(move |e| {
+            let _ = p3.send_event(UserEvent::Idle(e));
+        }));
+    }
+    let mut app = App {
+        mode,
+        cfg,
+        dash,
+        proxy,
+        view: None,
+        next: None,
+        start: Instant::now(),
+        locked: false,
+        want_view: mode != Mode::Idle,
+        profile: std::env::var_os("MAPULSE_PROFILE").map(|_| Profile::default()),
+    };
+    crate::win::prof("start");
+    let _ = el.run_app(&mut app);
+}
+
+fn surface_for(window: &Rc<Window>) -> Option<Surface> {
+    let sctx = softbuffer::Context::new(window.clone()).ok()?;
+    softbuffer::Surface::new(&sctx, window.clone()).ok()
+}
+
+/// Fill a window black once (other monitors under the full-screen saver).
+fn paint_black(window: &Window, s: &mut Surface) {
+    let size = window.inner_size();
+    if let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
+        && s.resize(w, h).is_ok()
+        && let Ok(mut b) = s.buffer_mut()
+    {
+        b.fill(0);
+        let _ = b.present();
+    }
+}
+
+impl App {
+    fn open(&mut self, el: &ActiveEventLoop) {
+        if self.view.is_some() {
+            return;
+        }
+        let full = matches!(self.mode, Mode::Idle | Mode::Full);
+        let mut attrs = Window::default_attributes()
+            .with_title(crate::win::WINDOW_TITLE)
+            .with_window_icon(winit::window::Icon::from_rgba(crate::BADGE.to_vec(), 64, 64).ok());
+        #[cfg(target_os = "linux")]
+        {
+            use winit::platform::wayland::WindowAttributesExtWayland;
+            attrs = WindowAttributesExtWayland::with_name(attrs, "mapulse", "mapulse");
+        }
+        let primary = el.primary_monitor();
+        match self.mode {
+            Mode::Window => {
+                attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(
+                    self.cfg.window.w,
+                    self.cfg.window.h,
+                ));
+            }
+            Mode::Child(parent) => {
+                let Some(h) = std::num::NonZeroIsize::new(parent) else {
+                    return;
+                };
+                let raw = raw_window_handle::RawWindowHandle::Win32(
+                    raw_window_handle::Win32WindowHandle::new(h),
+                );
+                let (w, hgt) = parent_size(parent);
+                attrs = attrs
+                    .with_decorations(false)
+                    .with_inner_size(winit::dpi::PhysicalSize::new(w, hgt))
+                    .with_position(winit::dpi::PhysicalPosition::new(0, 0));
+                // SAFETY: the handle is the live preview window Windows gave us
+                attrs = unsafe { attrs.with_parent_window(Some(raw)) };
+            }
+            _ => {
+                attrs = attrs
+                    .with_decorations(false)
+                    .with_fullscreen(Some(Fullscreen::Borderless(primary.clone())));
+            }
+        }
+        let window = match el.create_window(attrs) {
+            Ok(w) => Rc::new(w),
+            Err(e) => {
+                eprintln!("mapulse: cannot open a window: {e}");
+                return;
+            }
+        };
+        if full {
+            window.set_cursor_visible(false);
+        }
+        let Some(surface) = surface_for(&window) else {
+            eprintln!("mapulse: no software surface");
+            return;
+        };
+        // the full-screen saver blanks the other monitors (black, drawn once)
+        let mut others = Vec::new();
+        if full && let Some(p) = primary.as_ref() {
+            for m in el.available_monitors().filter(|m| m != p) {
+                let a = Window::default_attributes()
+                    .with_title(crate::win::WINDOW_TITLE)
+                    .with_decorations(false)
+                    .with_fullscreen(Some(Fullscreen::Borderless(Some(m))));
+                if let Ok(w) = el.create_window(a) {
+                    let w = Rc::new(w);
+                    w.set_cursor_visible(false);
+                    if let Some(mut s) = surface_for(&w) {
+                        paint_black(&w, &mut s);
+                        others.push((w, s));
+                    }
+                }
+            }
+        }
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        crate::theme::apply_visuals(&ctx);
+        ctx.set_zoom_factor(self.cfg.appearance.ui_scale);
+        self.view = Some(View {
+            window,
+            surface,
+            ctx,
+            renderer: Renderer::default(),
+            pix: Vec::new(),
+            size: (0, 0),
+            prev_damage: Vec::new(),
+            shown_at: Instant::now(),
+            cursor0: None,
+            snapshot: std::env::var("MAPULSE_SNAPSHOT").ok(),
+            others,
+            frames: 0,
+        });
+        self.dash.set_active(true);
+        self.next = Some(Instant::now());
+        crate::win::prof("window open");
+    }
+
+    fn close(&mut self) {
+        if self.view.take().is_some() {
+            self.dash.drop_textures();
+            self.dash.set_active(false);
+            self.next = None;
+            crate::win::trim_working_set();
+            crate::win::prof("window closed");
+        }
+    }
+
+    fn frame(&mut self) {
+        let t = self.profile.as_ref().map(|_| crate::win::thread_times_us());
+        self.frame_inner();
+        if let (Some((k0, u0)), Some(p)) = (t, self.profile.as_mut()) {
+            let (k1, u1) = crate::win::thread_times_us();
+            let now = Instant::now();
+            let since = *p.since.get_or_insert_with(|| {
+                p.t0 = (k0, u0);
+                now
+            });
+            p.frames += 1;
+            let secs = (now - since).as_secs_f64();
+            if secs >= 10.0 {
+                let cpu = ((k1 - p.t0.0) + (u1 - p.t0.1)) as f64 / 1e6 / secs * 100.0;
+                crate::win::prof(format!(
+                    "stats {secs:.1}s: {} frames, ui thread {cpu:.2}% of a core",
+                    p.frames
+                ));
+                p.since = Some(now);
+                p.t0 = (k1, u1);
+                p.frames = 0;
+            }
+        }
+    }
+
+    fn frame_inner(&mut self) {
+        let Some(v) = self.view.as_mut() else { return };
+        let size = v.window.inner_size();
+        let (w, h) = (size.width.max(1) as i32, size.height.max(1) as i32);
+        let ppp = v.window.scale_factor() as f32;
+        let info = ViewportInfo {
+            native_pixels_per_point: Some(ppp),
+            focused: Some(true),
+            ..Default::default()
+        };
+        // like egui-winit: the screen in *zoomed* points
+        let z = v.ctx.zoom_factor();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(w as f32 / (ppp * z), h as f32 / (ppp * z)),
+            )),
+            time: Some(self.start.elapsed().as_secs_f64()),
+            viewports: std::iter::once((ViewportId::ROOT, info)).collect(),
+            ..Default::default()
+        };
+        let dash = &mut self.dash;
+        let full = v.ctx.run_ui(raw, |ui| dash.ui(ui));
+        if let Some(d) = full
+            .viewport_output
+            .get(&ViewportId::ROOT)
+            .map(|o| o.repaint_delay)
+            && d < Duration::from_secs(86400)
+        {
+            let when = Instant::now() + d;
+            self.next = Some(self.next.map_or(when, |n| n.min(when)));
+        }
+        v.renderer.set_textures(&full.textures_delta);
+        let resized = v.size != (w, h);
+        if resized {
+            v.size = (w, h);
+            v.pix = vec![0; (w * h) as usize];
+            v.renderer.invalidate();
+            if let (Some(nw), Some(nh)) = (NonZeroU32::new(w as u32), NonZeroU32::new(h as u32)) {
+                let _ = v.surface.resize(nw, nh);
+            }
+        }
+        let prims = v.ctx.tessellate(full.shapes, full.pixels_per_point);
+        let damage = {
+            let mut tgt = Target {
+                px: &mut v.pix,
+                w,
+                h,
+            };
+            v.renderer
+                .render(&mut tgt, &prims, full.pixels_per_point, self.dash.clear_color())
+        };
+        v.renderer.free_textures(&full.textures_delta);
+        if let Some(path) = v.snapshot.as_ref()
+            && v.shown_at.elapsed() > Duration::from_secs(4)
+        {
+            png::write(path, &v.pix, w as u32, h as u32);
+            v.snapshot = None;
+        }
+        if damage.is_empty() && !resized {
+            return;
+        }
+        present(v, &damage, resized);
+        // font loading and the first full frame leave freed heap behind:
+        // hand it back once the picture is up
+        v.frames += 1;
+        if v.frames == 3 {
+            crate::win::trim_working_set();
+        }
+    }
+}
+
+#[cfg(windows)]
+fn parent_size(parent: isize) -> (u32, u32) {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetClientRect(HWND(parent as *mut _), &mut r);
+    }
+    ((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32)
+}
+
+#[cfg(not(windows))]
+fn parent_size(_parent: isize) -> (u32, u32) {
+    (320, 200)
+}
+
+/// Copy the changed parts of our retained frame into the compositor buffer.
+/// softbuffer hands out one of two (or more) buffers; its age says how many
+/// frames old its contents are, so older buffers get earlier damage too.
+fn present(v: &mut View, damage: &[IRect], resized: bool) {
+    let (w, h) = v.size;
+    let Ok(mut buf) = v.surface.buffer_mut() else {
+        return;
+    };
+    let whole = IRect {
+        x0: 0,
+        y0: 0,
+        x1: w,
+        y1: h,
+    };
+    let rects: Vec<IRect> = match buf.age() {
+        _ if resized => vec![whole],
+        1 => damage.to_vec(),
+        2 => damage.iter().chain(v.prev_damage.iter()).copied().collect(),
+        _ => vec![whole],
+    };
+    for r in &rects {
+        let (x0, x1) = (r.x0.clamp(0, w) as usize, r.x1.clamp(0, w) as usize);
+        for y in r.y0.clamp(0, h)..r.y1.clamp(0, h) {
+            let o = y as usize * w as usize;
+            buf[o + x0..o + x1].copy_from_slice(&v.pix[o + x0..o + x1]);
+        }
+    }
+    let sb: Vec<softbuffer::Rect> = rects
+        .iter()
+        .filter_map(|r| {
+            Some(softbuffer::Rect {
+                x: r.x0.max(0) as u32,
+                y: r.y0.max(0) as u32,
+                width: NonZeroU32::new((r.x1.min(w) - r.x0.max(0)).max(0) as u32)?,
+                height: NonZeroU32::new((r.y1.min(h) - r.y0.max(0)).max(0) as u32)?,
+            })
+        })
+        .collect();
+    let _ = buf.present_with_damage(&sb);
+    v.prev_damage = damage.to_vec();
+}
+
+impl ApplicationHandler<UserEvent> for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.want_view {
+            self.open(el);
+        }
+    }
+
+    fn user_event(&mut self, el: &ActiveEventLoop, ev: UserEvent) {
+        match ev {
+            UserEvent::Repaint(when) => {
+                if self.view.is_some() {
+                    self.next = Some(self.next.map_or(when, |n| n.min(when)));
+                }
+            }
+            UserEvent::Idle(e) => match e {
+                IdleEvent::Idle => {
+                    self.want_view = true;
+                    if !self.locked {
+                        self.open(el);
+                    }
+                }
+                IdleEvent::Active => {
+                    self.want_view = false;
+                    self.close();
+                }
+                IdleEvent::Locked(l) => {
+                    // never fight the lock screen: hide under it, come back
+                    // only if still idle once it is gone
+                    self.locked = l;
+                    if l {
+                        self.close();
+                    } else if self.want_view {
+                        self.open(el);
+                    }
+                }
+                IdleEvent::Failed(msg) => {
+                    eprintln!("mapulse: no idle detection available ({msg})");
+                    el.exit();
+                }
+            },
+        }
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let Some(v) = self.view.as_mut() else { return };
+        let saver = matches!(self.mode, Mode::Idle | Mode::Full);
+        if let Some((w, s)) = v.others.iter_mut().find(|(w, _)| w.id() == id)
+            && matches!(event, WindowEvent::RedrawRequested | WindowEvent::Resized(_))
+        {
+            paint_black(w, s);
+            return;
+        }
+        // a short grace period: the compositor sends enter / focus / motion
+        // events as the window appears, which are not the user
+        let settled = v.shown_at.elapsed() > Duration::from_millis(800);
+        let mut dismiss = false;
+        match &event {
+            WindowEvent::CloseRequested | WindowEvent::Destroyed => {
+                if saver {
+                    dismiss = true;
+                } else {
+                    el.exit();
+                    return;
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                // the compositor wants pixels: resend everything we have
+                if v.size.0 > 0 {
+                    let d = [IRect {
+                        x0: 0,
+                        y0: 0,
+                        x1: v.size.0,
+                        y1: v.size.1,
+                    }];
+                    present(v, &d, true);
+                }
+                self.next = Some(self.next.unwrap_or_else(Instant::now));
+            }
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                self.next = Some(Instant::now());
+            }
+            WindowEvent::Occluded(o) if self.mode == Mode::Window => self.dash.set_active(!o),
+            WindowEvent::KeyboardInput { event, .. }
+                if saver && settled && event.state == ElementState::Pressed =>
+            {
+                dismiss = true
+            }
+            WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::Touch(_)
+                if saver && settled =>
+            {
+                dismiss = true
+            }
+            WindowEvent::CursorMoved { position, .. } if saver => {
+                let p = (position.x, position.y);
+                match v.cursor0 {
+                    None => v.cursor0 = Some(p),
+                    Some(c) if settled && ((c.0 - p.0).abs() > 8.0 || (c.1 - p.1).abs() > 8.0) => {
+                        dismiss = true
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        if dismiss {
+            if self.mode == Mode::Idle {
+                self.want_view = false;
+                self.close();
+            } else {
+                el.exit();
+            }
+        }
+    }
+
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if let Some(n) = self.next
+            && n <= Instant::now()
+        {
+            self.next = None;
+            self.frame();
+        }
+        match self.next {
+            Some(n) => el.set_control_flow(ControlFlow::WaitUntil(n)),
+            None => el.set_control_flow(ControlFlow::Wait),
+        }
+        let _ = &self.proxy;
+    }
+}
+
+// ---- headless ------------------------------------------------------------------
+
+/// `--render out.png [WxH] [scale]`: draw the dashboard once, offscreen.
+/// MAPULSE_SAVER=1 draws the screensaver layout instead.
+pub fn render_cmd(args: &[String], cfg: Config) {
+    let Some(path) = args.first() else {
+        eprintln!("usage: mapulse --render FILE.png [WxH] [SCALE]");
+        return;
+    };
+    let (w, h) = args
+        .get(1)
+        .and_then(|s| s.split_once('x'))
+        .and_then(|(a, b)| Some((a.parse::<i32>().ok()?, b.parse::<i32>().ok()?)))
+        .unwrap_or((1640, 1040));
+    let ppp: f32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(2.0);
+    
+    let mut c = if std::env::var_os("MAPULSE_SAVER").is_some() {
+        saver_config(&cfg)
+    } else {
+        cfg
+    };
+    c.behavior.smooth_ms = 0;
+    let wait = Duration::from_millis(c.behavior.refresh_ms as u64 * 2 + 400);
+    let bg = egui::Context::default();
+    let mut dash = Dash::new(&bg, c);
+    dash.set_active(true);
+    std::thread::sleep(wait);
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    crate::theme::apply_visuals(&ctx);
+    let mut renderer = Renderer::default();
+    let mut pix = vec![0u32; (w * h) as usize];
+    let start = Instant::now();
+    // a few passes: zoom settles, glyphs get uploaded
+    for _ in 0..4 {
+        let info = ViewportInfo {
+            native_pixels_per_point: Some(ppp),
+            inner_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(w as f32 / ppp, h as f32 / ppp),
+            )),
+            ..Default::default()
+        };
+        let z = ctx.zoom_factor();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(w as f32 / (ppp * z), h as f32 / (ppp * z)),
+            )),
+            time: Some(start.elapsed().as_secs_f64()),
+            viewports: std::iter::once((ViewportId::ROOT, info)).collect(),
+            ..Default::default()
+        };
+        let full = ctx.run_ui(raw, |ui| dash.ui(ui));
+        renderer.set_textures(&full.textures_delta);
+        let prims = ctx.tessellate(full.shapes, full.pixels_per_point);
+        let mut tgt = Target {
+            px: &mut pix,
+            w,
+            h,
+        };
+        renderer.render(&mut tgt, &prims, full.pixels_per_point, dash.clear_color());
+        renderer.free_textures(&full.textures_delta);
+    }
+    dash.set_active(false);
+    if png::write(path, &pix, w as u32, h as u32) {
+        eprintln!("wrote {path} ({w}x{h})");
+    } else {
+        eprintln!("mapulse: cannot write {path}");
+        std::process::exit(1);
+    }
+}
+
+/// `--sensors`: every reading with its id, for hand-editing tile lists.
+pub fn sensors_cmd(cfg: Config) {
+    let wait = Duration::from_millis(cfg.behavior.refresh_ms as u64 * 2 + 400);
+    let bg = egui::Context::default();
+    let mut dash = Dash::new(&bg, cfg.clone());
+    dash.set_active(true);
+    std::thread::sleep(wait);
+    {
+        let st = dash.sampler.store();
+        for s in st.fresh() {
+            println!(
+                "{:<34} {:<22} {:<24} {}",
+                s.id,
+                s.group,
+                s.name,
+                crate::theme::fmt_value(&cfg, s)
+            );
+        }
+    }
+    dash.set_active(false);
+}
+

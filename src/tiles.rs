@@ -812,7 +812,7 @@ fn disk(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         let n = (vh / row_h).floor() as usize;
         for (i, (name, pct, id)) in vols.iter().take(n).enumerate() {
             let y = vr.top() + i as f32 * row_h + row_h * 0.5;
-            p.text(
+            let nr = p.text(
                 pos2(vr.left(), y),
                 Align2::LEFT_CENTER,
                 name,
@@ -831,7 +831,8 @@ fn disk(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
                 DIM,
             );
             let br = Rect::from_min_max(
-                pos2(vr.left() + 22.0, y - 2.5),
+                // drive letters fit in 22 px; Linux volume names are longer
+                pos2((vr.left() + 22.0).max(nr.right() + 6.0), y - 2.5),
                 pos2(tr.left() - 8.0, y + 2.5),
             );
             if br.width() > 10.0 {

@@ -1,4 +1,5 @@
 //! Persistent settings + layout: %APPDATA%\Mapulse\config.toml
+//! (Linux: ~/.config/mapulse/config.toml)
 
 use crate::layout::Tile;
 use serde::{Deserialize, Serialize};
@@ -412,6 +413,76 @@ pub struct Config {
     pub settings_window: WindowCfg,
     /// UPS monitoring (its own profile: source, logging, estimates, alerts)
     pub ups: crate::ups::UpsCfg,
+    /// the full-screen stats screen shown when the PC is idle (Linux)
+    pub saver: SaverCfg,
+    /// Linux-only sensor extras
+    pub linux: LinuxCfg,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct SaverCfg {
+    /// seconds without keyboard / mouse input before the stats appear
+    pub idle_s: u32,
+    /// tiles of the stats screen; empty = the same tiles as the window
+    pub tiles: Vec<Tile>,
+    /// grid of `tiles` (0 = from the tiles)
+    pub grid_cols: i32,
+    pub grid_rows: i32,
+    /// how often the sensors are read while the stats screen shows, ms
+    pub refresh_ms: u32,
+    /// `mapulse --screensaver` does nothing while this is off
+    pub enabled: bool,
+    /// spinning fans and eased values on the stats screen (off = a still
+    /// picture redrawn only when new data arrives, the cheapest)
+    pub animate: bool,
+}
+
+impl Default for SaverCfg {
+    fn default() -> Self {
+        Self {
+            idle_s: 300,
+            tiles: Vec::new(),
+            grid_cols: 0,
+            grid_rows: 0,
+            refresh_ms: 2000,
+            enabled: true,
+            animate: false,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[serde(default)]
+pub struct LinuxCfg {
+    /// systemd units shown as running / stopped; empty = detect well-known
+    /// server units (Samba, SFTPGo, Caddy, nginx, Docker, ...)
+    pub services: Vec<String>,
+    /// disks whose temperature is read with `sudo -n smartctl` (USB SSDs
+    /// have no kernel sensor); each needs a matching sudoers rule
+    pub smart: Vec<SmartDisk>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct SmartDisk {
+    /// stable device path, e.g. /dev/disk/by-id/usb-...-0:0
+    pub dev: String,
+    /// shown as "Disk <name>"
+    pub name: String,
+    /// smartctl -d type ("sat" for USB-SATA bridges)
+    #[serde(rename = "type")]
+    pub dtype: String,
+}
+
+impl Default for SmartDisk {
+    fn default() -> Self {
+        Self {
+            dev: String::new(),
+            name: "disk".into(),
+            dtype: "sat".into(),
+        }
+    }
 }
 
 fn settings_window_default() -> WindowCfg {
@@ -442,6 +513,8 @@ impl Default for Config {
             custom: None,
             settings_window: settings_window_default(),
             ups: crate::ups::UpsCfg::default(),
+            saver: SaverCfg::default(),
+            linux: LinuxCfg::default(),
         }
     }
 }
@@ -457,6 +530,18 @@ impl Config {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub fn dir() -> PathBuf {
+    // $XDG_CONFIG_HOME/mapulse, normally ~/.config/mapulse
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("mapulse")
+}
+
+#[cfg(not(target_os = "linux"))]
 pub fn dir() -> PathBuf {
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)

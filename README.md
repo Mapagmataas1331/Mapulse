@@ -5,12 +5,15 @@
 <h1 align="center">Mapulse</h1>
 
 <p align="center">
-  <b>Your PC's pulse, in tiles.</b> Temps, fans, load, power and your UPS, in a tiny white-on-black widget for Windows.
+  <b>Your PC's pulse, in tiles.</b> Temps, fans, load, power and your UPS, in a tiny white-on-black widget for Windows and Linux, and as a screensaver.
 </p>
 
 <p align="center">
   <a href="https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/Mapulse-windows-x64.zip">
     <img src="https://img.shields.io/badge/Download-Windows%2010%20%2F%2011-34d399?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows">
+  </a>
+  <a href="https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse-linux-x86_64.tar.gz">
+    <img src="https://img.shields.io/badge/Download-Linux%20x86__64-22d3ee?style=for-the-badge&logo=linux&logoColor=white" alt="Download for Linux">
   </a>
 </p>
 
@@ -161,6 +164,57 @@ while hidden. When one is out you get a short notice; **Settings → About** (or
 shows it. Nothing is downloaded until you confirm. Mapulse then downloads the new files, checks their SHA-256, swaps
 them in and restarts. Turn automatic checks off in **Settings → About**. Details in [docs/RELEASING.md](docs/RELEASING.md).
 
+### Screensaver (Windows)
+
+Turn on **Settings → Behavior → Use as Windows screensaver**. Mapulse copies itself to `%APPDATA%\Mapulse\mapulse.scr`
+and sets it as your screensaver for your user only (no admin). The stats show full screen after the wait you pick; any key,
+click or mouse move closes them. Turning it off puts your previous screensaver settings back. The zip also has
+`mapulse.scr`: right-click → *Install* works too. The tray app is unchanged while the screensaver isn't showing.
+
+## Linux
+
+<p align="center">
+  <img src="docs/screenshots/linux-screensaver.png" alt="Mapulse idle stats screen on a 2016 MacBook Pro running Arch Linux with GNOME" width="760">
+</p>
+
+One binary for x86_64 or aarch64 that runs on any distro with glibc 2.28 or newer (2018+), on GNOME, KDE, wlroots
+compositors or X11. Nothing to install: Wayland, X11, NVIDIA NVML and fonts are loaded at run time when present.
+
+```sh
+tar xzf mapulse-linux-x86_64.tar.gz && cd mapulse-linux-x86_64
+./mapulse                         # the dashboard in a window
+./mapulse --install-screensaver   # idle stats screen (a systemd user service)
+./mapulse --sensors               # everything Mapulse found on this machine
+```
+
+Sensors are found, not configured: every hwmon chip (CPU, chipset, Apple SMC, NVMe, drivetemp, batteries…), thermal
+zones as a fallback, AMD GPUs (load, VRAM, power, clock), Intel GPU clocks, NVIDIA through NVML, disks, mounted
+volumes, network and well-known services (systemd units). The default tiles are picked from what exists.
+
+**Idle stats screen.** After `[saver] idle_s` seconds without input (GNOME's idle monitor, `ext-idle-notify-v1` on
+other Wayland compositors, or the X11 screensaver extension), the stats cover the screen; any input closes them, and a
+locked session is never covered. Hidden, it reads no sensors and draws nothing (0% CPU, about 8–10 MB). Shown on a
+2016 MacBook Pro at 2560×1600: about 1.5% of one core. Turn it off with `./mapulse --remove-screensaver`, or set
+`[saver] enabled = false`.
+
+**Disk temperatures over USB** need `smartctl` as root. To allow just one read-only command, add a sudoers file, for example
+`/etc/sudoers.d/mapulse-smartctl` (check it with `visudo -c`):
+
+```text
+ma ALL=(root) NOPASSWD: /usr/bin/smartctl -j -A -d sat /dev/disk/by-id/usb-YOUR_DISK
+```
+
+and list the disk in `~/.config/mapulse/config.toml`:
+
+```toml
+[[linux.smart]]
+dev = "/dev/disk/by-id/usb-YOUR_DISK"
+name = "data"
+type = "sat"
+```
+
+Without the rule the tile simply leaves that temperature out.
+
 ## Files Mapulse creates
 
 | Place | Path | What |
@@ -170,6 +224,8 @@ them in and restarts. Turn automatic checks off in **Settings → About**. Detai
 | Updates | `%APPDATA%\Mapulse\update.toml` | Last check time, auto on/off, skipped version |
 | UPS log | `%APPDATA%\Mapulse\ups-log.csv` | One row a minute while a UPS is found |
 | Sensor service | `C:\Program Files\Mapulse\` | Service copy of the helper (only after sensor setup) |
+| Screensaver | `%APPDATA%\Mapulse\mapulse.scr` | Only while *Use as Windows screensaver* is on |
+| Linux | `~/.config/mapulse/config.toml`, `~/.config/systemd/user/mapulse-saver.service` | Settings; the idle-screen service (only after `--install-screensaver`) |
 
 ---
 

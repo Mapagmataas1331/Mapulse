@@ -1,22 +1,29 @@
 [package]
 name = "mapulse"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 description = "Mapulse - a tiny, efficient hardware monitor with a tile layout, tray mode and transparency"
 license-file = "LICENSE"
 build = "build.rs"
 
 [dependencies]
-# already in the tree via egui-winit; used directly for "Import layout"
-arboard = { version = "3", default-features = false }
 egui = "0.37"
-egui-winit = { version = "0.37", default-features = false, features = ["clipboard"] }
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 rustc-hash = "2"
-tray-icon = "0.27"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
+raw-window-handle = "0.6"
+# NVIDIA sensors; the library is loaded at run time and is optional
 nvml-wrapper = "0.13"
+# the screensaver / Linux window present through it (GDI on Windows,
+# shared memory on Wayland / X11)
+softbuffer = { version = "0.4", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+# already in the tree via egui-winit; used directly for "Import layout"
+arboard = { version = "3", default-features = false }
+egui-winit = { version = "0.37", default-features = false, features = ["clipboard"] }
+tray-icon = "0.27"
 windows = { version = "0.62", features = [
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_HumanInterfaceDevice",
@@ -43,7 +50,19 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
-raw-window-handle = "0.6"
+
+# Linux: same CPU renderer, pixels handed to Wayland/X11 through softbuffer
+# (shared memory, no GPU driver in the process); all client libraries are
+# loaded at run time, so the binary has no link-time dependency on them
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "x11"] }
+softbuffer = { version = "0.4", default-features = false, features = ["wayland", "wayland-dlopen", "x11", "x11-dlopen"] }
+libc = "0.2"
+# idle detection: ext-idle-notify-v1 (KDE, wlroots, ...) and the X11
+# screensaver extension; libwayland / libxcb are loaded at run time
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+x11rb = { version = "0.13", features = ["allow-unsafe-code", "dl-libxcb", "screensaver"] }
 
 [build-dependencies]
 embed-resource = "3"

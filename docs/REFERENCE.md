@@ -147,6 +147,39 @@ Usage:
   to configure it, and × to remove it. *Add tile*, *Reset layout* and the grid size (cols × rows) are in the bottom toolbar.
 - Scroll the mouse wheel over Temperatures or List tiles to page through long lists.
 
+## Screensaver and Linux (v0.10)
+
+`src/saver/` is the stats screen shared by the Linux app and both screensavers: a winit window, the CPU renderer and
+softbuffer (GDI on Windows, shared memory on Wayland / X11). Everything of the window (pixels, glyph atlas, compositor
+buffers) is created when it shows and dropped when it hides; the sensor sampler runs only while it shows. By default the
+stats screen is a still picture redrawn once per sample (`[saver] animate = false`: no fan spin or easing).
+
+Windows, `mapulse.scr` (the same program): `/s` full screen on the primary monitor (others go black), `/p <hwnd>` the
+preview in Screen Saver Settings, `/c` opens Settings. Installing writes only `SCRNSAVE.EXE`, `ScreenSaveActive` and
+`ScreenSaveTimeOut` under `HKCU\Control Panel\Desktop`; the previous values are kept in `HKCU\Software\Mapulse\ScreenSaverBefore`
+and restored on removal (`src/scr.rs`).
+
+Linux (`src/linux/`, `src/sensors/linux.rs`): `mapulse` (window), `--screensaver` (idle stats screen; idle comes from
+GNOME Mutter's IdleMonitor over D-Bus, `ext-idle-notify-v1`, or X11 MIT-SCREEN-SAVER), `--preview`, `--sensors`,
+`--render FILE.png [WxH] [SCALE]`, `--install-screensaver` / `--remove-screensaver` (systemd user unit), `--version`.
+Release builds: `cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.28` (and aarch64).
+
+```toml
+[saver]
+idle_s = 300        # seconds without input
+tiles = []          # empty = the window's tiles
+refresh_ms = 2000
+enabled = true
+animate = false
+
+[linux]
+services = []       # systemd units; empty = well-known ones that exist
+[[linux.smart]]     # SMART temperature via `sudo -n smartctl` (needs a sudoers rule)
+dev = "/dev/disk/by-id/..."
+name = "data"
+type = "sat"
+```
+
 ## Sensor sources
 
 | Source | What it gives | Cost | Needs |

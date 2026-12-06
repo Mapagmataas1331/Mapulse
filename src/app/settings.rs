@@ -1778,6 +1778,34 @@ impl MapulseApp {
                 self.autostart = crate::win::autostart_enabled();
             }
         });
+        let sv = &mut self.cfg.saver;
+        group(ui, "Screensaver", |ui| {
+            let mut on = crate::scr::installed_cached();
+            if toggle(
+                ui,
+                &mut on,
+                "Use as Windows screensaver",
+                "Shows the stats full screen after the idle time; any key or mouse move closes it. Per user, no admin; turning it off restores your previous screensaver.",
+            ) {
+                crate::scr::set(on, sv.idle_s);
+            }
+            let mut mins = (sv.idle_s / 60).max(1);
+            ui.horizontal(|ui| {
+                ui.label("Wait");
+                if ui
+                    .add(egui::DragValue::new(&mut mins).range(1..=600).suffix(" min"))
+                    .changed()
+                {
+                    sv.idle_s = mins * 60;
+                    if on {
+                        crate::scr::set(true, sv.idle_s);
+                    }
+                }
+            });
+            if let Some(e) = crate::scr::last_error() {
+                ui.label(RichText::new(e).small().color(CRIT));
+            }
+        });
         let b = &mut self.cfg.behavior;
         group(ui, "Hotkey", |ui| {
             row(ui, "Show / hide", |ui| {

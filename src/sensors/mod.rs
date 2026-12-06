@@ -6,12 +6,20 @@
 //! into a reusable [`Batch`] (no allocations in steady state), which is merged
 //! into the shared [`Store`] under a short lock.
 
+#[cfg(windows)]
 pub mod hwinfo;
+#[cfg(windows)]
 pub mod lhm;
+#[cfg(target_os = "linux")]
+pub mod linux;
+#[cfg(windows)]
 pub mod native;
 pub mod nvml;
 pub mod sim;
+#[cfg(windows)]
 pub mod sysinfo;
+#[cfg(target_os = "linux")]
+use linux as sysinfo;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
@@ -253,6 +261,10 @@ pub struct Store {
     pub sensors: Vec<Sensor>,
     index: HashMap<String, usize>,
     roles: [Option<usize>; ROLE_COUNT],
+    /// batches each role has been missing from; a role that skips a sample
+    /// (a counter with no fresh data this tick, a slower reading) keeps
+    /// its last value for a while instead of making its row blink
+    role_miss: [u8; ROLE_COUNT],
     pub info: Info,
     pub sources: Vec<SourceStatus>,
     pub tick: u64,
@@ -270,6 +282,7 @@ impl Default for Store {
             sensors: Vec::new(),
             index: HashMap::new(),
             roles: [None; ROLE_COUNT],
+            role_miss: [0; ROLE_COUNT],
             info: Info::default(),
             sources: Vec::new(),
             tick: 0,
@@ -279,6 +292,9 @@ impl Default for Store {
         }
     }
 }
+
+/// how many samples in a row a role may be missing before it disappears
+const ROLE_HOLD: u8 = 10;
 
 impl Store {
     /// `key` is either a sensor id or `@role.key`.
@@ -322,6 +338,7 @@ impl Store {
         for s in &mut self.sensors {
             s.fresh = false;
         }
+        let prev = self.roles;
         self.roles = [None; ROLE_COUNT];
         self.map.clear();
         for it in &b.items[..b.n] {
@@ -361,6 +378,14 @@ impl Store {
         for &(role, item) in &b.roles {
             if self.roles[role as usize].is_none() {
                 self.roles[role as usize] = Some(self.map[item]);
+            }
+        }
+        for r in 0..ROLE_COUNT {
+            if self.roles[r].is_some() {
+                self.role_miss[r] = 0;
+            } else if prev[r].is_some() && self.role_miss[r] < ROLE_HOLD {
+                self.role_miss[r] += 1;
+                self.roles[r] = prev[r];
             }
         }
         self.sources.clone_from(&b.sources);
@@ -520,6 +545,10 @@ struct Shared {
     ctl: Mutex<Ctl>,
     cv: Condvar,
     store: Mutex<Store>,
+    /// extra wake-up after each sample, for loops without a running egui
+    /// context (the idle stats screen): egui dedupes repaint requests until
+    /// its next pass, which a context that never draws never has
+    notify: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 #[derive(Clone)]
@@ -539,6 +568,7 @@ impl Sampler {
             }),
             cv: Condvar::new(),
             store: Mutex::new(Store::default()),
+            notify: Mutex::new(None),
         });
         let s2 = sh.clone();
         std::thread::Builder::new()
@@ -547,6 +577,10 @@ impl Sampler {
             .spawn(move || run(s2, ctx))
             .expect("spawn sampler");
         Self { sh }
+    }
+
+    pub fn set_notify(&self, f: Box<dyn Fn() + Send>) {
+        *self.sh.notify.lock().unwrap() = Some(f);
     }
 
     pub fn set_active(&self, active: bool) {
@@ -590,6 +624,25 @@ struct Backends {
     using_hwinfo: bool,
 }
 
+#[cfg(target_os = "linux")]
+fn build(opts: &SourceOpts, _elevated: bool) -> Backends {
+    let mut list: Vec<Box<dyn Backend>> = vec![Box::new(linux::Linux::new())];
+    // NVIDIA: libnvidia-ml.so.1 is loaded at run time when the driver is there
+    if opts.nvml
+        && let Some(nv) = nvml::Nv::new()
+    {
+        list.push(Box::new(nv));
+    }
+    if opts.sim_pump {
+        list.push(Box::new(sim::Sim::new()));
+    }
+    Backends {
+        list,
+        using_hwinfo: false,
+    }
+}
+
+#[cfg(windows)]
 fn build(opts: &SourceOpts, elevated: bool) -> Backends {
     let mut list: Vec<Box<dyn Backend>> = Vec::new();
     let hw = if opts.hwinfo {
@@ -671,7 +724,9 @@ fn run(sh: Arc<Shared>, ctx: egui::Context) {
         let info_job = info.is_none().then(|| std::thread::spawn(sysinfo::collect));
         // Re-check every ~15 polls whether HWiNFO shared memory appeared/vanished.
         probe += 1;
+        #[cfg_attr(not(windows), allow(unused_mut))]
         let mut need = rebuild || backends.is_none();
+        #[cfg(windows)]
         if !need && opts.hwinfo && probe.is_multiple_of(15) {
             let present = hwinfo::HwInfo::available();
             if backends.as_ref().is_some_and(|b| b.using_hwinfo != present) {
@@ -714,6 +769,9 @@ fn run(sh: Arc<Shared>, ctx: egui::Context) {
         sh.store.lock().unwrap().apply(&batch);
         // a zero-delay request makes egui paint twice; one frame is enough
         ctx.request_repaint_after(Duration::from_micros(1));
+        if let Some(f) = sh.notify.lock().unwrap().as_ref() {
+            f();
+        }
 
         // --- wait for the next tick (wakes early on hide / settings change) --
         let deadline = t0 + interval;

@@ -135,6 +135,11 @@ fn sensor(cfg: &Config, st: &Store, s: &Sensor) -> Alert {
         Kind::Temperature => temp(cfg, Some(s), 0.0),
         Kind::Load => load(cfg, Some(s.target), t.load_warn, t.load_crit),
         Kind::Fan => fan(cfg, st, s),
+        // a stopped service (Linux server view) is always critical
+        Kind::Other if s.unit == crate::theme::SERVICE_UNIT && s.target < 0.5 => Alert {
+            level: 1.0,
+            color: CRIT,
+        },
         _ => Alert::CALM,
     }
 }

@@ -8,7 +8,7 @@ Same layout as PocketCam: one public repo. `main` is the app, the `website` bran
 1. Bump `version` in `Cargo.toml` (and commit `Cargo.lock`), then push to `main`.
 2. **Release** (`.github/workflows/release.yml`, `windows-latest`) sees a version without a release, then:
    - runs `cargo test` and `build.ps1` (app + Native AOT sensor helper);
-   - creates the GitHub Release `vX.Y.Z` with `mapulse.exe`, `mapulse-sensord.exe`, `Mapulse-windows-x64.zip`,
+   - creates the GitHub Release `vX.Y.Z` with `mapulse.exe`, `mapulse-sensord.exe`, `Mapulse-windows-x64.zip` (with `mapulse.scr`), `mapulse-linux-x86_64.tar.gz`, `mapulse-linux-aarch64.tar.gz` (built first by the `linux` job with cargo-zigbuild against glibc 2.28),
      `SHA256SUMS` and `latest.toml`; the notes are the commit subjects since the last tag.
 
 A push to `main` or a tag whose version already has a release exits green and does nothing, so a second run from the same push (a version bump plus its tag) never shows as a failed check. To rebuild and replace the assets, run the workflow by hand. The workflow never commits, so it adds no contributors.
