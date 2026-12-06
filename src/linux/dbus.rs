@@ -289,7 +289,14 @@ impl Bus {
         Ok(bus)
     }
 
-    fn send(&mut self, dest: &str, path: &str, iface: &str, member: &str, args: &[Val]) -> std::io::Result<u32> {
+    fn send(
+        &mut self,
+        dest: &str,
+        path: &str,
+        iface: &str,
+        member: &str,
+        args: &[Val],
+    ) -> std::io::Result<u32> {
         self.serial += 1;
         let mut body = W(Vec::new());
         for a in args {
@@ -358,7 +365,14 @@ impl Bus {
 
     /// Call a method and wait for its reply (signals that arrive meanwhile
     /// are kept for `next`).
-    pub fn call(&mut self, dest: &str, path: &str, iface: &str, member: &str, args: &[Val]) -> std::io::Result<Msg> {
+    pub fn call(
+        &mut self,
+        dest: &str,
+        path: &str,
+        iface: &str,
+        member: &str,
+        args: &[Val],
+    ) -> std::io::Result<Msg> {
         let serial = self.send(dest, path, iface, member, args)?;
         loop {
             let m = self.read_msg()?;

@@ -7,8 +7,8 @@
 
 use std::path::PathBuf;
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ, RegCloseKey, RegCreateKeyExW,
-    RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, REG_OPTION_NON_VOLATILE,
+    HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
+    RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     SPI_SETSCREENSAVEACTIVE, SPIF_SENDCHANGE, SystemParametersInfoW,
@@ -26,7 +26,9 @@ pub enum Arg {
 pub fn parse() -> Option<Arg> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let first = args.first()?.to_ascii_lowercase();
-    let first = first.strip_prefix('/').or_else(|| first.strip_prefix('-'))?;
+    let first = first
+        .strip_prefix('/')
+        .or_else(|| first.strip_prefix('-'))?;
     let (flag, rest) = match first.split_once(':') {
         Some((f, r)) => (f.to_owned(), Some(r.to_owned())),
         None => (first.to_owned(), None),
@@ -63,7 +65,14 @@ fn open(path: &str, write: bool) -> Option<HKEY> {
             )
             .is_ok()
         } else {
-            RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), None, KEY_READ, &mut k).is_ok()
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(path),
+                None,
+                KEY_READ,
+                &mut k,
+            )
+            .is_ok()
         }
     };
     ok.then_some(k)
@@ -122,7 +131,7 @@ pub fn installed() -> bool {
     };
     let v = get(k, KEYS[0]);
     close(k);
-    v.is_some_and(|v| PathBuf::from(v) == scr_path())
+    v.is_some_and(|v| std::path::Path::new(&v) == scr_path())
 }
 
 fn notify(active: bool) {
@@ -229,11 +238,25 @@ pub fn installed_cached() -> bool {
 }
 
 pub fn set(on: bool, idle_s: u32) {
-    let r = if on { install(idle_s) } else { remove(); Ok(()) };
+    let r = if on {
+        install(idle_s)
+    } else {
+        remove();
+        Ok(())
+    };
     *ERROR.lock().unwrap() = r.err();
     STATE.store(0, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn last_error() -> Option<String> {
     ERROR.lock().unwrap().clone()
+}
+
+/// Windows' own Screen Saver Settings dialog (preview, wait, "on resume").
+pub fn open_settings() {
+    use std::os::windows::process::CommandExt;
+    let _ = std::process::Command::new("control.exe")
+        .args(["desk.cpl,,@screensaver"])
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .spawn();
 }

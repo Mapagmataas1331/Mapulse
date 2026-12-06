@@ -69,7 +69,9 @@ pub fn saver_config(cfg: &Config) -> Config {
     c.behavior.refresh_ms = cfg.saver.refresh_ms.clamp(500, 10_000);
     c.appearance.bg_opacity = 1.0;
     if !cfg.saver.animate {
-        c.behavior.anim_fps = 0;
+        // fans may still turn (a few small rects per frame); values jump
+        // to each new sample, alerts don't pulse
+        c.behavior.anim_fps = cfg.saver.fan_fps.min(30);
         c.behavior.smooth_ms = 0;
     }
     c
@@ -367,8 +369,12 @@ impl App {
                 w,
                 h,
             };
-            v.renderer
-                .render(&mut tgt, &prims, full.pixels_per_point, self.dash.clear_color())
+            v.renderer.render(
+                &mut tgt,
+                &prims,
+                full.pixels_per_point,
+                self.dash.clear_color(),
+            )
         };
         v.renderer.free_textures(&full.textures_delta);
         if let Some(path) = v.snapshot.as_ref()
@@ -398,7 +404,10 @@ fn parent_size(parent: isize) -> (u32, u32) {
     unsafe {
         let _ = GetClientRect(HWND(parent as *mut _), &mut r);
     }
-    ((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32)
+    (
+        (r.right - r.left).max(1) as u32,
+        (r.bottom - r.top).max(1) as u32,
+    )
 }
 
 #[cfg(not(windows))]
@@ -495,7 +504,10 @@ impl ApplicationHandler<UserEvent> for App {
         let Some(v) = self.view.as_mut() else { return };
         let saver = matches!(self.mode, Mode::Idle | Mode::Full);
         if let Some((w, s)) = v.others.iter_mut().find(|(w, _)| w.id() == id)
-            && matches!(event, WindowEvent::RedrawRequested | WindowEvent::Resized(_))
+            && matches!(
+                event,
+                WindowEvent::RedrawRequested | WindowEvent::Resized(_)
+            )
         {
             paint_black(w, s);
             return;
@@ -535,7 +547,9 @@ impl ApplicationHandler<UserEvent> for App {
             {
                 dismiss = true
             }
-            WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::Touch(_)
+            WindowEvent::MouseInput { .. }
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::Touch(_)
                 if saver && settled =>
             {
                 dismiss = true
@@ -592,7 +606,7 @@ pub fn render_cmd(args: &[String], cfg: Config) {
         .and_then(|(a, b)| Some((a.parse::<i32>().ok()?, b.parse::<i32>().ok()?)))
         .unwrap_or((1640, 1040));
     let ppp: f32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(2.0);
-    
+
     let mut c = if std::env::var_os("MAPULSE_SAVER").is_some() {
         saver_config(&cfg)
     } else {
@@ -633,11 +647,7 @@ pub fn render_cmd(args: &[String], cfg: Config) {
         let full = ctx.run_ui(raw, |ui| dash.ui(ui));
         renderer.set_textures(&full.textures_delta);
         let prims = ctx.tessellate(full.shapes, full.pixels_per_point);
-        let mut tgt = Target {
-            px: &mut pix,
-            w,
-            h,
-        };
+        let mut tgt = Target { px: &mut pix, w, h };
         renderer.render(&mut tgt, &prims, full.pixels_per_point, dash.clear_color());
         renderer.free_textures(&full.textures_delta);
     }
@@ -671,4 +681,3 @@ pub fn sensors_cmd(cfg: Config) {
     }
     dash.set_active(false);
 }
-

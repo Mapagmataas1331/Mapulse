@@ -157,7 +157,12 @@ stats screen is a still picture redrawn once per sample (`[saver] animate = fals
 Windows, `mapulse.scr` (the same program): `/s` full screen on the primary monitor (others go black), `/p <hwnd>` the
 preview in Screen Saver Settings, `/c` opens Settings. Installing writes only `SCRNSAVE.EXE`, `ScreenSaveActive` and
 `ScreenSaveTimeOut` under `HKCU\Control Panel\Desktop`; the previous values are kept in `HKCU\Software\Mapulse\ScreenSaverBefore`
-and restored on removal (`src/scr.rs`).
+and restored on removal (`src/scr.rs`). String resource 1 (`assets/app.rc`) is the name the Screen Saver Settings list
+shows. That dialog lists only `.scr` files in the Windows / System32 / SysWOW64 folders plus the selected one, so a
+per-user install is listed once it is selected.
+
+GNOME lock screen: `extras/gnome-shell/mapulse-lock@ma.cyou` (GNOME 45+), active only in the `unlock-dialog` session
+mode, reading `/proc` and `/sys` every 3 s while locked.
 
 Linux (`src/linux/`, `src/sensors/linux.rs`): `mapulse` (window), `--screensaver` (idle stats screen; idle comes from
 GNOME Mutter's IdleMonitor over D-Bus, `ext-idle-notify-v1`, or X11 MIT-SCREEN-SAVER), `--preview`, `--sensors`,

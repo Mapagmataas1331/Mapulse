@@ -46,7 +46,11 @@ impl Dash {
         );
         // the UPS client only when a tile shows it (the tray app may already
         // be talking to the same UPS)
-        if cfg.tiles.iter().any(|t| t.kind == crate::layout::TileKind::Ups) {
+        if cfg
+            .tiles
+            .iter()
+            .any(|t| t.kind == crate::layout::TileKind::Ups)
+        {
             crate::ups::spawn(ctx.clone(), cfg.ups.clone(), false);
         }
         Self {
@@ -137,7 +141,7 @@ impl Dash {
         self.anim.fan_fps = 0.0;
         let dt = self.anim.dt;
         // a still picture: no fan spin, no easing, frames only on new data
-        let still = self.cfg.behavior.anim_fps == 0 && self.cfg.behavior.smooth_ms == 0;
+        let still = self.cfg.behavior.smooth_ms == 0 && !self.cfg.saver.animate;
         self.fit_zoom(&ctx);
 
         let full = ui.max_rect();
@@ -255,7 +259,8 @@ impl Dash {
 
         // same repaint policy as the window: frames only while something moves
         let fps = if still {
-            0.0
+            // only the fans move: frames at the rate they need, nothing else
+            self.anim.fan_fps
         } else if self.anim.animating {
             (if self.cfg.behavior.anim_fps > 0 {
                 self.cfg.behavior.anim_fps

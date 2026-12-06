@@ -805,7 +805,8 @@ fn disk(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
     let mut top = body;
     let row_h = 14.0 * c.k;
     let want = vols.len() as f32 * row_h;
-    if body.height() > 120.0 && !vols.is_empty() {
+    // volumes need about two rows plus a short graph above them
+    if body.height() > 84.0 && !vols.is_empty() {
         let vh = want.min(body.height() * 0.45);
         let vr = Rect::from_min_max(pos2(body.left(), body.bottom() - vh), body.max);
         top.set_bottom(vr.top() - 6.0);

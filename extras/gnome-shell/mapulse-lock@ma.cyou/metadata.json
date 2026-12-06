@@ -1,0 +1,8 @@
+{
+  "uuid": "mapulse-lock@ma.cyou",
+  "name": "Mapulse lock screen stats",
+  "description": "A small Mapulse stats panel on the GNOME lock screen: CPU load and temperature, memory, uptime. Reads /proc and /sys only while the screen is locked, every few seconds; does nothing otherwise.",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+  "session-modes": ["user", "unlock-dialog"],
+  "url": "https://github.com/Mapagmataas1331/Mapulse"
+}

@@ -166,10 +166,28 @@ them in and restarts. Turn automatic checks off in **Settings → About**. Detai
 
 ### Screensaver (Windows)
 
-Turn on **Settings → Behavior → Use as Windows screensaver**. Mapulse copies itself to `%APPDATA%\Mapulse\mapulse.scr`
-and sets it as your screensaver for your user only (no admin). The stats show full screen after the wait you pick; any key,
-click or mouse move closes them. Turning it off puts your previous screensaver settings back. The zip also has
-`mapulse.scr`: right-click → *Install* works too. The tray app is unchanged while the screensaver isn't showing.
+Turn on **Settings → Behavior → Screensaver → Use as Windows screensaver**. Mapulse copies itself to
+`%APPDATA%\Mapulse\mapulse.scr` and makes it your screensaver for your user only (no admin). From then on Windows'
+own **Screen Saver Settings** list it as *Mapulse*, with a live preview; the button next to the toggle opens that dialog.
+The stats show full screen after the wait you pick; any key, click or mouse move closes them. Turning the toggle off
+puts your previous screensaver settings back.
+
+Why a toggle and not just the list: Windows' Screen Saver Settings only lists `.scr` files in `C:\Windows\System32`
+(and `SysWOW64` / `C:\Windows`), which needs admin, plus whichever screensaver is currently selected. The toggle makes
+Mapulse the selected one, so it shows up without admin. The zip also has `mapulse.scr`: right-click → *Install* does
+the same. The tray app is unchanged while the screensaver isn't showing.
+
+### Lock screen
+
+- **GNOME (Linux):** the release includes a small GNOME Shell extension, `gnome-shell/mapulse-lock@ma.cyou`, that puts
+  CPU load and temperature, memory, load average and uptime in the corner of the lock screen. It reads `/proc` and
+  `/sys` every 3 seconds **only while the screen is locked** and has no timer at all otherwise. Install:
+  `cp -r gnome-shell/mapulse-lock@ma.cyou ~/.local/share/gnome-shell/extensions/`, log out and back in (Wayland), then
+  `gnome-extensions enable mapulse-lock@ma.cyou`.
+- **Windows:** not available. Third-party lock-screen widgets on Windows 11 come only from Windows Widgets providers,
+  which must ship as a packaged (MSIX) Windows App SDK app with a COM widget provider; the lock-screen image APIs need
+  package identity too. That would add a signed package, an installer and a background COM server to a 5 MB portable
+  exe, so Mapulse uses the screensaver instead.
 
 ## Linux
 

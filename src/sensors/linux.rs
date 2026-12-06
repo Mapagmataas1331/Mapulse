@@ -216,7 +216,10 @@ impl Linux {
         Have {
             gpu: self.gpu_busy.is_some()
                 || self.vram.is_some()
-                || self.temps.iter().any(|t| t.role == Some(Role::GpuTemp) && t.group == "GPU"),
+                || self
+                    .temps
+                    .iter()
+                    .any(|t| t.role == Some(Role::GpuTemp) && t.group == "GPU"),
             temps: !self.temps.is_empty(),
             fans: !self.fans.is_empty(),
             services: self.svcs.iter().map(|s| s.id.clone()).collect(),
@@ -244,7 +247,11 @@ impl Linux {
         v.sort();
         for z in v {
             let ty = read_str(&z.join("type")).unwrap_or_else(|| "zone".into());
-            let n = z.file_name().and_then(|n| n.to_str()).unwrap_or("tz").to_string();
+            let n = z
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("tz")
+                .to_string();
             let role = (ty.contains("pkg") || ty.contains("cpu") || ty.contains("soc"))
                 .then_some(Role::CpuTemp);
             self.temps.push(HwTemp {
@@ -256,7 +263,10 @@ impl Linux {
                 div: 1000.0,
             });
         }
-        self.cpu_temp = self.temps.iter().position(|t| t.role == Some(Role::CpuTemp));
+        self.cpu_temp = self
+            .temps
+            .iter()
+            .position(|t| t.role == Some(Role::CpuTemp));
     }
 
     fn discover_hwmon(&mut self) {
@@ -280,7 +290,11 @@ impl Linux {
                     }
                 }
             };
-            let hw = h.file_name().and_then(|n| n.to_str()).unwrap_or("hw").to_string();
+            let hw = h
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("hw")
+                .to_string();
             let group = match name.as_str() {
                 "coretemp" | "k10temp" | "zenpower" => "CPU".to_string(),
                 "nvme" => read_str(&h.join("device/model"))
@@ -307,7 +321,10 @@ impl Linux {
                 .collect();
             names.sort_by_key(|f| {
                 let num: String = f.chars().filter(|c| c.is_ascii_digit()).collect();
-                (f.chars().take(3).collect::<String>(), num.parse::<u32>().unwrap_or(0))
+                (
+                    f.chars().take(3).collect::<String>(),
+                    num.parse::<u32>().unwrap_or(0),
+                )
             });
             for f in names {
                 let stem = f.trim_end_matches("_input").trim_end_matches("_average");
@@ -352,9 +369,16 @@ impl Linux {
                         role,
                         div: 1000.0,
                     });
-                } else if stem.starts_with("in") || stem.starts_with("power") || stem.starts_with("curr") {
+                } else if stem.starts_with("in")
+                    || stem.starts_with("power")
+                    || stem.starts_with("curr")
+                {
                     // skip a second power reading of the same index
-                    if self.others.iter().any(|o| o.id == format!("linux/{hw}/{stem}")) {
+                    if self
+                        .others
+                        .iter()
+                        .any(|o| o.id == format!("linux/{hw}/{stem}"))
+                    {
                         continue;
                     }
                     let (kind, div) = if stem.starts_with("in") {
@@ -420,12 +444,18 @@ impl Linux {
         // so the first GPU candidate in SMC_TEMPS claims the role
         self.temps.sort_by_key(|t| {
             if t.group == "Apple SMC" {
-                1 + SMC_TEMPS.iter().position(|(_, n, _)| *n == t.name).unwrap_or(99)
+                1 + SMC_TEMPS
+                    .iter()
+                    .position(|(_, n, _)| *n == t.name)
+                    .unwrap_or(99)
             } else {
                 0
             }
         });
-        self.cpu_temp = self.temps.iter().position(|t| t.role == Some(Role::CpuTemp));
+        self.cpu_temp = self
+            .temps
+            .iter()
+            .position(|t| t.role == Some(Role::CpuTemp));
     }
 
     fn discover_misc(&mut self) {
@@ -499,8 +529,18 @@ impl Linux {
             if !dev.starts_with("/dev/")
                 || !matches!(
                     fs,
-                    "ext4" | "ext3" | "ext2" | "btrfs" | "xfs" | "f2fs" | "zfs" | "exfat"
-                        | "ntfs3" | "ntfs" | "vfat" | "bcachefs"
+                    "ext4"
+                        | "ext3"
+                        | "ext2"
+                        | "btrfs"
+                        | "xfs"
+                        | "f2fs"
+                        | "zfs"
+                        | "exfat"
+                        | "ntfs3"
+                        | "ntfs"
+                        | "vfat"
+                        | "bcachefs"
                 )
                 || mnt.starts_with("/boot")
                 || mnt.starts_with("/efi")
@@ -612,7 +652,10 @@ fn parse_smart_temp(json: &str) -> Option<f32> {
     let j = rest.find("\"current\"")?;
     let v = rest[j + 9..].trim_start_matches([' ', ':', '\n', '\t']);
     let end = v.find(|c: char| !c.is_ascii_digit() && c != '-' && c != '.')?;
-    v[..end].parse().ok().filter(|t: &f32| *t > -40.0 && *t < 150.0)
+    v[..end]
+        .parse()
+        .ok()
+        .filter(|t: &f32| *t > -40.0 && *t < 150.0)
 }
 
 /// /dev/disk/by-label: device path -> label
@@ -683,11 +726,17 @@ fn detect_services() -> Vec<String> {
     KNOWN_SERVICES
         .iter()
         .filter(|(u, _)| {
-            ["/usr/lib/systemd/system", "/etc/systemd/system", "/lib/systemd/system"]
-                .iter()
-                .any(|d| Path::new(&format!("{d}/{u}.service")).exists())
-                && Path::new(&format!("/etc/systemd/system/multi-user.target.wants/{u}.service"))
-                    .exists()
+            [
+                "/usr/lib/systemd/system",
+                "/etc/systemd/system",
+                "/lib/systemd/system",
+            ]
+            .iter()
+            .any(|d| Path::new(&format!("{d}/{u}.service")).exists())
+                && Path::new(&format!(
+                    "/etc/systemd/system/multi-user.target.wants/{u}.service"
+                ))
+                .exists()
         })
         .map(|(u, _)| u.to_string())
         .collect()
@@ -829,7 +878,14 @@ impl Backend for Linux {
                     Kind::Load,
                     (used / total * 100.0) as f32,
                 );
-                b.push_role(Role::RamUsed, "native/ram/used", "Memory", "Used", Kind::Data, used as f32);
+                b.push_role(
+                    Role::RamUsed,
+                    "native/ram/used",
+                    "Memory",
+                    "Used",
+                    Kind::Data,
+                    used as f32,
+                );
                 b.push_role(
                     Role::RamTotal,
                     "native/ram/total",
@@ -838,7 +894,13 @@ impl Backend for Linux {
                     Kind::Data,
                     total as f32,
                 );
-                b.push("native/ram/avail", "Memory", "Available", Kind::Data, avail as f32);
+                b.push(
+                    "native/ram/avail",
+                    "Memory",
+                    "Available",
+                    Kind::Data,
+                    avail as f32,
+                );
                 // RAM + swap in use against RAM + swap: the Linux "commit" view
                 b.push_role(
                     Role::CommitUsed,
@@ -857,7 +919,13 @@ impl Backend for Linux {
                     (total + stot) as f32,
                 );
                 if stot > 0.0 {
-                    b.push("linux/swap/used", "Memory", "Swap used", Kind::Data, (stot - sfree) as f32);
+                    b.push(
+                        "linux/swap/used",
+                        "Memory",
+                        "Swap used",
+                        Kind::Data,
+                        (stot - sfree) as f32,
+                    );
                 }
             }
         }
@@ -884,14 +952,46 @@ impl Backend for Linux {
                     tw += w;
                     max_act = max_act.max(act);
                     let g = format!("Disk {name}");
-                    b.push(&format!("native/disk/{name}/read"), &g, "Read", Kind::Throughput, r as f32);
-                    b.push(&format!("native/disk/{name}/write"), &g, "Write", Kind::Throughput, w as f32);
-                    b.push(&format!("native/disk/{name}/active"), &g, "Active time", Kind::Load, act);
+                    b.push(
+                        &format!("native/disk/{name}/read"),
+                        &g,
+                        "Read",
+                        Kind::Throughput,
+                        r as f32,
+                    );
+                    b.push(
+                        &format!("native/disk/{name}/write"),
+                        &g,
+                        "Write",
+                        Kind::Throughput,
+                        w as f32,
+                    );
+                    b.push(
+                        &format!("native/disk/{name}/active"),
+                        &g,
+                        "Active time",
+                        Kind::Load,
+                        act,
+                    );
                 }
             }
             if dt > 0.0 {
-                b.push_role(Role::DiskRead, "native/disk/total/read", "Disks", "Read", Kind::Throughput, tr as f32);
-                b.push_role(Role::DiskWrite, "native/disk/total/write", "Disks", "Write", Kind::Throughput, tw as f32);
+                b.push_role(
+                    Role::DiskRead,
+                    "native/disk/total/read",
+                    "Disks",
+                    "Read",
+                    Kind::Throughput,
+                    tr as f32,
+                );
+                b.push_role(
+                    Role::DiskWrite,
+                    "native/disk/total/write",
+                    "Disks",
+                    "Write",
+                    Kind::Throughput,
+                    tw as f32,
+                );
                 b.push_role(
                     Role::DiskActive,
                     "native/disk/active",
@@ -920,7 +1020,13 @@ impl Backend for Linux {
         }
         for v in &self.vols {
             if v.total > 0.0 {
-                b.push(&v.id_pct, &v.group, "Used space", Kind::Load, v.used / v.total * 100.0);
+                b.push(
+                    &v.id_pct,
+                    &v.group,
+                    "Used space",
+                    Kind::Load,
+                    v.used / v.total * 100.0,
+                );
                 b.push(&v.id_used, &v.group, "Used", Kind::Data, v.used);
                 b.push(&v.id_total, &v.group, "Size", Kind::Data, v.total);
             }
@@ -938,7 +1044,10 @@ impl Backend for Linux {
                 if name == "lo" || !Path::new(&format!("/sys/class/net/{name}/device")).exists() {
                     continue;
                 }
-                let f: Vec<u64> = rest.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                let f: Vec<u64> = rest
+                    .split_whitespace()
+                    .filter_map(|x| x.parse().ok())
+                    .collect();
                 if f.len() < 9 {
                     continue;
                 }
@@ -946,17 +1055,46 @@ impl Backend for Linux {
                 if let Some((pr, pt)) = self.net_prev.insert(name.to_string(), (r, t))
                     && dt > 0.0
                 {
-                    let (dr, dtx) = (r.saturating_sub(pr) as f64 / dt, t.saturating_sub(pt) as f64 / dt);
+                    let (dr, dtx) = (
+                        r.saturating_sub(pr) as f64 / dt,
+                        t.saturating_sub(pt) as f64 / dt,
+                    );
                     rx += dr;
                     tx += dtx;
                     let g = format!("NIC {name}");
-                    b.push(&format!("native/net/{name}/down"), &g, "Download", Kind::Throughput, dr as f32);
-                    b.push(&format!("native/net/{name}/up"), &g, "Upload", Kind::Throughput, dtx as f32);
+                    b.push(
+                        &format!("native/net/{name}/down"),
+                        &g,
+                        "Download",
+                        Kind::Throughput,
+                        dr as f32,
+                    );
+                    b.push(
+                        &format!("native/net/{name}/up"),
+                        &g,
+                        "Upload",
+                        Kind::Throughput,
+                        dtx as f32,
+                    );
                 }
             }
             if dt > 0.0 {
-                b.push_role(Role::NetDown, "native/net/down", "Network", "Download", Kind::Throughput, rx as f32);
-                b.push_role(Role::NetUp, "native/net/up", "Network", "Upload", Kind::Throughput, tx as f32);
+                b.push_role(
+                    Role::NetDown,
+                    "native/net/down",
+                    "Network",
+                    "Download",
+                    Kind::Throughput,
+                    rx as f32,
+                );
+                b.push_role(
+                    Role::NetUp,
+                    "native/net/up",
+                    "Network",
+                    "Upload",
+                    Kind::Throughput,
+                    tx as f32,
+                );
             }
         }
 
@@ -1002,25 +1140,59 @@ impl Backend for Linux {
         if let Some((u, t)) = &self.vram
             && let (Some(u), Some(t)) = (read_num(u, &mut buf), read_num(t, &mut buf))
         {
-            b.push_role(Role::GpuVramUsed, "linux/gpu/vram/used", "GPU", "VRAM used", Kind::Data, u as f32);
-            b.push_role(Role::GpuVramTotal, "linux/gpu/vram/total", "GPU", "VRAM total", Kind::Data, t as f32);
+            b.push_role(
+                Role::GpuVramUsed,
+                "linux/gpu/vram/used",
+                "GPU",
+                "VRAM used",
+                Kind::Data,
+                u as f32,
+            );
+            b.push_role(
+                Role::GpuVramTotal,
+                "linux/gpu/vram/total",
+                "GPU",
+                "VRAM total",
+                Kind::Data,
+                t as f32,
+            );
         }
         if let Some(p) = &self.gpu_clock
             && let Some(v) = read_num(p, &mut buf)
         {
-            b.push_role(Role::GpuClock, "linux/gpu/clock", "GPU", "Clock", Kind::Clock, v as f32);
+            b.push_role(
+                Role::GpuClock,
+                "linux/gpu/clock",
+                "GPU",
+                "Clock",
+                Kind::Clock,
+                v as f32,
+            );
         }
         if let Some(p) = &self.gpu_busy
             && let Some(v) = read_num(p, &mut buf)
         {
-            b.push_role(Role::GpuLoad, "linux/gpu/load", "GPU", "Load", Kind::Load, v as f32);
+            b.push_role(
+                Role::GpuLoad,
+                "linux/gpu/load",
+                "GPU",
+                "Load",
+                Kind::Load,
+                v as f32,
+            );
         }
 
         // ---- battery ----------------------------------------------------------------
         if let Some(p) = &self.bat
             && let Some(v) = read_num(&p.join("capacity"), &mut buf)
         {
-            b.push("linux/battery/charge", "Battery", "Charge", Kind::Load, v as f32);
+            b.push(
+                "linux/battery/charge",
+                "Battery",
+                "Charge",
+                Kind::Load,
+                v as f32,
+            );
         }
 
         // ---- services: systemd cgroups (no D-Bus, no process spawn) ---------------
@@ -1036,18 +1208,36 @@ impl Backend for Linux {
         if let Some(up) = read_into(Path::new("/proc/uptime"), &mut buf)
             .and_then(|s| s.split_whitespace().next()?.parse::<f32>().ok())
         {
-            b.push_role(Role::Uptime, "native/uptime", "System", "Uptime", Kind::Duration, up);
+            b.push_role(
+                Role::Uptime,
+                "native/uptime",
+                "System",
+                "Uptime",
+                Kind::Duration,
+                up,
+            );
         }
         if let Some(l) = read_into(Path::new("/proc/loadavg"), &mut buf) {
             let f: Vec<&str> = l.split_whitespace().collect();
             if f.len() >= 4 {
-                for (k, n) in [(0, "Load average 1 min"), (1, "Load average 5 min"), (2, "Load average 15 min")] {
+                for (k, n) in [
+                    (0, "Load average 1 min"),
+                    (1, "Load average 5 min"),
+                    (2, "Load average 15 min"),
+                ] {
                     if let Ok(v) = f[k].parse::<f32>() {
                         b.push_unit(&format!("linux/loadavg/{k}"), "System", n, "", v);
                     }
                 }
                 if let Some(t) = f[3].split('/').nth(1).and_then(|x| x.parse::<f32>().ok()) {
-                    b.push_role(Role::Threads, "native/threads", "System", "Threads", Kind::Other, t);
+                    b.push_role(
+                        Role::Threads,
+                        "native/threads",
+                        "System",
+                        "Threads",
+                        Kind::Other,
+                        t,
+                    );
                 }
             }
         }
@@ -1055,7 +1245,12 @@ impl Backend for Linux {
             let n = std::fs::read_dir("/proc")
                 .map(|rd| {
                     rd.flatten()
-                        .filter(|e| e.file_name().as_encoded_bytes().first().is_some_and(u8::is_ascii_digit))
+                        .filter(|e| {
+                            e.file_name()
+                                .as_encoded_bytes()
+                                .first()
+                                .is_some_and(u8::is_ascii_digit)
+                        })
                         .count()
                 })
                 .unwrap_or(0);
@@ -1065,7 +1260,14 @@ impl Backend for Linux {
         }
         // counted every 5th tick (a /proc walk), reported every tick
         if self.procs > 0.0 {
-            b.push_role(Role::Processes, "native/procs", "System", "Processes", Kind::Other, self.procs);
+            b.push_role(
+                Role::Processes,
+                "native/procs",
+                "System",
+                "Processes",
+                Kind::Other,
+                self.procs,
+            );
         }
         self.buf = buf;
         self.poll_smart(b);
@@ -1096,7 +1298,11 @@ pub fn collect() -> Info {
     Info {
         cpu_name,
         gpu_name: gpu_name(),
-        os: if kernel.is_empty() { os } else { format!("{os}, kernel {kernel}") },
+        os: if kernel.is_empty() {
+            os
+        } else {
+            format!("{os}, kernel {kernel}")
+        },
         host,
     }
 }
@@ -1120,7 +1326,9 @@ fn gpu_name() -> String {
         for line in s.lines() {
             let f: Vec<&str> = line.split('"').collect();
             // slot "class" "vendor" "device" ...
-            if f.len() > 5 && (f[1].contains("VGA") || f[1].contains("3D") || f[1].contains("Display")) {
+            if f.len() > 5
+                && (f[1].contains("VGA") || f[1].contains("3D") || f[1].contains("Display"))
+            {
                 let vendor = f[3].split_whitespace().next().unwrap_or("");
                 let dev = f[5];
                 let dev = match (dev.find('['), dev.rfind(']')) {
@@ -1155,13 +1363,17 @@ mod tests {
 
     #[test]
     fn smart_json_temperature() {
-        let j = r#"{"smartctl":{"exit_status":0},"temperature": {"current": 33, "lifetime_max": 68}}"#;
+        let j =
+            r#"{"smartctl":{"exit_status":0},"temperature": {"current": 33, "lifetime_max": 68}}"#;
         assert_eq!(parse_smart_temp(j), Some(33.0));
         assert_eq!(parse_smart_temp("{}"), None);
     }
 
     #[test]
     fn cpu_names_are_tidied() {
-        assert_eq!(clean_cpu("Intel(R) Core(TM) i5-6267U CPU @ 2.90GHz"), "Intel Core i5-6267U");
+        assert_eq!(
+            clean_cpu("Intel(R) Core(TM) i5-6267U CPU @ 2.90GHz"),
+            "Intel Core i5-6267U"
+        );
     }
 }

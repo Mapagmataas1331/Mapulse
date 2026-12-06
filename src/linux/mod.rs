@@ -84,7 +84,8 @@ fn default_config() -> Config {
     let have = probe.summary();
     drop(probe);
     let nvidia = crate::sensors::nvml::Nv::new().is_some();
-    let mut kinds: Vec<(TileKind, &str, Vec<String>)> = vec![(Cpu, "", vec![]), (Memory, "", vec![])];
+    let mut kinds: Vec<(TileKind, &str, Vec<String>)> =
+        vec![(Cpu, "", vec![]), (Memory, "", vec![])];
     if have.gpu || nvidia {
         kinds.push((Gpu, "", vec![]));
     }

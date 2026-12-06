@@ -1785,7 +1785,7 @@ impl MapulseApp {
                 ui,
                 &mut on,
                 "Use as Windows screensaver",
-                "Shows the stats full screen after the idle time; any key or mouse move closes it. Per user, no admin; turning it off restores your previous screensaver.",
+                "Shows the stats full screen after the idle time; any key or mouse move closes it. Per user, no admin; turning it off restores your previous screensaver. Windows lists it as \"mapulse\" in its screensaver settings once this is on.",
             ) {
                 crate::scr::set(on, sv.idle_s);
             }
@@ -1793,7 +1793,11 @@ impl MapulseApp {
             ui.horizontal(|ui| {
                 ui.label("Wait");
                 if ui
-                    .add(egui::DragValue::new(&mut mins).range(1..=600).suffix(" min"))
+                    .add(
+                        egui::DragValue::new(&mut mins)
+                            .range(1..=600)
+                            .suffix(" min"),
+                    )
                     .changed()
                 {
                     sv.idle_s = mins * 60;
@@ -1802,6 +1806,9 @@ impl MapulseApp {
                     }
                 }
             });
+            if on && ui.button("Open Windows screensaver settings").clicked() {
+                crate::scr::open_settings();
+            }
             if let Some(e) = crate::scr::last_error() {
                 ui.label(RichText::new(e).small().color(CRIT));
             }

@@ -2,9 +2,15 @@
 1 ICON "mapulse.ico"
 1 RT_MANIFEST "app.manifest"
 
+// string 1 is the name Windows shows for a screensaver (mapulse.scr)
+STRINGTABLE
+BEGIN
+  1 "Mapulse"
+END
+
 1 VERSIONINFO
-FILEVERSION 0,1,0,0
-PRODUCTVERSION 0,1,0,0
+FILEVERSION 0,11,0,0
+PRODUCTVERSION 0,11,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -12,9 +18,9 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Mapagmataas"
       VALUE "FileDescription", "Mapulse hardware monitor"
-      VALUE "FileVersion", "0.1.0"
+      VALUE "FileVersion", "0.11.0"
       VALUE "ProductName", "Mapulse"
-      VALUE "ProductVersion", "0.1.0"
+      VALUE "ProductVersion", "0.11.0"
       VALUE "OriginalFilename", "mapulse.exe"
     END
   END

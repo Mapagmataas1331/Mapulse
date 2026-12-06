@@ -66,12 +66,22 @@ fn gnome_watch(idle_ms: u64, send: &IdleSink) -> Result<(), String> {
         .map_err(e)?
         .u64()
         .unwrap_or(0);
-    bus.add_match(&format!("type='signal',interface='{MUTTER}',member='WatchFired'"))
-        .map_err(e)?;
-    bus.add_match(&format!("type='signal',interface='{SAVER}',member='ActiveChanged'"))
-        .map_err(e)?;
+    bus.add_match(&format!(
+        "type='signal',interface='{MUTTER}',member='WatchFired'"
+    ))
+    .map_err(e)?;
+    bus.add_match(&format!(
+        "type='signal',interface='{SAVER}',member='ActiveChanged'"
+    ))
+    .map_err(e)?;
     let idle_id = bus
-        .call(MUTTER, MUTTER_PATH, MUTTER, "AddIdleWatch", &[Val::U64(idle_ms)])
+        .call(
+            MUTTER,
+            MUTTER_PATH,
+            MUTTER,
+            "AddIdleWatch",
+            &[Val::U64(idle_ms)],
+        )
         .map_err(e)?
         .u32()
         .unwrap_or(0);
@@ -133,16 +143,47 @@ mod wl {
     }
 
     impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for St {
-        fn event(_: &mut Self, _: &wl_registry::WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+        fn event(
+            _: &mut Self,
+            _: &wl_registry::WlRegistry,
+            _: wl_registry::Event,
+            _: &GlobalListContents,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
     }
     impl Dispatch<wl_seat::WlSeat, ()> for St {
-        fn event(_: &mut Self, _: &wl_seat::WlSeat, _: wl_seat::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+        fn event(
+            _: &mut Self,
+            _: &wl_seat::WlSeat,
+            _: wl_seat::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
     }
     impl Dispatch<ExtIdleNotifierV1, ()> for St {
-        fn event(_: &mut Self, _: &ExtIdleNotifierV1, _: <ExtIdleNotifierV1 as wayland_client::Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+        fn event(
+            _: &mut Self,
+            _: &ExtIdleNotifierV1,
+            _: <ExtIdleNotifierV1 as wayland_client::Proxy>::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
     }
     impl Dispatch<ExtIdleNotificationV1, ()> for St {
-        fn event(st: &mut Self, _: &ExtIdleNotificationV1, ev: ext_idle_notification_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        fn event(
+            st: &mut Self,
+            _: &ExtIdleNotificationV1,
+            ev: ext_idle_notification_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
             match ev {
                 ext_idle_notification_v1::Event::Idled => (st.send)(IdleEvent::Idle),
                 ext_idle_notification_v1::Event::Resumed => (st.send)(IdleEvent::Active),
@@ -159,7 +200,8 @@ mod wl {
         let notifier: ExtIdleNotifierV1 = globals
             .bind(&qh, 1..=1, ())
             .map_err(|_| "compositor has no ext-idle-notify-v1".to_string())?;
-        let _n = notifier.get_idle_notification(idle_ms.min(u32::MAX as u64) as u32, &seat, &qh, ());
+        let _n =
+            notifier.get_idle_notification(idle_ms.min(u32::MAX as u64) as u32, &seat, &qh, ());
         let mut st = St { send };
         loop {
             q.blocking_dispatch(&mut st).map_err(|e| e.to_string())?;

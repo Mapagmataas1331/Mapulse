@@ -436,6 +436,11 @@ pub struct SaverCfg {
     /// spinning fans and eased values on the stats screen (off = a still
     /// picture redrawn only when new data arrives, the cheapest)
     pub animate: bool,
+    /// frame rate of the spinning fan icons on the stats screen while
+    /// `animate` is off; 0 = still fans (the default: each fan frame still
+    /// lays out the whole dashboard, about 20% of a core at 30 fps on a
+    /// 2016 laptop at 2560x1600)
+    pub fan_fps: u32,
 }
 
 impl Default for SaverCfg {
@@ -448,6 +453,7 @@ impl Default for SaverCfg {
             refresh_ms: 2000,
             enabled: true,
             animate: false,
+            fan_fps: 0,
         }
     }
 }

@@ -380,12 +380,12 @@ impl Store {
                 self.roles[role as usize] = Some(self.map[item]);
             }
         }
-        for r in 0..ROLE_COUNT {
-            if self.roles[r].is_some() {
-                self.role_miss[r] = 0;
-            } else if prev[r].is_some() && self.role_miss[r] < ROLE_HOLD {
-                self.role_miss[r] += 1;
-                self.roles[r] = prev[r];
+        for ((role, miss), old) in self.roles.iter_mut().zip(&mut self.role_miss).zip(prev) {
+            if role.is_some() {
+                *miss = 0;
+            } else if old.is_some() && *miss < ROLE_HOLD {
+                *miss += 1;
+                *role = old;
             }
         }
         self.sources.clone_from(&b.sources);
