@@ -127,7 +127,7 @@ h1, h2, h3, p { margin: 0; }
   background: linear-gradient(to right, transparent, var(--line) 20%, var(--line) 80%, transparent); }
 .header .wrap { display: flex; align-items: center; gap: 1.25rem; height: 3.5rem; }
 .brand { display: inline-flex; align-items: center; gap: .6rem; text-decoration: none; font-weight: 600; letter-spacing: -.02em; font-size: 1.05rem; border-radius: var(--radius-sm); }
-.brand svg { width: 1.6rem; height: 1.6rem; fill: currentColor; }
+.brand img { width: 1.9rem; height: 1.9rem; border-radius: 8px; }
 .brand .tld { color: var(--fg-muted); font-weight: 500; }
 .nav { display: flex; gap: .15rem; margin-left: auto; align-items: center; }
 .nav a { text-decoration: none; font-size: .9rem; color: var(--fg-muted); padding: .4rem .7rem; border-radius: 999px; transition: color var(--dur-1) ease, background-color var(--dur-1) ease; }
