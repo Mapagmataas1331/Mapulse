@@ -233,7 +233,7 @@ Why it's cheap:
   and with or without HWiNFO or the helper.
 - **No GPU driver in the process.** egui's meshes are rasterized on the CPU into a GDI DIB section and blitted
   (premultiplied alpha, gamma-space blending like egui_glow, so it looks the same). Using OpenGL pulled the vendor's
-  driver into the process: ~110 MB private / ~115 MB working set on NVIDIA. The software path needs ~8 MB working set.
+  driver into the process: ~110 MB private / ~115 MB working set on NVIDIA. The software path started at ~8 MB working set; v0.9 uses about 9 MB while visible and 4.5 MB in the tray (measured on the developer's PC).
   Per-pixel transparency still works: DWM honours the DIB's alpha because the window has blur-behind enabled.
 - **Damage tracking.** Every mesh is hashed in chunks of 24 triangles; only screen areas whose chunks changed are
   cleared, re-rasterized and blitted. A spinning fan redraws a few thousand pixels, not the window.
@@ -251,6 +251,7 @@ Measured on the dev PC (i7-9700KF, RTX 5070 Ti, Windows 11, 760×500 window, 3 s
 | Private bytes | 110 MB | 38 MB (mostly NVML, not resident) |
 | CPU, visible | 3–4.9 % of one core | 4.6–4.8 % of one core (≈0.6 % of the CPU) |
 | CPU / RAM, minimized or tray | 0 % / 0.5 MB pws | 0 % / 0.6–1.5 MB pws |
+v0.9, measured on the same PC: about **9 MB** working set while visible (8.8 MB on the UPS preset), **4.5 MB** in the tray, and about **0.4 % of one CPU thread** while visible (0 % while hidden).
 
 ## Debug switches (environment variables)
 

@@ -16,7 +16,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Rust-2024-a78bfa?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024">
-  <img src="https://img.shields.io/badge/RAM-~8%20MB-22d3ee?style=flat-square" alt="About 8 MB RAM">
+  <img src="https://img.shields.io/badge/RAM-~9%20MB-22d3ee?style=flat-square" alt="About 9 MB RAM">
   <img src="https://img.shields.io/badge/hidden-0%25%20CPU-34d399?style=flat-square" alt="0% CPU when hidden">
   <img src="https://img.shields.io/github/v/release/Mapagmataas1331/Mapulse?style=flat-square&color=fbbf24&label=version" alt="Latest version">
 </p>
@@ -77,7 +77,7 @@ Windows counters + NVIDIA NVML + driver sensors (or HWiNFO)  →  one small samp
 
 ## Why Mapulse
 
-- **Featherweight.** About 8 MB of RAM and ~0.6 % CPU while visible; **0 % CPU and ~1 MB** while hidden. No GPU driver is loaded into the process.
+- **Featherweight.** About 9 MB of RAM and ~0.4 % of one CPU thread while visible; **0 % CPU and ~4.5 MB** while hidden. No GPU driver is loaded into the process.
 - **Every sensor your PC has.** CPU, GPU, motherboard, drive and memory temperatures, every fan and pump, clocks, voltages, power, load, network and disks.
 - **Works on any modern PC.** No HWiNFO needed. One UAC prompt sets up driver sensors once; after that, no prompts.
 - **Fans you can read at a glance.** Icons spin at rpm / 30 (600 rpm = one turn every 3 s). Water pumps are detected and get an impeller icon.
@@ -131,12 +131,12 @@ A separate **UPS** preset and **Settings → UPS** page.
 
 ## Light on your PC
 
-Measured on an i7-9700KF + RTX 5070 Ti, Windows 11, 760×500 window, 3 spinning fans, 1 s refresh, 30 fps:
+Measured on the developer's PC (i7-9700KF + RTX 5070 Ti, Windows 11), 1 s refresh:
 
 | | Visible | Hidden or in the tray |
 |---|---|---|
-| CPU | ~0.6 % of the CPU (4.7 % of one core) | **0 %** |
-| RAM (private working set) | ~8 MB | ~1 MB |
+| CPU | ~0.4 % of one CPU thread | **0 %** |
+| RAM (working set) | ~9 MB | ~4.5 MB |
 | Sensor reads | once a second (your choice) | **none** |
 | Frames | only when a value or a fan changes | **none** |
 
