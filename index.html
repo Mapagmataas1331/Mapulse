@@ -332,8 +332,7 @@
             <img src="/images/app-icon.png" width="256" height="256" alt="" loading="lazy">
             <div><h3>Mapulse for Windows</h3><div class="ver" id="dl-ver">version to be announced</div></div>
           </div>
-          <!-- PLACEHOLDER: the href below is filled from /latest.json at runtime (scripts: assets/site.js).
-               Until latest.json has "status": "released" and a real public URL, the button stays disabled. -->
+          <!-- Filled from the latest GitHub release at runtime (assets/site.js); stays disabled until one exists. -->
           <a class="btn btn-primary" id="dl-btn" href="#download" aria-disabled="true" data-fallback-href="#download">
             <svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-down"/></svg><span id="dl-label">Release coming soon</span>
           </a>
@@ -344,10 +343,10 @@
             <dt>SHA-256</dt><dd><code id="dl-sha">not yet</code><button class="chip copy" id="dl-copy" type="button" hidden>Copy</button></dd>
             <dt>Needs</dt><dd>Windows 64-bit (developed on Windows 11)</dd>
           </dl>
-          <p class="manifest">Update info for the app: <a href="/latest.json"><code>/latest.json</code></a></p>
+          <p class="manifest">Update info for the app: <a href="https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/latest.toml"><code>latest.toml</code></a></p>
         </div>
         <ol class="surface steps reveal">
-          <li><div><h3>Download and unpack</h3><p>Put <code>mapulse.exe</code> anywhere you like. There is no installer and no runtime to add.</p></div></li>
+          <li><div><h3>Download and unpack</h3><p>Unzip it anywhere you can write to, keeping <code>mapulse.exe</code> and <code>mapulse-sensord.exe</code> together. There is no installer and no runtime to add.</p></div></li>
           <li><div><h3>Run it and choose a look</h3><p>Open Settings, pick a preset, and arrange the tiles. Right-click anywhere for the menu.</p></div></li>
           <li><div><h3>Allow the sensors once</h3><p>For CPU and board temperatures and fan rpm, accept one Windows prompt. It installs the PawnIO driver and the small Mapulse Sensor Service. Skip it and you still get load, memory, disks, network and NVIDIA GPU data.</p></div></li>
           <li><div><h3>Close it to the tray</h3><p>Left-click the tray icon, or press <b>Ctrl+Alt+M</b>, to show or hide. Hidden costs nothing.</p></div></li>

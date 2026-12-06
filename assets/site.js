@@ -135,25 +135,32 @@
   }
   addEventListener("hashchange", openFromHash); openFromHash();
 
-  /* ── download card, driven by /latest.json (see README: "Update manifest") ── */
+  /* ── download card, driven by the latest GitHub release (like PocketCam's site) ── */
+  var REPO = "Mapagmataas1331/Mapulse", ZIP = "Mapulse-windows-x64.zip";
   var dl = $("#download"), btn = $("#dl-btn");
   function fmtSize(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
   function fmtDate(s) { var d = new Date(s); return isNaN(d) ? s : d.toLocaleDateString("en", { year: "numeric", month: "long", day: "numeric" }); }
-  fetch("/latest.json", { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : Promise.reject(); }).then(function (m) {
-    var p = m && m.platforms && m.platforms["windows-x86_64"];
-    if (!m || m.status !== "released" || !p || !/^https:\/\//.test(p.url || "") || /REPLACE/.test(p.url)) return;
+  fetch("https://api.github.com/repos/" + REPO + "/releases/latest", { headers: { Accept: "application/vnd.github+json" } }).then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); }).then(function (m) {
+    var a = (m.assets || []).filter(function (x) { return x.name === ZIP; })[0];
+    if (!m.tag_name || !a) return;
+    var ver = m.tag_name.replace(/^v/, ""), sha = (a.digest || "").replace(/^sha256:/, "");
     dl.setAttribute("data-state", "released");
-    btn.href = p.url; btn.removeAttribute("aria-disabled");
-    $("#dl-label").textContent = "Download Mapulse " + m.version;
-    $("#dl-ver").textContent = "v" + m.version + (m.notes_url && !/REPLACE/.test(m.notes_url) ? " · release notes" : "");
-    if (m.notes_url && !/REPLACE/.test(m.notes_url)) { var a = $("#dl-ver"); a.innerHTML = ""; var l = document.createElement("a"); l.href = m.notes_url; l.textContent = "v" + m.version + " · release notes"; a.appendChild(l); }
-    if (m.pub_date) $("#dl-date").textContent = fmtDate(m.pub_date);
-    if (p.size) $("#dl-size").textContent = fmtSize(p.size);
-    if (p.sha256 && !/REPLACE/.test(p.sha256)) {
-      $("#dl-sha").textContent = p.sha256;
+    btn.href = "https://github.com/" + REPO + "/releases/latest/download/" + ZIP; btn.removeAttribute("aria-disabled");
+    $("#dl-label").textContent = "Download Mapulse " + ver;
+    var v = $("#dl-ver"); v.innerHTML = ""; var l = document.createElement("a"); l.href = m.html_url; l.textContent = "v" + ver + " · release notes"; v.appendChild(l);
+    if (m.published_at) $("#dl-date").textContent = fmtDate(m.published_at);
+    if (a.size) $("#dl-size").textContent = fmtSize(a.size);
+    if (/^[0-9a-f]{64}$/.test(sha)) {
+      $("#dl-sha").textContent = sha;
       var cp = $("#dl-copy"); cp.hidden = false;
-      cp.addEventListener("click", function () { navigator.clipboard && navigator.clipboard.writeText(p.sha256).then(function () { cp.textContent = "Copied"; setTimeout(function () { cp.textContent = "Copy"; }, 1500); }); });
+      cp.addEventListener("click", function () { navigator.clipboard && navigator.clipboard.writeText(sha).then(function () { cp.textContent = "Copied"; setTimeout(function () { cp.textContent = "Copy"; }, 1500); }); });
     }
-    $("#eyebrow").textContent = "v" + m.version + " · Windows hardware monitor";
-  }).catch(function () {});
+    $("#eyebrow").textContent = "v" + ver + " · Windows hardware monitor";
+  }).catch(function (status) {
+    /* API rate limit or offline: the stable link still works once a release exists */
+    if (status === 404) return;
+    dl.setAttribute("data-state", "released");
+    btn.href = "https://github.com/" + REPO + "/releases/latest/download/" + ZIP; btn.removeAttribute("aria-disabled");
+    $("#dl-label").textContent = "Download Mapulse";
+  });
 })();

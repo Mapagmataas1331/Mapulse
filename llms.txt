@@ -13,5 +13,6 @@
 ## Links
 
 - [Home and download](https://pulse.ma.cyou/)
-- [Update manifest](https://pulse.ma.cyou/latest.json)
+- [Download](https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/Mapulse-windows-x64.zip)
+- [Source and releases](https://github.com/Mapagmataas1331/Mapulse)
 - [Author](https://ma.cyou/)
