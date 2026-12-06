@@ -339,6 +339,12 @@ impl MapulseApp {
                 }
                 Action::Quit => self.quit(),
                 Action::Look(i) => self.apply_look(ctx, i),
+                Action::CheckUpdates => {
+                    crate::update::check_now(ctx);
+                    self.settings_page = settings::Page::About;
+                    self.settings_open = true;
+                    self.settings_focus = true;
+                }
             }
             ctx.request_repaint();
         }
@@ -638,6 +644,14 @@ impl MapulseApp {
                 None
             };
             crate::ups::sync(self.active, want, &self.cfg.ups, amb);
+        }
+        // update check: only while visible, at most once a day (src/update.rs)
+        crate::update::tick(ctx, self.active);
+        if let Some(v) = crate::update::take_notice() {
+            self.show_toast(format!("Mapulse {v} is available: Settings > About"), false);
+        }
+        if crate::update::take_restart() && crate::update::relaunch() {
+            self.quit();
         }
         self.sync_window(ctx);
         self.track_geometry(ctx);

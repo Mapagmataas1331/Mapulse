@@ -13,6 +13,7 @@ mod shell;
 mod theme;
 mod tiles;
 mod tray;
+mod update;
 mod ups;
 mod widgets;
 mod win;
@@ -20,6 +21,7 @@ mod win;
 pub static BADGE: &[u8] = include_bytes!("../assets/logo_badge_64.rgba");
 
 fn main() {
+    update::startup();
     let tray_only = std::env::args().any(|a| a == "--tray" || a == "--hidden");
     if !win::single_instance() {
         return;

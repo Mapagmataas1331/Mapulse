@@ -1,270 +1,208 @@
-# Mapulse
+<p align="center">
+  <img src="assets/mapulse-256.png" alt="Mapulse" width="112">
+</p>
 
-A tiny, efficient hardware monitor for Windows: a lighter alternative to Wallpaper Engine's system-info widgets.
-White-on-black, (semi-)transparent, made of tiles you can move and resize, with animated fans. It lives in the tray and
-**does no work at all while it's hidden or minimized**.
+<h1 align="center">Mapulse</h1>
 
-![Mapulse](assets/mapulse-256.png)
+<p align="center">
+  <b>Your PC's pulse, in tiles.</b> Temps, fans, load, power and your UPS, in a tiny white-on-black widget for Windows.
+</p>
 
-## Features (v0.8)
+<p align="center">
+  <a href="https://github.com/Mapagmataas1331/Mapulse-releases/releases/latest/download/Mapulse-windows-x64.zip">
+    <img src="https://img.shields.io/badge/Download-Windows%2010%20%2F%2011-34d399?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows">
+  </a>
+</p>
 
-- **Tiles**: CPU, GPU, Memory, Network, Disks, Fans, Temperatures, Single sensor (ring, graph or number), Sensor list, Clock, System, plus the denser *CPU detail*, *GPU detail* and *Power* tiles used by the Overclocker preset.
-  Move them, resize them, add or remove them, rename them, and choose which sensors they show. The layout snaps to a grid.
-- **Every sensor available** from the active sources (see below), all browsable in *Settings → All sensors* ("+ tile" on any of them).
-- **Look**: white on black, vivid status colors (cold → good → warm → hot → critical, thresholds configurable),
-  ring gauges, per-thread load bars, gradient sparklines.
-- **Smooth**: bars, rings and numbers glide to each new reading (ease-out, 350 ms by default, *Settings → Behavior*)
-  instead of jumping. Frames are only drawn while a glide is in flight.
-- **Fans spin at their real speed**, slowed down 30× so you can see it, and strictly proportional:
-  600 rpm → 1 turn every 3 s, 1200 rpm → 1 every 1.5 s, 1800 rpm → 1 per second. 0 rpm = standing still. Speed changes
-  spin up and down smoothly. Duty-only fans (no tachometer) treat 100 % as 2000 rpm. Above ~3500 rpm (at 30 fps) the
-  icon is capped so it never appears to spin backwards.
-- **Fans & pumps** (*Settings → Fans & pumps*, or "Fan names, roles & pumps…" in a Fans tile's editor): rename any
-  fan, give it a role (CPU fan, case fan, GPU fan, pump, radiator fan, custom), pick its icon (fan, pump impeller,
-  radiator), hide it, choose which Fans tiles show it, and choose the fan shown in the CPU tile. Saved under `[fans]`
-  in `config.toml`. Many fans switch the Fans tile to a compact two-column list.
-- **Water pumps** are detected by header name (`PUMP`, `AIO_PUMP`, `W_PUMP`, "Pump Fan", …) and on AIO / loop
-  controllers that LibreHardwareMonitor supports (NZXT Kraken, Corsair Hydro/iCUE, Aqua Computer D5 Next, …; their
-  other fans become radiator fans). A header that runs at a steady 1500–5000 rpm is *suggested* as a pump with a
-  one-click "Mark as pump"; any fan can be marked by hand. Pumps get an animated impeller with coolant flow (speed ∝ rpm),
-  a cyan colour while running, and turn red "STOPPED" at 0 rpm. The pump also shows in the CPU tile.
-- **Alert highlighting** (*Settings → Alerts*, off by default): calm tiles fade into the background
-  (configurable opacity), and a tile whose readings are out of range or unstable comes forward: more opaque, tinted
-  and glowing in its status colour, pulsing while critical. Fades are smooth. Triggers, each with an adjustable
-  threshold: temperature warm → hot (the colour thresholds), a temperature climbing fast (default 8 °C in 5 s), CPU /
-  GPU load, memory use, fan rpm high, pump low, **pump stopped** or a CPU fan that stopped (always critical), and
-  volumes low on free space. GPU hotspot is judged 12 °C more leniently than the edge temperature.
-- **OLED burn-in protection** (*Settings → Burn-in*, off by default):
-  - **pixel shift**: the whole layout moves along a small 8-point orbit (3 px, every 60 s);
-  - **idle dimming** to 45 % after 2 min without mouse or keyboard over the window;
-  - tile titles and row labels **fade out** after 5 min idle (values stay);
-  - **pure black** window and tile backgrounds with no tile borders, so unused pixels are fully off.
+<p align="center">
+  <img src="https://img.shields.io/badge/Rust-2024-a78bfa?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024">
+  <img src="https://img.shields.io/badge/RAM-~8%20MB-22d3ee?style=flat-square" alt="About 8 MB RAM">
+  <img src="https://img.shields.io/badge/hidden-0%25%20CPU-34d399?style=flat-square" alt="0% CPU when hidden">
+  <img src="https://img.shields.io/badge/version-0.8.0-fbbf24?style=flat-square" alt="Version 0.8.0">
+</p>
 
-  Moving the mouse over the window wakes everything up. All times and levels can be changed.
-- **Presets** – six ready-made setups, each with its own layout, window style, modes and update rate:
-  *Dashboard* (everything, normal window), *Minimal widget* (small transparent strip, CPU / GPU / memory, 2 s
-  updates), *Gamer overlay* (narrow, always on top, alert highlighting), *OLED desktop* (pinned to the desktop,
-  pure black, burn-in protection), *Fans & cooling* (big fan and temperature tiles, alerts) and *Overclocker*
-  (compact and dense: CPU / GPU / RAM load, clocks, Vcore, per-part power and a labelled total *estimate*,
-  voltages, temps, GPU power vs limit and the active clock limiters). Pick one on first run
-  (a picker with previews), in *Settings → Presets* or from the tray menu (*Preset*). Your own setup is kept as
-  *Custom* and can be restored, and the last switch can be undone. Presets keep personal settings (UI scale, fan
-  names, sensor sources, thresholds, hotkey). Changing anything after picking a preset makes it your Custom setup.
-- **Settings** open in their own normal window (900×640 by default, resizable, remembers its position and size),
-  separate from the monitor window, with a sidebar (Presets, Appearance, Layout, Sensors, Fans & pumps, Alerts,
-  Burn-in, Behavior, About), search, grouped cards, switches and labelled sliders. The window, its egui context,
-  fonts and pixel buffer only exist while it is open; opening it again (tray, right-click menu) brings it to the front.
-  On first run it opens on Presets with a welcome note.
-- **Tile layouts** (*Settings → Layout*): built-in Default / Compact / Strip layouts and your own named layouts
-  (save, apply, delete). *Copy layout* puts the layout on the clipboard as text; *Paste layout* loads one.
-- **Editing comfort** (v0.6):
-  - Undo / redo for every layout change (`Ctrl+Z` / `Ctrl+Y`, also an *Undo* button in the edit bar and the
-    right-click menu); removing a tile asks first ("Don't ask again" available, re-enable in *Behavior*) and shows
-    an undo toast afterwards.
-  - Edit-mode keyboard: click selects a tile, arrows move it, `Shift`+arrows resize, `Del` removes, `Ctrl+D`
-    duplicates, `Enter` opens the tile editor, `Esc` deselects / leaves edit mode. `Ctrl+E` toggles edit mode,
-    `Ctrl+,` opens Settings. Double-click any tile to configure it; *Duplicate* in the right-click menu and editor.
-  - Settings: a reset arrow next to every slider that is off its default, in-place "Sure?" confirmation for
-    deleting a saved layout, resetting the layout, removing the sensor service and resetting all settings,
-    "All changes saved" status in the sidebar, `Ctrl+F` search, tooltips, and a shortcut list on *About*.
-  - An empty layout shows *Add tile / Default layout / Presets* instead of a blank window.
-- **Tiles polish** (v0.6): fans are laid out in a balanced grid (4 = 2×2, 5 = 3+2, never one lone fan on the last
-  row) with a clear gap between rows; CPU / GPU rows size their label column from the longest label (shrinking the
-  ring before truncating) and draw fan icons right after their label; disk shows READ / WRITE / BUSY as three even
-  columns, network DOWN / UP the same way.
-- **Leaner visible frames** (v0.7): system fonts are mapped (shared, not copied into the heap), glyph sizes are
-  snapped and drawn without subpixel variants so the font atlas stays small, a spinning fan only requests as many
-  frames as its blades need, and a sampler tick no longer forces a second paint. Hidden or minimized still means
-  zero work.
-- **Per-tile background**: a tile can have its own background opacity (tile editor → Background → own).
-- **Global hotkey**: `Ctrl+Alt+M` shows / hides Mapulse from anywhere (*Settings → Behavior*, any
-  Ctrl/Alt/Shift/Win + letter, digit, F-key or Space; empty = off). It is handled in the message loop, so it costs
-  nothing while hidden.
-- **Min / max**: the Single sensor tile shows min / max (tooltip, and in Number style on the tile), *Settings → All
-  sensors* lists them, and right-click → *Reset min / max* starts them over.
-- **Tray tooltip** shows CPU / GPU load and temperature and RAM use while the window is visible (hidden = sensors
-  paused, the tooltip says so).
-- **Monitor safety**: if the saved window position is no longer on any monitor (a screen was unplugged), Windows
-  places the window instead of opening it off-screen.
-- **Window**: normal app window, or borderless (drag anywhere, resize from the edges), window/tile background opacity
-  from 0 (fully transparent) to 1, always-on-top, "pin to desktop" (stays below other windows), click-through lock,
-  optional taskbar entry, UI scale.
-- **Tray**: left-click toggles the window. The menu has Show/hide, Edit layout, Settings, Always on top, Click-through, and Quit.
-  The close button hides to the tray (configurable). Optional *start hidden* and *start with Windows*.
-- **Persistence**: everything is saved to `%APPDATA%\Mapulse\config.toml` (human-editable).
+<p align="center">
+  <sub>
+    Zip from the <a href="https://github.com/Mapagmataas1331/Mapulse-releases/releases/latest">latest release</a>.
+    Unsigned builds may show SmartScreen: More info, then Run anyway.
+  </sub>
+</p>
 
-## UPS monitoring (v0.8)
+<p align="center">
+  <img src="docs/screenshots/dashboard.png" alt="Mapulse Dashboard preset: CPU, GPU, memory, fans, network, disks, temperatures, clock and system tiles" width="868">
+</p>
 
-A separate **UPS** preset and *Settings → UPS* page. Primary target is the Systeme Electric Smart-Save SMT
-(SMTSE1500T, 1500 VA / 1200 W, 24 V battery, USB HID VID 0x0001 / PID 0x0000, product `MEC0003`).
+A lighter alternative to Wallpaper Engine's system-info widgets. Mapulse is made of tiles you move, resize, add and remove;
+the layout scales with the window, the background can be fully transparent, and the fan icons spin at the fan's real
+speed. It lives in the tray and **does no work at all while it's hidden or minimized**.
 
-- **No driver needed**: Megatec/Voltronic `Q1` commands are carried in USB string descriptors
-  (`HidD_GetIndexedString`, 102-byte buffer, handle opened with no access rights and full sharing), the same way
-  Systeme's upsSmartView does it. Parachute / ViewPower and other UPS software are left alone.
-- **Readings**: input / output voltage, last input glitch voltage, load %, frequency, battery voltage, UPS temperature,
-  status bits (on battery, battery low, AVR, fault, test running, shutdown pending, beeper), battery % (`BL`, index
-  0xf3, verified on the real unit: `BL100`), ratings (`F`) and firmware (`I`).
-- **Estimates, labelled as such**: load in W (% x rated W) *and* VA (% x rated VA), because the UPS doesn't say which
-  one its % means; the rated-current basis (% x output V x 5.2 A) is shown too. A load-basis choice and a calibration
-  factor (wall-meter W / estimated W) live in Settings. Battery % falls back to a lead-acid voltage curve when the UPS
-  doesn't report it; runtime comes from battery Wh (default 2 x 12 V 9 Ah = 216 Wh), charge and load.
-- **Alerts**: on battery, battery low, fault, shutdown pending, UPS temperature and load thresholds.
-- **Controls, confirmed only**: beeper on/off (reads bit 0, sends the toggle only if it differs, reads it back) and
-  the 10-second battery test (refused on battery; the test bit is followed to a pass / fail / no-result outcome).
-  **Safety is structural**: every index Mapulse can touch is a variant of a closed enum (`ups::megatec::Cmd`: 0x03,
-  0x0c, 0x0d, 0xf3, 0x07, 0x04) and no function accepts a raw index. Shutdown, cancel and deep-test commands can't
-  be expressed. Index 0xf4 answered with an empty reply on the real unit, so it isn't used.
-- **CSV log** (`%APPDATA%\Mapulse\ups-log.csv`): one row per minute with an optional room-temperature sensor, plus
-  event markers ("fan swapped", "filter added"). *Load log and compare* shows UPS temperature over room temperature
-  per 10 % load bin, before vs after a marker.
-- **Efficiency**: its own small thread. While a UPS tile (or the UPS page) is visible it reads every 3 s (Q1 + BL).
-  While hidden, with *Keep logging while hidden* on (the default) and a UPS present, it does one Q1 read per minute
-  and draws nothing. With no UPS found, or logging off, a hidden Mapulse does no UPS work at all.
-- **Other UPS brands**: a read-only **NUT client** (`LIST VAR` over TCP 3493; no `INSTCMD` / `SET`) covers anything
-  NUT supports, including APC and SNMP units through their NUT drivers. Native SNMP (UPS-MIB, RFC 1628) and APC
-  HID power-device sources are planned as more `ups::Source` implementations.
-- **Fan**: the SMTSE1500T has **one fan** (rear) plus an **unused spare fan connector** (front). Neither is visible
-  over USB: no Megatec command reads or sets fan speed, and the fan is 2-wire with no tachometer. One observation:
-  the fan measured 17 V at medium speed while the empty connector measured 25 V, so the UPS already varies the fan
-  voltage itself in hardware. Mapulse doesn't control it; the temperature log is how you can judge a fan swap.
+```text
+Windows counters + NVIDIA NVML + driver sensors (or HWiNFO)  →  one small sampler  →  tiles that redraw only what changed
+```
 
-## Run
+## Screens
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/overclocker.png" alt="Overclocker preset: CPU and GPU detail, memory and total power estimate">
+      <br><sub>Overclocker: clocks, Vcore, power vs limit, limiters</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/ups.png" alt="UPS preset: input, output, load, battery, temperature and runtime estimate">
+      <br><sub>UPS: mains, load, battery and runtime</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="docs/screenshots/cooling.png" alt="Fans and cooling preset: big animated fans and a temperature list">
+      <br><sub>Fans &amp; cooling: icons spin at the real rpm</sub>
+    </td>
+    <td align="center">
+      <img src="docs/screenshots/presets.png" alt="Settings window on the Presets page with six preset cards">
+      <br><sub>Settings: one-click presets</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="docs/screenshots/edit.png" alt="Edit mode: every tile has edit and remove buttons and a resize corner">
+      <br><sub>Edit mode: drag, resize, add, remove, undo</sub>
+    </td>
+    <td align="center">
+      <img src="docs/screenshots/widget.png" alt="Minimal widget preset: a small see-through strip with CPU, GPU and memory">
+      <br><sub>Minimal widget: a see-through strip</sub>
+    </td>
+  </tr>
+</table>
+
+## Why Mapulse
+
+- **Featherweight.** About 8 MB of RAM and ~0.6 % CPU while visible; **0 % CPU and ~1 MB** while hidden. No GPU driver is loaded into the process.
+- **Every sensor your PC has.** CPU, GPU, motherboard, drive and memory temperatures, every fan and pump, clocks, voltages, power, load, network and disks.
+- **Works on any modern PC.** No HWiNFO needed. One UAC prompt sets up driver sensors once; after that, no prompts.
+- **Fans you can read at a glance.** Icons spin at rpm / 30 (600 rpm = one turn every 3 s). Water pumps are detected and get an impeller icon.
+- **Your layout.** Move, resize, add and remove tiles; everything scales with the window. Transparent background, borderless, always on top, pinned to the desktop or click-through.
+- **Status colours that mean something.** Cold, good, warm, hot and critical, with your own thresholds. Optional alert mode fades calm tiles and brings problems forward.
+- **OLED-safe.** Pixel shift, idle dimming, fading labels and pure black.
+- **UPS monitoring.** Megatec/Voltronic USB units without a driver, anything else through NUT.
+
+## Presets
+
+Pick one on first run, in **Settings → Presets**, or from the tray menu. Your own setup is kept as *Custom*, and the last switch can be undone.
+
+| Preset | For |
+|---|---|
+| **Dashboard** | Everything at a glance in a normal window. |
+| **Minimal widget** | A small see-through strip: load and temps only, updates every 2 s. |
+| **Gamer overlay** | Narrow, always on top; calm tiles fade, problems light up. |
+| **OLED desktop** | Pinned to the desktop, pure black, pixel shift and idle dimming. |
+| **Fans & cooling** | Big fan and temperature tiles; fans, pumps and heat raise alerts. |
+| **Overclocker** | Compact and dense: clocks, Vcore, power vs limit, GPU limiters, RAM speed, total power. |
+| **UPS** | Your UPS next to the PC's power draw and a clock. |
+
+## Sensors
+
+Mapulse picks the cheapest source for each reading and switches by itself when one appears or goes away.
+
+| Source | What it gives | Needs |
+|---|---|---|
+| **Windows counters** (one PDH query) | CPU and per-thread load, clocks, RAM, disks, volumes, network, thermal zones, AMD/Intel GPU load and VRAM | nothing |
+| **NVIDIA NVML** | GPU temperature, load, VRAM, clocks, power and limit, fan duty and rpm | NVIDIA driver |
+| **Driver sensors** (Mapulse Sensor Service, LibreHardwareMonitor) | CPU package and core temps, power and Vcore, motherboard temps, every fan and pump, voltages, DIMM and drive temps, AIO controllers | PawnIO driver, set up with one UAC prompt |
+| **HWiNFO** (optional) | Everything HWiNFO sees, at near-zero cost | HWiNFO running with *Shared Memory Support* on |
+
+**PawnIO and the sensor service.** CPU and motherboard sensors need kernel access. The first time they're needed, Mapulse shows one UAC prompt: it installs the signed **PawnIO** driver (downloaded from its official GitHub release and checked against a fixed SHA-256; it isn't bundled because its licence doesn't allow redistribution) and registers the **Mapulse Sensor Service**. From then on Mapulse just starts the service: no prompts. The service only answers read requests over a local pipe and **stops itself 15 s after Mapulse closes**. *Settings → Sensors* can repair, update or remove it. Offline? Put `PawnIO_setup.exe` next to `mapulse.exe`.
+
+## UPS
+
+A separate **UPS** preset and **Settings → UPS** page.
+
+- **USB, no driver.** Megatec/Voltronic units (Systeme Electric Smart-Save SMT and similar) are read through USB string descriptors, the way the vendor's own app does it. Other UPS software is left alone.
+- **Readings:** input and output voltage, last glitch voltage, load, frequency, battery voltage and %, UPS temperature, and status (on battery, battery low, fault, test, beeper).
+- **Estimates, labelled as such:** load in W and VA, and runtime.
+- **Alerts** on power loss, low battery, fault, temperature and load.
+- **Controls, always confirmed:** beeper on/off and a 10-second battery test. **Shutdown can't be sent at all**: only an allow-list of read and those two commands exists in the code.
+- **CSV log** (`%APPDATA%\Mapulse\ups-log.csv`): one row a minute, even while hidden, with markers like "fan swapped" and a before/after temperature comparison.
+- **Other brands** (APC, SNMP cards and more) through a read-only **NUT** client.
+
+<p align="center">
+  <img src="docs/screenshots/ups-settings.png" alt="Settings, UPS page: source, device, firmware, ratings and live readings" width="760">
+</p>
+
+## Light on your PC
+
+Measured on an i7-9700KF + RTX 5070 Ti, Windows 11, 760×500 window, 3 spinning fans, 1 s refresh, 30 fps:
+
+| | Visible | Hidden or in the tray |
+|---|---|---|
+| CPU | ~0.6 % of the CPU (4.7 % of one core) | **0 %** |
+| RAM (private working set) | ~8 MB | ~1 MB |
+| Sensor reads | once a second (your choice) | **none** |
+| Frames | only when a value or a fan changes | **none** |
+
+How: no game loop (it repaints only on new data, a short glide or a spinning fan), a CPU rasterizer that redraws only the
+damaged pixels instead of an OpenGL context (OpenGL alone cost ~110 MB), one Windows counter query per tick,
+allocation-free polling, and a sampler that blocks while the window is hidden. The UPS and update checks add nothing
+measurable.
+
+## Install (Windows 10 / 11, x64)
+
+1. [Download `Mapulse-windows-x64.zip`](https://github.com/Mapagmataas1331/Mapulse-releases/releases/latest/download/Mapulse-windows-x64.zip) from the latest release.
+2. Unzip it anywhere you can write to (for example `%LOCALAPPDATA%\Mapulse`), keeping `mapulse.exe` and `mapulse-sensord.exe` together.
+3. Run `mapulse.exe`, pick a preset, and accept the one-time sensor prompt if you want CPU and motherboard sensors.
+
+Start with Windows and start hidden are in **Settings → Behavior**; `mapulse.exe --tray` starts in the tray. Left-click
+the tray icon to show or hide; `Ctrl+Alt+M` does it from anywhere.
+
+### Updates
+
+Mapulse checks for a new version at startup and then at most once a day, **only while its window is visible**, never
+while hidden. When one is out you get a short notice; **Settings → About** (or *Check for updates…* in the tray menu)
+shows it. Nothing is downloaded until you confirm. Mapulse then downloads the new files, checks their SHA-256, swaps
+them in and restarts. Turn automatic checks off in **Settings → About**. Details in [docs/RELEASING.md](docs/RELEASING.md).
+
+## Files Mapulse creates
+
+| Place | Path | What |
+|---|---|---|
+| App | wherever you unzipped it | `mapulse.exe`, `mapulse-sensord.exe` |
+| Settings | `%APPDATA%\Mapulse\config.toml` | Everything you set, human-editable |
+| Updates | `%APPDATA%\Mapulse\update.toml` | Last check time, auto on/off, skipped version |
+| UPS log | `%APPDATA%\Mapulse\ups-log.csv` | One row a minute while a UPS is found |
+| Sensor service | `C:\Program Files\Mapulse\` | Service copy of the helper (only after sensor setup) |
+
+---
+
+## For developers
+
+Rust (edition 2024): **egui** for widgets, drawn by Mapulse's own CPU rasterizer into a GDI DIB, **winit** window,
+**Win32** tray, PDH, NVML and HID. The sensor helper in `sensord/` is C# on **LibreHardwareMonitorLib**, compiled with
+Native AOT into one self-contained exe, so users need no .NET.
+
+```text
+src/                 the app (window, tiles, settings, sensors, UPS, updater)
+src/sensors/         PDH, NVML, HWiNFO, sensor-service client
+src/ups/             Megatec over USB HID, NUT client, CSV log
+src/update.rs        update check and self-update
+sensord/             C# helper hosting LibreHardwareMonitorLib (service, setup, child modes)
+assets/              icon, logo, manifest
+docs/                screenshots, full feature reference, release notes
+.github/workflows/   CI (fmt, clippy, test) and Release
+```
 
 ```powershell
-.\build.ps1          # builds dist\mapulse.exe + dist\mapulse-sensord.exe
-.\dist\mapulse.exe   # or: mapulse.exe --tray   (start hidden in the tray)
+.\build.ps1             # dist\mapulse.exe + dist\mapulse-sensord.exe
+.\build.ps1 -NoHelper   # just the Rust app
+cargo run --release
 ```
 
-Requirements to build: Rust (stable, MSVC), and for the sensor helper the .NET SDK 8+ plus the MSVC C++ build tools
-(the helper is compiled with Native AOT into one self-contained exe, so **users need no .NET runtime**).
-`.\build.ps1 -NoHelper` builds just the Rust app.
+Needs Rust stable (MSVC). The helper also needs the .NET 8+ SDK and the MSVC C++ build tools. CI runs `cargo fmt`,
+`cargo clippy -D warnings` and `cargo test` on every push. **Releasing:** bump `version` in `Cargo.toml` and push to
+`main`; see [docs/RELEASING.md](docs/RELEASING.md).
 
-Usage:
-- **Right-click** anywhere for the menu: edit layout, settings, on-top, borderless, background opacity, hide, quit.
-- **Edit layout**: drag a tile to move it, drag its bottom-right corner to resize, use the pencil button (or double-click)
-  to configure it, and × to remove it. *Add tile*, *Reset layout* and the grid size (cols × rows) are in the bottom toolbar.
-- Scroll the mouse wheel over Temperatures or List tiles to page through long lists.
+The complete feature list, every setting, debug switches and the architecture are in [docs/REFERENCE.md](docs/REFERENCE.md).
 
-## Sensor sources
+## License
 
-| Source | What it gives | Cost | Needs |
-|---|---|---|---|
-| Windows counters (PDH, one query) | CPU total and per-thread load, effective clock, RAM and commit, per-disk read/write/active, volume space, network up/down, ACPI thermal zones, generic GPU 3D load and VRAM (AMD/Intel) | ~0.1 ms per tick | nothing |
-| NVIDIA NVML (`nvml.dll`, loaded dynamically) | GPU temp, load, memory controller, VRAM, clocks, power and limit, fan duty and RPM, encoder/decoder | very low | NVIDIA driver |
-| HWiNFO shared memory (auto-detected) | everything HWiNFO sees (CPU/board/drive temps, fans, voltages, …) | near zero (memcpy) | HWiNFO running with *Shared Memory Support* on |
-| Driver sensors: `mapulse-sensord.exe` (LibreHardwareMonitorLib 0.9.6) | CPU package/core temps, clocks and power, Super I/O board temps, all fans and voltages, DIMM temps, SMART drive temps, AIO/PSU controllers, AMD/Intel GPU sensors | ~20 ms per tick inside the service | the **PawnIO** driver + the Mapulse Sensor Service (set up automatically, see below) |
-
-When HWiNFO's shared memory is available it is used instead of NVML and the driver sensors (no duplicates, cheapest
-path), and Mapulse switches automatically when HWiNFO starts or stops. HWiNFO is never required.
-
-### Driver sensors: one-time setup, then no prompts
-
-CPU and motherboard sensors need kernel access. Mapulse handles it like this:
-
-1. The first time they're needed (no HWiNFO, service not installed), Mapulse shows **one** UAC prompt and runs
-   `mapulse-sensord.exe --setup`, which
-   - installs **PawnIO** (the signed driver LibreHardwareMonitor uses) if it's missing. PawnIO is freeware without a
-     redistribution licence, so it is not bundled: the official installer is downloaded from
-     `github.com/namazso/PawnIO.Setup` (v2.2.0), its SHA-256 is verified, and it's run with `-install -silent`.
-     A `PawnIO_setup.exe` placed next to `mapulse.exe` is used instead if its hash matches (offline installs).
-   - copies the helper to `%ProgramFiles%\Mapulse` (admin-only folder) and registers the **Mapulse Sensor Service**:
-     demand-start, LocalSystem, interactive users may *start* it (not stop or reconfigure it).
-2. From then on Mapulse just starts the service (no prompt) and talks to it over `\\.\pipe\mapulse-sensord`
-   (local only; the client checks the pipe really belongs to the service). The service does nothing between requests
-   and **stops itself 15 s after Mapulse disconnects**.
-3. If the prompt is cancelled, Mapulse won't ask again on its own; *Settings → Sensor sources → Set up sensors* runs it.
-   That page also has *Repair / update* and *Remove sensor service* (PawnIO stays installed, like any driver other tools
-   may share; remove it from Windows Settings → Apps if you want).
-4. When a newer Mapulse ships a newer helper, the old service reports its protocol version and Mapulse offers the update
-   (same single prompt).
-
-If Mapulse itself runs elevated it uses the helper directly as a child process, without the service.
-Running the driver access in a small SYSTEM service and exposing only read-only readings is what the PawnIO author
-recommends instead of giving normal users access to the driver.
-
-## Architecture
-
-```
-src/
-  main.rs            entry, single instance, window options
-  app/settings.rs    Settings window content (sidebar pages, preset cards, styled switches); the shell owns
-                     its native window, egui context and renderer while it is open
-  looks.rs           the ready-made presets, Custom snapshot, apply / match
-  app/edit.rs        layout undo / redo, undo toast, remove confirmation, duplicate / nudge, edit-mode keys
-  app.rs             visibility state machine, tile canvas, edit mode, OLED / alert effects, settings + tile editor
-  alerts.rs          per-tile alert level and colour (alert highlighting)
-  ups/               UPS thread + Source trait; megatec.rs (allowlisted Q1 over HID strings), hid.rs,
-                     nut.rs (read-only NUT client), log.rs (CSV, markers, before/after); tiles/ups.rs
-  tiles.rs           painting of each tile kind (painter only, no layout widgets)
-  tiles/oc.rs        Overclocker tiles: CPU detail, GPU detail, Power estimate
-  shell.rs           window + event loop (winit), egui input/output, frame scheduling, GDI DIB present
-  render.rs          CPU rasterizer for egui meshes with damage tracking
-  fans.rs            fan/pump roles, names, icons, pump detection
-  widgets.rs         ring gauge, bars, gradient sparkline, animated fan / pump / radiator
-  theme.rs           palette, status gradients, value formatting, fonts (Segoe UI + Bahnschrift)
-  layout.rs          Tile model (grid cells), default and built-in layouts
-  config.rs          TOML settings in %APPDATA%\Mapulse
-  tray.rs            tray icon + menu (tray-icon/muda)
-  win.rs             Win32 helpers: show/hide, hotkey, monitors, registry, elevation, autostart, working-set trim
-  sensors/
-    mod.rs           Store (values + 120-sample history), Batch, Roles, sampler thread
-    native.rs        PDH + GlobalMemoryStatusEx + GetDiskFreeSpaceEx
-    nvml.rs          NVIDIA
-    hwinfo.rs        HWiNFO SM2 reader
-    lhm.rs           driver-sensor client: service start, pipe, one-time elevated setup
-    sim.rs           simulated pump sensors (testing)
-    sysinfo.rs       static info (CPU name, GPU names via DXGI, OS)
-sensord/             C# helper hosting LibreHardwareMonitorLib (service / setup / child modes, Native AOT)
-```
-
-Why it's cheap:
-- **Event-driven, not a game loop.** Mapulse only repaints when the sampler publishes new data (default 1×/s),
-  during the short glide after each sample, or while a fan is actually spinning (capped at the configured animation
-  fps, 30 by default, 0 = off).
-- **Hidden = zero.** The sampler thread blocks on a condvar whenever the window is hidden, minimized or tray-only.
-  No sensor reads, no frames, no timers. The sensor service is blocked in `ReadFile` because it only works on request.
-  On hide Mapulse also trims its working set so the RAM goes back to Windows.
-- **One PDH query** refreshes every Windows counter in a single call, with English counter names, so it works on any
-  Windows language.
-- **Allocation-free polling**: backends write into a reused batch, and that batch is merged into the store under a short lock.
-- **Roles** (`cpu.temp`, `gpu.load`, …) decouple tiles from sources, so the same layout works on Intel/AMD/NVIDIA,
-  and with or without HWiNFO or the helper.
-- **No GPU driver in the process.** egui's meshes are rasterized on the CPU into a GDI DIB section and blitted
-  (premultiplied alpha, gamma-space blending like egui_glow, so it looks the same). Using OpenGL pulled the vendor's
-  driver into the process: ~110 MB private / ~115 MB working set on NVIDIA. The software path needs ~8 MB working set.
-  Per-pixel transparency still works: DWM honours the DIB's alpha because the window has blur-behind enabled.
-- **Damage tracking.** Every mesh is hashed in chunks of 24 triangles; only screen areas whose chunks changed are
-  cleared, re-rasterized and blitted. A spinning fan redraws a few thousand pixels, not the window.
-- After the sensor backends start (NVML's init touches ~20 MB once), the working set is trimmed once.
-- The sensor service (from this version on) also trims its working set once, after LibreHardwareMonitor's hardware
-  detection. An already installed service keeps working; the new build is installed the next time setup runs
-  (*Repair / update sensor service*). Mapulse does not force a UAC prompt for it.
-
-Measured on the dev PC (i7-9700KF, RTX 5070 Ti, Windows 11, 760×500 window, 3 spinning fans, 1 s refresh, 30 fps):
-
-| | v0.2 (OpenGL) | v0.3 (software) |
-|---|---|---|
-| Working set, visible | 115 MB | 11–13 MB |
-| Private working set (Task Manager "Memory"), visible | 77 MB | 8 MB |
-| Private bytes | 110 MB | 38 MB (mostly NVML, not resident) |
-| CPU, visible | 3–4.9 % of one core | 4.6–4.8 % of one core (≈0.6 % of the CPU) |
-| CPU / RAM, minimized or tray | 0 % / 0.5 MB pws | 0 % / 0.6–1.5 MB pws |
-
-## Debug switches (environment variables)
-
-- `MAPULSE_SNAPSHOT=<file>`: dump one rendered frame (raw RGBA with a "W H" header line) ~4 s after showing.
-- `MAPULSE_DUMP=<file>`: write all sources and sensors as text once.
-- `MAPULSE_NO_SETUP=1`: never show the automatic sensor-setup prompt.
-- `MAPULSE_DEBUG_SPIN=1`: animate every fan, to measure animation cost.
-- `MAPULSE_SIM_PUMP=1`: add simulated pump sensors (developer only); `=stopped` simulates a failed pump.
-- `MAPULSE_EDIT=1`: start in layout edit mode (screenshots).
-- `MAPULSE_SNAPSHOT_DELAY=<s>`: seconds before the snapshot (default 4).
-- `MAPULSE_OPEN_SETTINGS=1|<page>`: open Settings (at a page: `presets`, `appearance`, `layout`, `sensors`, `fans`,
-  `alerts`, `burnin`, `behavior`, `about`).
-- `MAPULSE_LOOK=<id>`: start with a preset (`dashboard`, `widget`, `gamer`, `oled`, `cooling`), nothing is saved.
-- `MAPULSE_PICKER=1`: open Settings with the first-run welcome note.
-- `MAPULSE_SNAPSHOT_SETTINGS=<file>`: dump the Settings window once (same format and delay as `MAPULSE_SNAPSHOT`).
-- `MAPULSE_SIZE=WxH`, `MAPULSE_BORDERLESS=1`: window size / borderless for this run (nothing is saved).
-- `MAPULSE_CONFIG=<file>`: use another config file.
-- `MAPULSE_IDLE=<s>`: start as if the user had been idle this long (OLED dimming screenshots).
-- `MAPULSE_PROFILE=<file>` (+ `MAPULSE_PROFILE_ALL=1`): log startup memory and per-frame ui/tessellate/raster/blit times.
+Mapulse is not open source. You may use the official build; you may not redistribute or sell it. See `LICENSE`.
+Third-party notices (LibreHardwareMonitorLib, Rust crates, PawnIO, NVML) are in `THIRD_PARTY.md`.

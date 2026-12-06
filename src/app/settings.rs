@@ -70,7 +70,7 @@ impl Page {
             Page::Alerts => "Fade calm tiles, bring problems forward.",
             Page::Burnin => "Protect OLED screens from burn-in.",
             Page::Behavior => "Updates, tray, startup and hotkey.",
-            Page::About => "Version, config file and reset.",
+            Page::About => "Version, updates, config file and reset.",
         }
     }
     /// words the sidebar search matches
@@ -99,7 +99,9 @@ impl Page {
             Page::Behavior => {
                 "refresh update animation fps smooth tray close minimize start hidden windows autostart hotkey shortcut"
             }
-            Page::About => "version config folder reset about keyboard shortcuts keys undo",
+            Page::About => {
+                "version update updates check download install config folder reset about keyboard shortcuts keys undo"
+            }
         }
     }
     /// MAPULSE_OPEN_SETTINGS=<page> (screenshots)
@@ -1819,6 +1821,7 @@ impl MapulseApp {
                 }
             });
         });
+        group(ui, "Updates", crate::update::ui);
         group(ui, "Keyboard shortcuts", |ui| {
             let keys: [(&str, &str); 11] = [
                 (

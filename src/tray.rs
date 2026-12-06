@@ -10,6 +10,8 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Action {
     Settings,
+    /// "Check for updates" in the menu: check now and open Settings > About
+    CheckUpdates,
     ToggleEdit,
     /// tray check item toggled; app reads the item's new state
     OnTopToggled,
@@ -49,6 +51,7 @@ pub fn create(
     let show = MenuItem::with_id("toggle", "Show / hide", true, None);
     let edit = MenuItem::with_id("edit", "Edit layout", true, None);
     let settings = MenuItem::with_id("settings", "Settings…", true, None);
+    let update = MenuItem::with_id("update", "Check for updates…", true, None);
     let ontop_i = CheckMenuItem::with_id("ontop", "Always on top", true, ontop, None);
     let click_i = CheckMenuItem::with_id("click", "Click-through (lock)", true, click, None);
     let quit = MenuItem::with_id("quit", "Quit Mapulse", true, None);
@@ -72,6 +75,7 @@ pub fn create(
         &ontop_i,
         &click_i,
         &PredefinedMenuItem::separator(),
+        &update,
         &quit,
     ])
     .ok()?;
@@ -108,6 +112,7 @@ pub fn create(
                 }
                 "edit" => Some(Action::ToggleEdit),
                 "settings" => Some(Action::Settings),
+                "update" => Some(Action::CheckUpdates),
                 "ontop" => Some(Action::OnTopToggled),
                 "click" => Some(Action::ClickThroughToggled),
                 "quit" => Some(Action::Quit),

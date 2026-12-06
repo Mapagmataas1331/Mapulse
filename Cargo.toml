@@ -3,7 +3,7 @@ name = "mapulse"
 version = "0.8.0"
 edition = "2024"
 description = "Mapulse - a tiny, efficient hardware monitor with a tile layout, tray mode and transparency"
-license = "MIT"
+license-file = "LICENSE"
 build = "build.rs"
 
 [dependencies]
@@ -25,6 +25,7 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Dxgi_Common",
+    "Win32_Networking_WinHttp",
     "Win32_System_ProcessStatus",
     "Win32_Security",
     "Win32_Security_Authorization",

@@ -1,0 +1,150 @@
+name: Release
+
+# A release is cut when the version in Cargo.toml changes on main (a push to
+# main whose version has no release yet), when a v* tag is pushed, or by hand.
+# The private repo gets the release; the binaries are then mirrored to the
+# public Mapagmataas1331/Mapulse-releases repo, which the in-app updater and
+# the website read (a private repo's assets need a token).
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  PUBLIC_REPO: Mapagmataas1331/Mapulse-releases
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Version
+        id: v
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $m = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $m) { throw "no version in Cargo.toml" }
+          $ver = $m.Matches[0].Groups[1].Value
+          $tag = "v$ver"
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne $tag) {
+            throw "tag $env:GITHUB_REF_NAME does not match Cargo.toml version $ver"
+          }
+          gh release view $tag *> $null
+          $exists = $LASTEXITCODE -eq 0
+          $global:LASTEXITCODE = 0
+          $skip = $exists -and $env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_TYPE -eq 'branch'
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "skip=$($skip.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          if ($skip) { "Release $tag already exists, nothing to do." } else { "Building $tag" }
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.v.outputs.skip != 'true'
+      - uses: Swatinem/rust-cache@v2
+        if: steps.v.outputs.skip != 'true'
+      - uses: actions/setup-dotnet@v4
+        if: steps.v.outputs.skip != 'true'
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Test
+        if: steps.v.outputs.skip != 'true'
+        run: cargo test
+
+      - name: Build (app + sensor helper)
+        if: steps.v.outputs.skip != 'true'
+        shell: pwsh
+        run: ./build.ps1
+
+      - name: Package
+        if: steps.v.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.v.outputs.version }}"
+          $tag = "${{ steps.v.outputs.tag }}"
+          $out = "out"
+          New-Item -ItemType Directory -Force $out, pkg | Out-Null
+          Copy-Item dist\mapulse.exe, dist\mapulse-sensord.exe $out
+          Copy-Item dist\mapulse.exe, dist\mapulse-sensord.exe, LICENSE, THIRD_PARTY.md pkg
+          Compress-Archive -Path pkg\* -DestinationPath "$out\Mapulse-windows-x64.zip" -Force
+          $files = "mapulse.exe", "mapulse-sensord.exe", "Mapulse-windows-x64.zip"
+          $sums = foreach ($f in $files) { "$((Get-FileHash "$out\$f" -Algorithm SHA256).Hash.ToLower())  $f" }
+          [IO.File]::WriteAllText("$PWD\$out\SHA256SUMS", (($sums -join "`n") + "`n"))
+          $base = "https://github.com/$env:PUBLIC_REPO/releases/download/$tag"
+          $toml = @("version = `"$ver`"", "url = `"https://github.com/$env:PUBLIC_REPO/releases/tag/$tag`"", "")
+          foreach ($f in "mapulse.exe", "mapulse-sensord.exe") {
+            $p = "$out\$f"
+            $toml += "[[files]]", "name = `"$f`"", "url = `"$base/$f`"",
+              "sha256 = `"$((Get-FileHash $p -Algorithm SHA256).Hash.ToLower())`"",
+              "size = $((Get-Item $p).Length)", ""
+          }
+          [IO.File]::WriteAllText("$PWD\$out\latest.toml", ($toml -join "`n"))
+          # release notes: commit subjects since the previous release tag
+          $prev = git describe --tags --abbrev=0 --match "v*" HEAD^ 2>$null
+          $global:LASTEXITCODE = 0
+          $range = if ($prev) { "$prev..HEAD" } else { "HEAD" }
+          $log = git log $range --no-merges --format="- %s"
+          $notes = @("Windows 10/11 x64. Unzip anywhere and run ``mapulse.exe``; Mapulse updates itself from Settings > About.",
+            "Unsigned builds may show SmartScreen: More info, then Run anyway.", "", "## Changes", "") + $log
+          [IO.File]::WriteAllText("$PWD\notes.md", ($notes -join "`n") + "`n")
+          Get-ChildItem $out | Format-Table Name, Length
+          Get-Content "$out\SHA256SUMS"
+
+      - name: GitHub Release (private repo)
+        if: steps.v.outputs.skip != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ steps.v.outputs.tag }}"
+          $assets = Get-ChildItem out | ForEach-Object { $_.FullName }
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
+          } else {
+            gh release create $tag @assets --title "Mapulse $tag" --notes-file notes.md --target $env:GITHUB_SHA
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+          }
+
+      - name: Mirror to the public releases repo
+        if: steps.v.outputs.skip != 'true'
+        shell: pwsh
+        env:
+          DEPLOY_KEY: ${{ secrets.RELEASES_DEPLOY_KEY }}
+        run: |
+          if (-not $env:DEPLOY_KEY) {
+            "::warning::RELEASES_DEPLOY_KEY is not set; the release was not mirrored, so the in-app updater won't see it."
+            exit 0
+          }
+          $key = Join-Path $env:RUNNER_TEMP "deploy_key"
+          [IO.File]::WriteAllText($key, ($env:DEPLOY_KEY.Trim() + "`n"))
+          icacls $key /inheritance:r /grant:r "$($env:USERNAME):R" | Out-Null
+          $env:GIT_SSH_COMMAND = "ssh -i `"$($key -replace '\\','/')`" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          git clone --depth 1 "git@github.com:$env:PUBLIC_REPO.git" pub
+          if ($LASTEXITCODE -ne 0) { throw "clone failed" }
+          Set-Location pub
+          git checkout -B incoming
+          New-Item -ItemType Directory -Force incoming | Out-Null
+          Copy-Item ..\out\* incoming\
+          Copy-Item ..\notes.md incoming\
+          git add incoming
+          # same identity as every other commit, so the contributor list stays one person
+          git -c user.name="Mapagmataas1331" -c user.email="98333916+Mapagmataas1331@users.noreply.github.com" commit -q -m "Publish ${{ steps.v.outputs.tag }}"
+          git push -f origin incoming
+          if ($LASTEXITCODE -ne 0) { throw "push failed" }
+          Remove-Item $key -Force
