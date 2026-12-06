@@ -10,11 +10,19 @@
 - UPS monitor: Megatec/Voltronic over USB without a driver, and NUT; read-only apart from a beeper toggle and a 10-second battery test. Shutdown is never sent.
 - Read-only: Mapulse does not control fans.
 
+## Downloads
+
+Latest assets, plus SHA-256 checksums in SHA256SUMS:
+
+- [Windows zip](https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/Mapulse-windows-x64.zip) — contains mapulse.exe, mapulse-sensord.exe and the mapulse.scr screensaver.
+- [Windows standalone exe](https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse.exe) — the app only, without the sensor service or screensaver.
+- [Linux x86_64](https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse-linux-x86_64.tar.gz) and [Linux ARM64](https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse-linux-aarch64.tar.gz) — glibc 2.28 or newer, Wayland or X11.
+- [SHA-256 checksums](https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/SHA256SUMS)
+
+On Linux, a one-line install into ~/.local/bin is on the [download page](https://pulse.ma.cyou/#download). After unpacking, `mapulse --install-screensaver` adds the idle stats screen. The archive includes a GNOME lock-screen extension.
+
 ## Links
 
 - [Home and download](https://pulse.ma.cyou/)
-- [Download for Windows](https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/Mapulse-windows-x64.zip)
-- [Download for Linux x86_64](https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse-linux-x86_64.tar.gz)
-- [Download for Linux ARM64](https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse-linux-aarch64.tar.gz)
 - [Source and releases](https://github.com/Mapagmataas1331/Mapulse)
 - [Author](https://ma.cyou/)

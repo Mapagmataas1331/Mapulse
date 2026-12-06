@@ -43,7 +43,7 @@
     "@id": "https://pulse.ma.cyou/#app",
     "name": "Mapulse",
     "operatingSystem": "Windows, Linux",
-    "softwareVersion": "0.11.1",
+    "softwareVersion": "0.11.2",
     "applicationCategory": "UtilitiesApplication",
     "description": "A lightweight hardware monitor for Windows and Linux written in Rust: temperatures, fan speeds with animated fans, CPU, GPU, RAM, network, disk and UPS usage in movable, resizable tiles. A screensaver, and no work while hidden in the tray.",
     "url": "https://pulse.ma.cyou/",
@@ -124,7 +124,7 @@
         Temperatures, fans that spin at their real speed, CPU, GPU, memory, network, disks and your UPS, as white-on-black tiles you can move, resize and make transparent. A lighter alternative to Wallpaper Engine's system widgets, and it does <b>no work at all</b> while it's hidden.
       </p>
       <div class="cta rise" style="animation-delay:200ms">
-        <a class="btn btn-primary" href="#download"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-down"/></svg>Download for Windows</a>
+        <a class="btn btn-primary" id="hero-dl" href="#download"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-down"/></svg><span id="hero-dl-label">Download</span></a>
         <a class="btn btn-ghost" href="#presets">See the presets</a>
       </div>
       <div class="hero-meta rise" style="animation-delay:240ms">
@@ -328,41 +328,106 @@
     </section>
 
     <!-- Download -->
-    <section id="download" class="wrap" data-state="placeholder">
+    <section id="download" class="wrap">
       <div class="sec-head reveal">
         <p class="kicker">Download</p>
         <h2>Get Mapulse.</h2>
-        <p>Windows, 64-bit. Run it, pick a preset, and let it sit in the tray. Also a Windows screensaver, and on Linux.</p>
+        <p>The latest build for Windows and Linux. Pick a package below, or use the button that matches this device.</p>
       </div>
       <div class="dl">
-        <div class="surface dl-main reveal">
+        <div class="surface dl-card reveal" data-os="windows" id="dl-windows">
           <div class="dl-top">
             <img src="/images/app-icon.png" width="256" height="256" alt="" loading="lazy">
-            <div><h3>Mapulse for Windows</h3><div class="ver" id="dl-ver">version to be announced</div></div>
+            <div>
+              <h3>Windows</h3>
+              <div class="ver" data-dl-ver><a href="https://github.com/Mapagmataas1331/Mapulse/releases/latest">Latest release</a></div>
+            </div>
           </div>
-          <!-- Filled from the latest GitHub release at runtime (assets/site.js); stays disabled until one exists. -->
-          <a class="btn btn-primary" id="dl-btn" href="#download" aria-disabled="true" data-fallback-href="#download">
-            <svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-down"/></svg><span id="dl-label">Release coming soon</span>
+          <p class="dl-blurb">A zip with <code>mapulse.exe</code>, the <code>mapulse-sensord.exe</code> sensor service, and the <code>mapulse.scr</code> screensaver. There is no installer and no runtime to add.</p>
+          <a class="btn btn-primary" data-asset="Mapulse-windows-x64.zip" href="https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/Mapulse-windows-x64.zip">
+            <svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-down"/></svg><span>Download the zip</span>
           </a>
-          <p class="pending">The first public build isn't published yet. The download button turns on by itself when it is.</p>
-          <dl class="meta">
-            <dt>Released</dt><dd id="dl-date">not yet</dd>
-            <dt>Size</dt><dd id="dl-size">not yet</dd>
-            <dt>SHA-256</dt><dd><code id="dl-sha">not yet</code><button class="chip copy" id="dl-copy" type="button" hidden>Copy</button></dd>
-            <dt>Needs</dt><dd>Windows 64-bit (developed on Windows 11)</dd>
-          </dl>
-          <p class="manifest">Linux (any distro, glibc 2.28+, Wayland or X11): <a href="https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse-linux-x86_64.tar.gz"><code>x86_64</code></a> · <a href="https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse-linux-aarch64.tar.gz"><code>aarch64</code></a>. Untar, run <code>./mapulse</code>; <code>./mapulse --install-screensaver</code> adds the idle stats screen.</p>
-          <p class="manifest">Windows screensaver: Settings &rarr; Behavior &rarr; <i>Use as Windows screensaver</i>. It then appears as <i>Mapulse</i> in Windows&rsquo; Screen Saver Settings (per user, no admin; Windows only lists screensavers from System32 plus the selected one). Turning it off restores your old one.</p>
-          <p class="manifest">Lock screen (GNOME): the Linux archive includes <code>gnome-shell/mapulse-lock@ma.cyou</code>, a tiny extension showing CPU, temperature, memory and uptime on the lock screen; it reads only while locked.</p>
-          <p class="manifest">Update info for the app: <a href="https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/latest.toml"><code>latest.toml</code></a></p>
+          <p class="dl-alt">Just the app, without the sensor service or screensaver: <a data-asset="mapulse.exe" href="https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse.exe">standalone <code>mapulse.exe</code></a></p>
+          <p class="dl-released" data-dl-date></p>
+          <ul class="dl-files">
+            <li data-file="Mapulse-windows-x64.zip">
+              <div class="dl-file-head"><span class="dl-file-name">Mapulse-windows-x64.zip</span><span class="dl-file-size" data-size></span></div>
+              <div class="dl-hash" hidden><span>SHA-256</span> <code data-sha></code> <button class="chip copy" type="button" hidden data-copy-sha>Copy</button></div>
+            </li>
+            <li data-file="mapulse.exe">
+              <div class="dl-file-head"><span class="dl-file-name">mapulse.exe</span><span class="dl-file-size" data-size></span></div>
+              <div class="dl-hash" hidden><span>SHA-256</span> <code data-sha></code> <button class="chip copy" type="button" hidden data-copy-sha>Copy</button></div>
+            </li>
+          </ul>
+          <p class="dl-note">Needs Windows 64-bit (developed on Windows 11). Turn on the screensaver in Settings &rarr; Behavior &rarr; <i>Use as Windows screensaver</i>. It then appears as <i>Mapulse</i> in Windows&rsquo; Screen Saver Settings, with a live preview. No admin rights; turning it off restores your previous screensaver.</p>
         </div>
-        <ol class="surface steps reveal">
+        <div class="surface dl-card reveal" data-os="linux" id="dl-linux">
+          <div class="dl-top">
+            <img src="/images/app-icon.png" width="256" height="256" alt="" loading="lazy">
+            <div>
+              <h3>Linux</h3>
+              <div class="ver" data-dl-ver><a href="https://github.com/Mapagmataas1331/Mapulse/releases/latest">Latest release</a></div>
+            </div>
+          </div>
+          <p class="dl-blurb">A single binary for x86_64 or ARM64, on any distro with glibc 2.28 or newer (2018+), Wayland or X11.</p>
+          <div class="dl-btns">
+            <a class="btn btn-primary" data-asset="mapulse-linux-x86_64.tar.gz" href="https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse-linux-x86_64.tar.gz">
+              <svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-down"/></svg><span>Download x86_64</span>
+            </a>
+            <a class="btn btn-ghost" data-asset="mapulse-linux-aarch64.tar.gz" href="https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse-linux-aarch64.tar.gz">
+              <svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-down"/></svg><span>Download ARM64</span>
+            </a>
+          </div>
+          <div class="dl-install">
+            <div class="dl-arch">
+              <input type="radio" name="dl-arch" id="arch-x64" checked>
+              <input type="radio" name="dl-arch" id="arch-arm">
+              <div class="dl-install-head">
+                <span>One-line install into <code>~/.local/bin</code></span>
+                <div class="chips" role="group" aria-label="CPU architecture">
+                  <label class="chip" for="arch-x64">x86_64</label>
+                  <label class="chip" for="arch-arm">ARM64</label>
+                </div>
+              </div>
+              <pre class="dl-cmd" id="cmd-x64"><code>mkdir -p ~/.local/bin && curl -fsSL https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse-linux-x86_64.tar.gz | tar -xzf - --strip-components=1 -C ~/.local/bin mapulse-linux-x86_64/mapulse</code><button class="chip copy" type="button" data-copy-cmd="cmd-x64">Copy</button></pre>
+              <pre class="dl-cmd" id="cmd-arm"><code>mkdir -p ~/.local/bin && curl -fsSL https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse-linux-aarch64.tar.gz | tar -xzf - --strip-components=1 -C ~/.local/bin mapulse-linux-aarch64/mapulse</code><button class="chip copy" type="button" data-copy-cmd="cmd-arm">Copy</button></pre>
+            </div>
+          </div>
+          <p class="dl-released" data-dl-date></p>
+          <ul class="dl-files">
+            <li data-file="mapulse-linux-x86_64.tar.gz">
+              <div class="dl-file-head"><span class="dl-file-name">mapulse-linux-x86_64.tar.gz</span><span class="dl-file-size" data-size></span></div>
+              <div class="dl-hash" hidden><span>SHA-256</span> <code data-sha></code> <button class="chip copy" type="button" hidden data-copy-sha>Copy</button></div>
+            </li>
+            <li data-file="mapulse-linux-aarch64.tar.gz">
+              <div class="dl-file-head"><span class="dl-file-name">mapulse-linux-aarch64.tar.gz</span><span class="dl-file-size" data-size></span></div>
+              <div class="dl-hash" hidden><span>SHA-256</span> <code data-sha></code> <button class="chip copy" type="button" hidden data-copy-sha>Copy</button></div>
+            </li>
+          </ul>
+          <p class="dl-note">After installing, run <code>mapulse</code>. Add the idle stats screen with <code>mapulse --install-screensaver</code>. The archive also includes <code>gnome-shell/mapulse-lock@ma.cyou</code>, a small GNOME extension that shows CPU, temperature, memory and uptime on the lock screen; it reads only while locked. Make sure <code>~/.local/bin</code> is on your PATH.</p>
+        </div>
+      </div>
+      <div class="dl-guides reveal">
+        <input type="radio" name="dl-guide" id="guide-win" checked>
+        <input type="radio" name="dl-guide" id="guide-linux">
+        <div class="chips dl-tabs" role="group" aria-label="Setup steps">
+          <label class="chip" for="guide-win">Windows</label>
+          <label class="chip" for="guide-linux">Linux</label>
+        </div>
+        <ol class="surface steps" id="steps-win">
           <li><div><h3>Download and unpack</h3><p>Unzip it anywhere you can write to, keeping <code>mapulse.exe</code> and <code>mapulse-sensord.exe</code> together. There is no installer and no runtime to add.</p></div></li>
           <li><div><h3>Run it and choose a look</h3><p>Open Settings, pick a preset, and arrange the tiles. Right-click anywhere for the menu.</p></div></li>
           <li><div><h3>Allow the sensors once</h3><p>For CPU and board temperatures and fan rpm, accept one Windows prompt. It installs the PawnIO driver and the small Mapulse Sensor Service. Skip it and you still get load, memory, disks, network and NVIDIA GPU data.</p></div></li>
           <li><div><h3>Close it to the tray</h3><p>Left-click the tray icon, or press <b>Ctrl+Alt+M</b>, to show or hide. Hidden costs nothing.</p></div></li>
         </ol>
+        <ol class="surface steps" id="steps-linux">
+          <li><div><h3>Download and unpack</h3><p>Untar the archive for your CPU (<code>x86_64</code> or <code>ARM64</code>), or use the one-line install above to drop <code>mapulse</code> into <code>~/.local/bin</code>.</p></div></li>
+          <li><div><h3>Run it</h3><p>Open <code>./mapulse</code> for the dashboard in a window. Right-click for the menu. To change tiles and options, edit <code>~/.config/mapulse/config.toml</code>.</p></div></li>
+          <li><div><h3>Optional idle screen</h3><p>Run <code>./mapulse --install-screensaver</code> to show live stats after you are idle, and close them on any input. <code>./mapulse --remove-screensaver</code> turns it off.</p></div></li>
+          <li><div><h3>Optional lock screen</h3><p>On GNOME, the archive includes <code>gnome-shell/mapulse-lock@ma.cyou</code>. Enable the extension, then log out and back in once.</p></div></li>
+        </ol>
       </div>
+      <p class="manifest">Update info for the app: <a href="https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/latest.toml"><code>latest.toml</code></a>. Checksums: <a href="https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/SHA256SUMS"><code>SHA256SUMS</code></a>.</p>
     </section>
 
     <!-- FAQ -->

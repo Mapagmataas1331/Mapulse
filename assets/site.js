@@ -135,32 +135,247 @@
   }
   addEventListener("hashchange", openFromHash); openFromHash();
 
-  /* ── download card, driven by the latest GitHub release (like PocketCam's site) ── */
-  var REPO = "Mapagmataas1331/Mapulse", ZIP = "Mapulse-windows-x64.zip";
-  var dl = $("#download"), btn = $("#dl-btn");
+  /* ── download: OS-aware CTA, release metadata, platform cards ── */
+  var REPO = "Mapagmataas1331/Mapulse";
+  var DL_BASE = "https://github.com/" + REPO + "/releases/latest/download/";
+  var API = "https://api.github.com/repos/" + REPO + "/releases/latest";
+  var CACHE_KEY = "mapulse.release.v1";
+  var ZIP = "Mapulse-windows-x64.zip";
+  var TGZ_X64 = "mapulse-linux-x86_64.tar.gz";
+  var TGZ_ARM = "mapulse-linux-aarch64.tar.gz";
+
   function fmtSize(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
   function fmtDate(s) { var d = new Date(s); return isNaN(d) ? s : d.toLocaleDateString("en", { year: "numeric", month: "long", day: "numeric" }); }
-  fetch("https://api.github.com/repos/" + REPO + "/releases/latest", { headers: { Accept: "application/vnd.github+json" } }).then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); }).then(function (m) {
-    var a = (m.assets || []).filter(function (x) { return x.name === ZIP; })[0];
-    if (!m.tag_name || !a) return;
-    var ver = m.tag_name.replace(/^v/, ""), sha = (a.digest || "").replace(/^sha256:/, "");
-    dl.setAttribute("data-state", "released");
-    btn.href = "https://github.com/" + REPO + "/releases/latest/download/" + ZIP; btn.removeAttribute("aria-disabled");
-    $("#dl-label").textContent = "Download Mapulse " + ver;
-    var v = $("#dl-ver"); v.innerHTML = ""; var l = document.createElement("a"); l.href = m.html_url; l.textContent = "v" + ver + " · release notes"; v.appendChild(l);
-    if (m.published_at) $("#dl-date").textContent = fmtDate(m.published_at);
-    if (a.size) $("#dl-size").textContent = fmtSize(a.size);
-    if (/^[0-9a-f]{64}$/.test(sha)) {
-      $("#dl-sha").textContent = sha;
-      var cp = $("#dl-copy"); cp.hidden = false;
-      cp.addEventListener("click", function () { navigator.clipboard && navigator.clipboard.writeText(sha).then(function () { cp.textContent = "Copied"; setTimeout(function () { cp.textContent = "Copy"; }, 1500); }); });
+
+  function detectClient() {
+    var ua = navigator.userAgent || "";
+    var plat = navigator.platform || "";
+    var uaData = navigator.userAgentData;
+    var os = "other";
+    var arch = "";
+    var mobile = false;
+    var platformStr = "";
+
+    if (uaData && uaData.platform) {
+      platformStr = String(uaData.platform).toLowerCase();
+      mobile = !!uaData.mobile;
     }
-    $("#eyebrow").textContent = "v" + ver + " · Windows and Linux hardware monitor";
-  }).catch(function (status) {
-    /* API rate limit or offline: the stable link still works once a release exists */
-    if (status === 404) return;
-    dl.setAttribute("data-state", "released");
-    btn.href = "https://github.com/" + REPO + "/releases/latest/download/" + ZIP; btn.removeAttribute("aria-disabled");
-    $("#dl-label").textContent = "Download Mapulse";
+
+    if (!mobile) {
+      if (/android|iphone|ipad|ipod|windows phone/i.test(ua) && !/windows nt/i.test(ua)) mobile = true;
+      if (/macintosh/i.test(ua) && navigator.maxTouchPoints > 1) mobile = true;
+    }
+
+    function assignOs(p) {
+      p = String(p || "").toLowerCase();
+      if (/android/.test(p)) { os = "other"; mobile = true; }
+      else if (/ios|iphone|ipad|ipod/.test(p)) { os = "other"; mobile = true; }
+      else if (/win/.test(p)) os = "windows";
+      else if (/mac/.test(p)) os = "other";
+      else if (/cros|chrome os/.test(p)) os = "other";
+      else if (/linux/.test(p)) os = mobile ? "other" : "linux";
+    }
+
+    if (platformStr) assignOs(platformStr);
+    else {
+      var blob = (plat + " " + ua).toLowerCase();
+      if (/android/.test(blob)) { os = "other"; mobile = true; }
+      else if (/iphone|ipad|ipod/.test(blob)) { os = "other"; mobile = true; }
+      else if (/windows|win32|win64/.test(blob)) os = "windows";
+      else if (/mac os|macintosh|macintel/.test(blob)) os = "other";
+      else if (/cros/.test(blob)) os = "other";
+      else if (/linux/.test(blob)) os = mobile ? "other" : "linux";
+    }
+
+    var hint = (plat + " " + ua).toLowerCase();
+    if (/aarch64|arm64|armv8/.test(hint)) arch = "arm64";
+    else if (/x86_64|amd64|win64|wow64|x64/.test(hint) && !/arm/.test(hint)) arch = "x86_64";
+
+    return { os: os, arch: arch, mobile: mobile, uaData: uaData };
+  }
+
+  function refineClient(client, done) {
+    var uaData = client.uaData;
+    if (!uaData || typeof uaData.getHighEntropyValues !== "function") { done(client); return; }
+    uaData.getHighEntropyValues(["architecture", "bitness", "platform", "mobile"]).then(function (h) {
+      if (h.mobile) client.mobile = true;
+      if (h.platform) {
+        var p = String(h.platform).toLowerCase();
+        if (/android|ios/.test(p)) { client.os = "other"; client.mobile = true; }
+        else if (/cros|mac/.test(p)) client.os = "other";
+        else if (/win/.test(p)) client.os = "windows";
+        else if (/linux/.test(p)) client.os = client.mobile ? "other" : "linux";
+      }
+      if (h.architecture) {
+        var a = String(h.architecture).toLowerCase();
+        if (a === "arm" || a === "arm64" || a === "aarch64") client.arch = "arm64";
+        else if (a === "x86" || a === "x86_64") client.arch = h.bitness === "32" ? "x86" : "x86_64";
+      }
+      done(client);
+    }, function () { done(client); });
+  }
+
+  function applyClient(client) {
+    var hero = $("#hero-dl");
+    var label = $("#hero-dl-label");
+    if (!hero || !label) return;
+
+    var guideWin = $("#guide-win");
+    var guideLinux = $("#guide-linux");
+    var archX64 = $("#arch-x64");
+    var archArm = $("#arch-arm");
+    var winCard = $('[data-os="windows"]');
+    var linCard = $('[data-os="linux"]');
+    if (winCard) winCard.classList.remove("is-suggested");
+    if (linCard) linCard.classList.remove("is-suggested");
+
+    if (client.mobile || client.os === "other") {
+      hero.href = "#download";
+      label.textContent = "Download";
+      return;
+    }
+
+    if (client.os === "windows") {
+      hero.href = DL_BASE + ZIP;
+      label.textContent = "Download for Windows";
+      if (winCard) winCard.classList.add("is-suggested");
+      if (guideWin) guideWin.checked = true;
+      return;
+    }
+
+    if (client.os === "linux") {
+      if (linCard) linCard.classList.add("is-suggested");
+      if (guideLinux) guideLinux.checked = true;
+      var known = client.arch === "arm64" || client.arch === "x86_64";
+      if (!known) {
+        hero.href = "#dl-linux";
+        label.textContent = "Download for Linux";
+        return;
+      }
+      var arm = client.arch === "arm64";
+      hero.href = DL_BASE + (arm ? TGZ_ARM : TGZ_X64);
+      label.textContent = arm ? "Download for Linux (ARM64)" : "Download for Linux (x86_64)";
+      if (arm) { if (archArm) archArm.checked = true; }
+      else if (archX64) { archX64.checked = true; }
+      var btnX = $('[data-asset="' + TGZ_X64 + '"]');
+      var btnA = $('[data-asset="' + TGZ_ARM + '"]');
+      if (btnX && btnA) {
+        btnX.className = "btn " + (arm ? "btn-ghost" : "btn-primary");
+        btnA.className = "btn " + (arm ? "btn-primary" : "btn-ghost");
+      }
+    }
+  }
+
+  function parseSums(text) {
+    var map = {};
+    String(text || "").split(/\r?\n/).forEach(function (line) {
+      var m = /^\s*([0-9a-fA-F]{64})\s+\*?(\S+)\s*$/.exec(line);
+      if (m) map[m[2].replace(/^.*[\\/]/, "")] = m[1].toLowerCase();
+    });
+    return map;
+  }
+
+  function normalizeRelease(m, sums) {
+    var files = {};
+    (m.assets || []).forEach(function (a) {
+      var sha = (sums && sums[a.name]) || String(a.digest || "").replace(/^sha256:/i, "");
+      files[a.name] = {
+        size: a.size || 0,
+        sha: /^[0-9a-f]{64}$/i.test(sha) ? sha.toLowerCase() : "",
+        url: a.browser_download_url || (DL_BASE + a.name)
+      };
+    });
+    return {
+      tag: m.tag_name || "",
+      ver: String(m.tag_name || "").replace(/^v/, ""),
+      date: m.published_at || "",
+      html: m.html_url || ("https://github.com/" + REPO + "/releases/latest"),
+      files: files
+    };
+  }
+
+  function fillRelease(info) {
+    if (!info || !info.ver) return;
+    $$("[data-dl-ver]").forEach(function (el) {
+      el.innerHTML = "";
+      var l = document.createElement("a");
+      l.href = info.html;
+      l.textContent = "v" + info.ver + " · release notes";
+      el.appendChild(l);
+    });
+    if (info.date) {
+      var when = fmtDate(info.date);
+      $$("[data-dl-date]").forEach(function (el) { el.textContent = "Released " + when; });
+    }
+    $$("[data-file]").forEach(function (li) {
+      var f = info.files[li.getAttribute("data-file")];
+      if (!f) return;
+      var sizeEl = $("[data-size]", li);
+      if (sizeEl && f.size) sizeEl.textContent = fmtSize(f.size);
+      var shaEl = $("[data-sha]", li);
+      var row = $(".dl-hash", li);
+      var btn = $("[data-copy-sha]", li);
+      if (shaEl && f.sha) {
+        shaEl.textContent = f.sha;
+        if (row) row.hidden = false;
+        if (btn) btn.hidden = false;
+      }
+    });
+    var eye = $("#eyebrow");
+    if (eye) eye.textContent = "v" + info.ver + " · Windows and Linux hardware monitor";
+  }
+
+  var dlRoot = $("#download");
+  if (dlRoot) {
+    dlRoot.addEventListener("click", function (e) {
+      var shaBtn = e.target.closest("[data-copy-sha]");
+      if (shaBtn) {
+        var code = shaBtn.parentNode && shaBtn.parentNode.querySelector("[data-sha]");
+        var text = code ? code.textContent : "";
+        if (text && navigator.clipboard) {
+          navigator.clipboard.writeText(text).then(function () {
+            shaBtn.textContent = "Copied";
+            setTimeout(function () { shaBtn.textContent = "Copy"; }, 1500);
+          });
+        }
+        return;
+      }
+      var cmdBtn = e.target.closest("[data-copy-cmd]");
+      if (cmdBtn) {
+        var target = document.getElementById(cmdBtn.getAttribute("data-copy-cmd"));
+        var code = target && target.querySelector("code");
+        var text = code ? code.textContent : "";
+        if (text && navigator.clipboard) {
+          navigator.clipboard.writeText(text).then(function () {
+            cmdBtn.textContent = "Copied";
+            setTimeout(function () { cmdBtn.textContent = "Copy"; }, 1500);
+          });
+        }
+      }
+    });
+  }
+
+  var client = detectClient();
+  applyClient(client);
+  refineClient(client, applyClient);
+
+  try {
+    var cached = JSON.parse(sessionStorage.getItem(CACHE_KEY) || "null");
+    if (cached && cached.ver && cached.files) fillRelease(cached);
+  } catch (e) {}
+
+  fetch(API, { headers: { Accept: "application/vnd.github+json" } }).then(function (r) {
+    return r.ok ? r.json() : Promise.reject(r.status);
+  }).then(function (m) {
+    if (!m || !m.tag_name) return Promise.reject(0);
+    var sumsAsset = (m.assets || []).filter(function (x) { return x.name === "SHA256SUMS"; })[0];
+    var sumsUrl = (sumsAsset && sumsAsset.browser_download_url) || (DL_BASE + "SHA256SUMS");
+    return fetch(sumsUrl).then(function (r) { return r.ok ? r.text() : ""; }).catch(function () { return ""; }).then(function (text) {
+      var info = normalizeRelease(m, parseSums(text));
+      try { sessionStorage.setItem(CACHE_KEY, JSON.stringify(info)); } catch (e) {}
+      fillRelease(info);
+    });
+  }).catch(function () {
+    /* API rate limit or offline: stable latest/download links in the markup still work */
   });
 })();
