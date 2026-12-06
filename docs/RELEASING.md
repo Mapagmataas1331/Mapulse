@@ -1,35 +1,31 @@
 # Releases and updates
 
+Same layout as PocketCam: one public repo. `main` is the app, the `website` branch is
+[pulse.ma.cyou](https://pulse.ma.cyou) (GitHub Pages, deployed from that branch), and releases live in this repo.
+
 ## Cutting a release
 
 1. Bump `version` in `Cargo.toml` (and commit `Cargo.lock`), then push to `main`.
 2. **Release** (`.github/workflows/release.yml`, `windows-latest`) sees a version without a release, then:
    - runs `cargo test` and `build.ps1` (app + Native AOT sensor helper);
-   - creates the GitHub Release `vX.Y.Z` in this repo with `mapulse.exe`, `mapulse-sensord.exe`,
-     `Mapulse-windows-x64.zip`, `SHA256SUMS` and `latest.toml`; notes are the commit subjects since the last tag;
-   - mirrors the same files to the public repo **Mapagmataas1331/Mapulse-releases**.
+   - creates the GitHub Release `vX.Y.Z` with `mapulse.exe`, `mapulse-sensord.exe`, `Mapulse-windows-x64.zip`,
+     `SHA256SUMS` and `latest.toml`; the notes are the commit subjects since the last tag.
 
 Pushing a `vX.Y.Z` tag (matching `Cargo.toml`) or running the workflow by hand does the same and refreshes the assets
-of an existing release. A push to `main` whose version already has a release does nothing. The workflow never commits
-to this repo, so it adds no contributors.
+of an existing release. A push to `main` whose version already has a release does nothing. The workflow never commits,
+so it adds no contributors.
 
-## Why a public releases repo
+GitHub won't let the workflow token create a tag on a commit that itself changes `.github/workflows/`. If a version
+bump comes in the same commit as a workflow change, push the tag yourself: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
-This repo is private, so its release assets can't be downloaded without a GitHub token, which an app can't ship.
-The release workflow therefore copies every release to `Mapulse-releases`, a public repo that holds no source:
+## Stable links
 
-1. Release pushes the files to a short-lived `incoming` branch there over SSH, using a write **deploy key**
-   that works for that one repo only (secret `RELEASES_DEPLOY_KEY` here, public key under the releases repo's
-   *Settings → Deploy keys*).
-2. That repo's **Publish** workflow checks `SHA256SUMS`, creates the public release with its own `GITHUB_TOKEN`,
-   and deletes the branch, so no binary stays in git history.
+The website and the README only use "latest" links, so nothing has to be edited per release:
 
-Stable links for the website and the README:
-
-- `https://github.com/Mapagmataas1331/Mapulse-releases/releases/latest/download/Mapulse-windows-x64.zip`
-- `https://github.com/Mapagmataas1331/Mapulse-releases/releases/latest/download/latest.toml` (update manifest)
-
-If the secret is missing, the release is still created here and the job prints a warning.
+- `https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/Mapulse-windows-x64.zip` (download)
+- `https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/latest.toml` (in-app update manifest)
+- `https://api.github.com/repos/Mapagmataas1331/Mapulse/releases/latest` (the site reads the version, date, size
+  and SHA-256 from here, like PocketCam's site reads its tag)
 
 ## In-app updates (`src/update.rs`)
 
@@ -47,3 +43,8 @@ If the secret is missing, the release is still created here and the job prints a
   the helper protocol changes.
 - **State:** `%APPDATA%\Mapulse\update.toml` (auto on/off, last check, skipped version).
 - If Mapulse sits in a folder it can't write to (for example Program Files), it says so and links the download page.
+
+## Website
+
+`git worktree add ..\Mapulse-website website` (already set up on the dev PC at `M:\Projects\Mapulse-website`).
+Commit and push the `website` branch; Pages redeploys within a minute.

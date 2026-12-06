@@ -2,9 +2,9 @@ name: Release
 
 # A release is cut when the version in Cargo.toml changes on main (a push to
 # main whose version has no release yet), when a v* tag is pushed, or by hand.
-# The private repo gets the release; the binaries are then mirrored to the
-# public Mapagmataas1331/Mapulse-releases repo, which the in-app updater and
-# the website read (a private repo's assets need a token).
+# Like PocketCam: the release lives in this repo, and the website (branch
+# `website`) and the in-app updater read it through the stable
+# releases/latest/download/... links.
 on:
   push:
     branches: [main]
@@ -18,9 +18,6 @@ permissions:
 concurrency:
   group: release
   cancel-in-progress: false
-
-env:
-  PUBLIC_REPO: Mapagmataas1331/Mapulse-releases
 
 jobs:
   release:
@@ -86,8 +83,8 @@ jobs:
           $files = "mapulse.exe", "mapulse-sensord.exe", "Mapulse-windows-x64.zip"
           $sums = foreach ($f in $files) { "$((Get-FileHash "$out\$f" -Algorithm SHA256).Hash.ToLower())  $f" }
           [IO.File]::WriteAllText("$PWD\$out\SHA256SUMS", (($sums -join "`n") + "`n"))
-          $base = "https://github.com/$env:PUBLIC_REPO/releases/download/$tag"
-          $toml = @("version = `"$ver`"", "url = `"https://github.com/$env:PUBLIC_REPO/releases/tag/$tag`"", "")
+          $base = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag"
+          $toml = @("version = `"$ver`"", "url = `"https://github.com/$env:GITHUB_REPOSITORY/releases/tag/$tag`"", "")
           foreach ($f in "mapulse.exe", "mapulse-sensord.exe") {
             $p = "$out\$f"
             $toml += "[[files]]", "name = `"$f`"", "url = `"$base/$f`"",
@@ -106,7 +103,7 @@ jobs:
           Get-ChildItem $out | Format-Table Name, Length
           Get-Content "$out\SHA256SUMS"
 
-      - name: GitHub Release (private repo)
+      - name: GitHub Release
         if: steps.v.outputs.skip != 'true'
         shell: pwsh
         env:
@@ -120,33 +117,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
           } else {
             gh release create $tag @assets --title "Mapulse $tag" --notes-file notes.md --target $env:GITHUB_SHA
-            if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+            if ($LASTEXITCODE -ne 0) {
+              "::error::GitHub refuses to let the workflow token tag a commit that changes .github/workflows. Push the tag yourself: git tag $tag; git push origin $tag"
+              throw "gh release create failed"
+            }
           }
-
-      - name: Mirror to the public releases repo
-        if: steps.v.outputs.skip != 'true'
-        shell: pwsh
-        env:
-          DEPLOY_KEY: ${{ secrets.RELEASES_DEPLOY_KEY }}
-        run: |
-          if (-not $env:DEPLOY_KEY) {
-            "::warning::RELEASES_DEPLOY_KEY is not set; the release was not mirrored, so the in-app updater won't see it."
-            exit 0
-          }
-          $key = Join-Path $env:RUNNER_TEMP "deploy_key"
-          [IO.File]::WriteAllText($key, ($env:DEPLOY_KEY.Trim() + "`n"))
-          icacls $key /inheritance:r /grant:r "$($env:USERNAME):R" | Out-Null
-          $env:GIT_SSH_COMMAND = "ssh -i `"$($key -replace '\\','/')`" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-          git clone --depth 1 "git@github.com:$env:PUBLIC_REPO.git" pub
-          if ($LASTEXITCODE -ne 0) { throw "clone failed" }
-          Set-Location pub
-          git checkout -B incoming
-          New-Item -ItemType Directory -Force incoming | Out-Null
-          Copy-Item ..\out\* incoming\
-          Copy-Item ..\notes.md incoming\
-          git add incoming
-          # same identity as every other commit, so the contributor list stays one person
-          git -c user.name="Mapagmataas1331" -c user.email="98333916+Mapagmataas1331@users.noreply.github.com" commit -q -m "Publish ${{ steps.v.outputs.tag }}"
-          git push -f origin incoming
-          if ($LASTEXITCODE -ne 0) { throw "push failed" }
-          Remove-Item $key -Force

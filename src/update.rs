@@ -1,13 +1,12 @@
 //! Update check and self-update.
 //!
-//! The source repository is private, so the app can't read its releases
-//! without a token. Every release is therefore mirrored by CI to the public,
-//! binaries-only repository `Mapagmataas1331/Mapulse-releases`, and the app
-//! reads a tiny manifest (`latest.toml`) from its latest release:
+//! Releases live in the public Mapagmataas1331/Mapulse repo (like PocketCam).
+//! The release workflow attaches a tiny manifest (`latest.toml`) to every
+//! release, and the app reads it through the stable `releases/latest` link:
 //!
 //! ```toml
 //! version = "0.8.0"
-//! url = "https://github.com/Mapagmataas1331/Mapulse-releases/releases/tag/v0.8.0"
+//! url = "https://github.com/Mapagmataas1331/Mapulse/releases/tag/v0.8.0"
 //! [[files]]
 //! name = "mapulse.exe"
 //! url = "https://github.com/.../releases/download/v0.8.0/mapulse.exe"
@@ -28,9 +27,8 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const MANIFEST_URL: &str =
-    "https://github.com/Mapagmataas1331/Mapulse-releases/releases/latest/download/latest.toml";
-pub const RELEASES_PAGE: &str =
-    "https://github.com/Mapagmataas1331/Mapulse-releases/releases/latest";
+    "https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/latest.toml";
+pub const RELEASES_PAGE: &str = "https://github.com/Mapagmataas1331/Mapulse/releases/latest";
 
 const DAY: u64 = 24 * 3600;
 /// first automatic check this long after the window was first shown, so it
@@ -392,7 +390,7 @@ pub fn ui(ui: &mut egui::Ui) {
     }
     ui.label(
         RichText::new(
-            "Updates come from the public Mapulse-releases page on GitHub and are SHA-256 checked. \
+            "Updates come from Mapulse's GitHub releases and are SHA-256 checked. \
              Nothing is downloaded without asking, and nothing is checked while Mapulse is hidden.",
         )
         .small()
@@ -854,10 +852,10 @@ mod tests {
     fn manifest() {
         let ok = r#"
 version = "0.9.0"
-url = "https://github.com/Mapagmataas1331/Mapulse-releases/releases/tag/v0.9.0"
+url = "https://github.com/Mapagmataas1331/Mapulse/releases/tag/v0.9.0"
 [[files]]
 name = "mapulse.exe"
-url = "https://github.com/Mapagmataas1331/Mapulse-releases/releases/download/v0.9.0/mapulse.exe"
+url = "https://github.com/Mapagmataas1331/Mapulse/releases/download/v0.9.0/mapulse.exe"
 sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 size = 10
 "#;
@@ -866,7 +864,7 @@ size = 10
         assert_eq!(r.files.len(), 1);
         assert!(
             parse_manifest(&ok.replace(
-                "https://github.com/Mapagmataas1331/Mapulse-releases/releases/download",
+                "https://github.com/Mapagmataas1331/Mapulse/releases/download",
                 "http://x"
             ))
             .is_err()

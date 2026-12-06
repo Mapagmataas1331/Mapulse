@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Mapagmataas1331/Mapulse-releases/releases/latest/download/Mapulse-windows-x64.zip">
+  <a href="https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/Mapulse-windows-x64.zip">
     <img src="https://img.shields.io/badge/Download-Windows%2010%20%2F%2011-34d399?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows">
   </a>
 </p>
@@ -23,7 +23,7 @@
 
 <p align="center">
   <sub>
-    Zip from the <a href="https://github.com/Mapagmataas1331/Mapulse-releases/releases/latest">latest release</a>.
+    Zip from the <a href="https://github.com/Mapagmataas1331/Mapulse/releases/latest">latest release</a> · website <a href="https://pulse.ma.cyou">pulse.ma.cyou</a>.
     Unsigned builds may show SmartScreen: More info, then Run anyway.
   </sub>
 </p>
@@ -147,7 +147,7 @@ measurable.
 
 ## Install (Windows 10 / 11, x64)
 
-1. [Download `Mapulse-windows-x64.zip`](https://github.com/Mapagmataas1331/Mapulse-releases/releases/latest/download/Mapulse-windows-x64.zip) from the latest release.
+1. [Download `Mapulse-windows-x64.zip`](https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/Mapulse-windows-x64.zip) from the latest release.
 2. Unzip it anywhere you can write to (for example `%LOCALAPPDATA%\Mapulse`), keeping `mapulse.exe` and `mapulse-sensord.exe` together.
 3. Run `mapulse.exe`, pick a preset, and accept the one-time sensor prompt if you want CPU and motherboard sensors.
 
