@@ -20,7 +20,52 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Linux: one binary per arch that runs on any distro with glibc 2.28+
+  # (2018 and later). cargo-zigbuild links against that old glibc; Wayland,
+  # X11, NVML and fonts are all loaded at run time, so nothing else is needed.
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Skip if released
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
+          skip=false
+          if gh release view "v$ver" >/dev/null 2>&1 && [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then skip=true; fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        if: steps.v.outputs.skip != 'true'
+        with:
+          toolchain: 1.97.1
+          targets: x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+        if: steps.v.outputs.skip != 'true'
+      - name: Build
+        if: steps.v.outputs.skip != 'true'
+        run: |
+          python3 -m pip install --user --break-system-packages ziglang==0.17.1
+          cargo install cargo-zigbuild --version 0.24.1 --locked
+          cargo test
+          mkdir -p out
+          for a in x86_64 aarch64; do
+            cargo zigbuild --release --target $a-unknown-linux-gnu.2.28
+            d=mapulse-linux-$a
+            mkdir -p $d
+            cp target/$a-unknown-linux-gnu/release/mapulse LICENSE THIRD_PARTY.md $d/
+            tar czf out/$d.tar.gz $d
+          done
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        if: steps.v.outputs.skip != 'true'
+        with:
+          name: linux
+          path: out/*.tar.gz
+
   release:
+    needs: linux
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -73,6 +118,12 @@ jobs:
         shell: pwsh
         run: ./build.ps1
 
+      - uses: actions/download-artifact@v4
+        if: steps.v.outputs.skip != 'true'
+        with:
+          name: linux
+          path: linux
+
       - name: Package
         if: steps.v.outputs.skip != 'true'
         shell: pwsh
@@ -83,8 +134,12 @@ jobs:
           New-Item -ItemType Directory -Force $out, pkg | Out-Null
           Copy-Item dist\mapulse.exe, dist\mapulse-sensord.exe $out
           Copy-Item dist\mapulse.exe, dist\mapulse-sensord.exe, LICENSE, THIRD_PARTY.md pkg
+          # the screensaver is the same program; right-click > Install, or
+          # Settings > Behavior > "Use as Windows screensaver"
+          Copy-Item dist\mapulse.exe pkg\mapulse.scr
           Compress-Archive -Path pkg\* -DestinationPath "$out\Mapulse-windows-x64.zip" -Force
-          $files = "mapulse.exe", "mapulse-sensord.exe", "Mapulse-windows-x64.zip"
+          Copy-Item linux\*.tar.gz $out
+          $files = @("mapulse.exe", "mapulse-sensord.exe", "Mapulse-windows-x64.zip") + (Get-ChildItem linux\*.tar.gz | ForEach-Object { $_.Name })
           $sums = foreach ($f in $files) { "$((Get-FileHash "$out\$f" -Algorithm SHA256).Hash.ToLower())  $f" }
           [IO.File]::WriteAllText("$PWD\$out\SHA256SUMS", (($sums -join "`n") + "`n"))
           $base = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag"
@@ -102,6 +157,7 @@ jobs:
           $range = if ($prev) { "$prev..HEAD" } else { "HEAD" }
           $log = git log $range --no-merges --format="- %s"
           $notes = @("Windows 10/11 x64. Unzip anywhere and run ``mapulse.exe``; Mapulse updates itself from Settings > About.",
+            "Linux x86_64 / aarch64 (glibc 2.28+, Wayland or X11): untar and run ``./mapulse``; ``./mapulse --install-screensaver`` adds the idle stats screen.",
             "Unsigned builds may show SmartScreen: More info, then Run anyway.", "", "## Changes", "") + $log
           [IO.File]::WriteAllText("$PWD\notes.md", ($notes -join "`n") + "`n")
           Get-ChildItem $out | Format-Table Name, Length
