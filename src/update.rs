@@ -742,7 +742,12 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     }
     tail.extend_from_slice(&bits.to_be_bytes());
     let full = &data[..data.len() - data.len() % 64];
-    for block in full.chunks_exact(64).chain(tail.chunks_exact(64)) {
+    for block in full
+        .as_chunks::<64>()
+        .0
+        .iter()
+        .chain(tail.as_chunks::<64>().0)
+    {
         let mut w = [0u32; 64];
         for i in 0..16 {
             w[i] = u32::from_be_bytes(block[i * 4..i * 4 + 4].try_into().unwrap());

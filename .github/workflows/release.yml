@@ -52,8 +52,10 @@ jobs:
           "skip=$($skip.ToString().ToLower())" >> $env:GITHUB_OUTPUT
           if ($skip) { "Release $tag already exists, nothing to do." } else { "Building $tag" }
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         if: steps.v.outputs.skip != 'true'
+        with:
+          toolchain: 1.97.1
       - uses: Swatinem/rust-cache@v2
         if: steps.v.outputs.skip != 'true'
       - uses: actions/setup-dotnet@v4
