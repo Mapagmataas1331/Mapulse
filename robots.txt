@@ -2,4 +2,4 @@ User-agent: *
 Allow: /
 Disallow: /tools/
 
-Sitemap: https://mapulse.ma.cyou/sitemap.xml
+Sitemap: https://pulse.ma.cyou/sitemap.xml

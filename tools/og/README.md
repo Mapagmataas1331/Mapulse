@@ -1,6 +1,6 @@
 # Open Graph image
 
-`og.html` is the 1200×630 social card for mapulse.ma.cyou (same palette, fonts and wordmark as the site, plus the
+`og.html` is the 1200×630 social card for pulse.ma.cyou (same palette, fonts and wordmark as the site, plus the
 real hero screenshot). The rendered file is `images/og.png`, referenced by `og:image` and `twitter:image` in `index.html`.
 
 Re-render after changing the template or the screenshot (Chrome or Edge, from the repo root):

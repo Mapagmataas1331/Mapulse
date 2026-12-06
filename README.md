@@ -1,7 +1,7 @@
 # mapulse-website
 
-Product site for [Mapulse](https://mapulse.ma.cyou), a tiny hardware monitor for Windows. It lives at
-**mapulse.ma.cyou**, next to [pocketcam.ma.cyou](https://pocketcam.ma.cyou).
+Product site for [Mapulse](https://pulse.ma.cyou), a tiny hardware monitor for Windows. It lives at
+**pulse.ma.cyou**, next to [pocketcam.ma.cyou](https://pocketcam.ma.cyou).
 
 ## Stack
 
@@ -24,12 +24,12 @@ Run it locally with any static server from the repo root, for example `python -m
 
 ## Deploy (GitHub Pages, same as PocketCam-website)
 
-The repo root is the site. `CNAME` (`mapulse.ma.cyou`) and `.nojekyll` are already here.
+The repo root is the site. `CNAME` (`pulse.ma.cyou`) and `.nojekyll` are already here.
 
 1. Create the GitHub repo (`Mapagmataas1331/mapulse-website`) and push `main`.
 2. Settings → Pages → *Deploy from a branch* → `main` / `/ (root)`. Note: GitHub Pages on a **private** repo needs a paid
    plan (Pro/Team); on a free account the repo must be public. This repo holds no secrets, so public is fine.
-3. DNS for `ma.cyou`: add `CNAME  mapulse  →  mapagmataas1331.github.io`, same as `pocketcam`.
+3. DNS for `ma.cyou`: add `CNAME  pulse  →  mapagmataas1331.github.io`, same as `pocketcam`.
 4. Settings → Pages → tick *Enforce HTTPS* once the certificate is issued.
 
 The ma.cyou main site itself runs on Cloudflare (Workers static assets); if you ever move this site there, serve the repo

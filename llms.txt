@@ -12,6 +12,6 @@
 
 ## Links
 
-- [Home and download](https://mapulse.ma.cyou/)
-- [Update manifest](https://mapulse.ma.cyou/latest.json)
+- [Home and download](https://pulse.ma.cyou/)
+- [Update manifest](https://pulse.ma.cyou/latest.json)
 - [Author](https://ma.cyou/)
