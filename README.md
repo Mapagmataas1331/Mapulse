@@ -125,7 +125,7 @@ A separate **UPS** preset and **Settings → UPS** page.
 - **Estimates, labelled as such:** load in W and VA, and runtime.
 - **Alerts** on power loss, low battery, fault, temperature and load.
 - **Controls, always confirmed:** beeper on/off and a 10-second battery test. **Shutdown can't be sent at all**: only an allow-list of read and those two commands exists in the code.
-- **CSV log** (`%APPDATA%\Mapulse\ups-log.csv`): one row a minute, even while hidden, with markers like "fan swapped" and a before/after temperature comparison.
+- **CSV log** (`%APPDATA%\Mapulse\ups-log.csv`): one row a minute, even while hidden, with markers you can add to compare temperatures before and after a change.
 - **Other brands** (APC, SNMP cards and more) through a read-only **NUT** client.
 
 <p align="center">
