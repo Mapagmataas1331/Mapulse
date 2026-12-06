@@ -325,7 +325,7 @@ h3 { font-size: 1.12rem; font-weight: 600; letter-spacing: -.015em; }
 }
 .dl-install-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .55rem; font-size: .84rem; color: var(--fg-muted); }
 .dl-cmd { position: relative; margin: 0; padding: .75rem 4.4rem .75rem .75rem; border-radius: 8px; background: var(--bg); overflow-x: auto; }
-.dl-cmd code { font-family: var(--font-mono); font-size: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dl-cmd code { font-family: var(--font-mono); font-size: .75rem; white-space: pre; }
 .dl-cmd .copy { position: absolute; top: .45rem; right: .45rem; margin: 0; }
 #arch-arm:checked ~ #cmd-x64,
 #arch-x64:checked ~ #cmd-arm { display: none; }
