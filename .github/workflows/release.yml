@@ -55,6 +55,7 @@ jobs:
             d=mapulse-linux-$a
             mkdir -p $d
             cp target/$a-unknown-linux-gnu/release/mapulse LICENSE THIRD_PARTY.md $d/
+            cp -r extras/gnome-shell $d/
             tar czf out/$d.tar.gz $d
           done
           ls -la out
