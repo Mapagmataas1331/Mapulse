@@ -1825,7 +1825,7 @@ impl MapulseApp {
                 } else {
                     "Start with the session"
                 },
-                "",
+                "Honours Start hidden. Toggling this on again re-enables it if Windows stopped launching Mapulse.",
             ) {
                 crate::win::set_autostart(auto);
                 self.autostart = crate::win::autostart_enabled();

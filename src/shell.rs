@@ -355,6 +355,7 @@ impl Shell {
                 window,
                 &mut actions,
             );
+            crate::win::set_click_through(self.hwnd.0 as isize, app.mouse_passthrough());
             if close_requested && !cancel {
                 app.quit();
             }
@@ -384,6 +385,7 @@ impl Shell {
             window,
             &mut actions,
         );
+        crate::win::set_click_through(self.hwnd.0 as isize, app.mouse_passthrough());
         if close_requested && !cancel {
             app.quit();
         }

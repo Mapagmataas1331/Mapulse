@@ -178,6 +178,12 @@ impl MapulseApp {
         };
         ctx.set_zoom_factor(cfg.appearance.ui_scale);
         win::set_frameless(hwnd, cfg.appearance.borderless);
+        win::set_click_through(hwnd, cfg.appearance.click_through);
+        if win::autostart_enabled() {
+            // keep the Run key pointing at this exe (updates move it) and
+            // clear Explorer's "disabled after a failed start" flag
+            win::set_autostart(true);
+        }
         let applied = Applied {
             borderless: cfg.appearance.borderless,
             level: cfg.appearance.level,
@@ -385,12 +391,23 @@ impl MapulseApp {
             }
         }
         if want.click_through != self.applied.click_through {
+            // Windows: WS_EX_TRANSPARENT only (see win::set_click_through).
+            // winit's MousePassthrough also sets WS_EX_LAYERED and that
+            // kills DWM per-pixel alpha, then Explorer closes the window.
+            #[cfg(windows)]
+            win::set_click_through(self.hwnd, want.click_through);
+            #[cfg(not(windows))]
             ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(want.click_through));
             if !editing && let Some(t) = &self.tray {
                 t.set_click_checked(a.click_through);
             }
         }
         self.applied = want;
+    }
+
+    /// Live click-through (off while the layout editor is open).
+    pub fn mouse_passthrough(&self) -> bool {
+        self.applied.click_through
     }
 
     /// The window's renderer is new, so the logo texture has to be uploaded again.
@@ -619,13 +636,21 @@ impl MapulseApp {
             self.hotkey_applied = Some(self.cfg.behavior.hotkey.clone());
         }
 
-        // Close button -> tray (if enabled)
-        if ctx.input(|i| i.viewport().close_requested())
-            && self.cfg.behavior.close_to_tray
-            && self.tray.is_some()
-        {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            win::hide(self.hwnd);
+        // Close button -> tray (if enabled). Click-through, pin-to-desktop
+        // and a hidden window also swallow WM_CLOSE: Explorer posts it when
+        // a desktop click goes through a pinned overlay, and again at logon
+        // while we sit in the tray. Treating those as quit is why
+        // click-through "exited" and Start with Windows looked broken.
+        if ctx.input(|i| i.viewport().close_requested()) {
+            let pass =
+                self.cfg.appearance.click_through && !self.edit && self.editing_tile.is_none();
+            let pinned = self.cfg.appearance.level == Level::OnBottom;
+            if pass || pinned || !win::is_shown(self.hwnd) {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            } else if self.cfg.behavior.close_to_tray && self.tray.is_some() {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                win::hide(self.hwnd);
+            }
         }
         if self.cfg.behavior.minimize_to_tray
             && win::is_minimized(self.hwnd)
@@ -751,6 +776,7 @@ impl MapulseApp {
         if self.frame_fix > 0 {
             self.frame_fix -= 1;
             win::set_frameless(self.hwnd, self.cfg.appearance.borderless);
+            win::set_click_through(self.hwnd, self.applied.click_through);
             ctx.request_repaint();
         }
         let full = ui.max_rect();

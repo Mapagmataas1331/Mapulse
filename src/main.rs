@@ -109,8 +109,6 @@ fn main() {
             attrs = attrs.with_position(LogicalPosition::new(x, y));
         }
     }
-    let click_through = a.click_through;
-
     win::prof("start");
     let ctx = egui::Context::default();
     theme::install_fonts(&ctx);
@@ -122,11 +120,6 @@ fn main() {
             show: !start_hidden,
         },
         ctx,
-        Box::new(move |ctx, hwnd| {
-            if click_through {
-                ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(true));
-            }
-            app::MapulseApp::new(ctx, hwnd, cfg, false, first_run)
-        }),
+        Box::new(move |ctx, hwnd| app::MapulseApp::new(ctx, hwnd, cfg, false, first_run)),
     );
 }

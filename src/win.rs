@@ -174,20 +174,28 @@ pub fn reg_u64(root: HKEY, sub: &str, name: &str) -> Option<u64> {
 }
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const STARTUP_APPROVED: &str =
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
 
 pub fn autostart_enabled() -> bool {
     reg_str(HKEY_CURRENT_USER, RUN_KEY, "Mapulse").is_some()
 }
 
+/// Rewrite the Run key (current exe, no `--tray`) and mark it enabled in
+/// Explorer's StartupApproved list. `--tray` hid the overlay on login and
+/// ignored *Start hidden*; `start_hidden` in the config already covers that
+/// without a flash. StartupApproved is how Windows 11 actually decides to
+/// launch the entry — a quick exit (the old click-through close) marks it
+/// disabled and autostart then silently does nothing.
 pub fn set_autostart(enable: bool) -> bool {
     unsafe {
         if enable {
             let Ok(exe) = std::env::current_exe() else {
                 return false;
             };
-            let cmd = format!("\"{}\" --tray", exe.display());
+            let cmd = format!("\"{}\"", exe.display());
             let w: Vec<u16> = cmd.encode_utf16().chain(Some(0)).collect();
-            RegSetKeyValueW(
+            let ok = RegSetKeyValueW(
                 HKEY_CURRENT_USER,
                 &HSTRING::from(RUN_KEY),
                 &HSTRING::from("Mapulse"),
@@ -195,11 +203,29 @@ pub fn set_autostart(enable: bool) -> bool {
                 Some(w.as_ptr() as *const _),
                 (w.len() * 2) as u32,
             )
-            .is_ok()
+            .is_ok();
+            if ok {
+                // 0x02 = enabled; 12-byte REG_BINARY, the rest is a FILETIME
+                let data: [u8; 12] = [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+                let _ = RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    &HSTRING::from(STARTUP_APPROVED),
+                    &HSTRING::from("Mapulse"),
+                    REG_BINARY.0,
+                    Some(data.as_ptr() as *const _),
+                    data.len() as u32,
+                );
+            }
+            ok
         } else {
             let _ = RegDeleteKeyValueW(
                 HKEY_CURRENT_USER,
                 &HSTRING::from(RUN_KEY),
+                &HSTRING::from("Mapulse"),
+            );
+            let _ = RegDeleteKeyValueW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(STARTUP_APPROVED),
                 &HSTRING::from("Mapulse"),
             );
             true
@@ -361,15 +387,14 @@ pub fn prof(line: impl AsRef<str>) {
 /// Windows 11 draws a 1 px accent border and rounds the corners of every
 /// top-level window, even without a title bar. In borderless mode turn both
 /// off so nothing but our own pixels is visible (no-op on Windows 10).
-pub fn set_frameless(hwnd: isize, on: bool) {
-    use windows::Win32::Foundation::HWND;
+pub fn set_frameless(h: isize, on: bool) {
     use windows::Win32::Graphics::Dwm::{
         DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_DONOTROUND,
         DwmSetWindowAttribute,
     };
     const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
     const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
-    let h = HWND(hwnd as *mut _);
+    let h = hwnd(h);
     let color: u32 = if on {
         DWMWA_COLOR_NONE
     } else {
@@ -388,6 +413,65 @@ pub fn set_frameless(hwnd: isize, on: bool) {
             &corner as *const _ as *const _,
             4,
         );
+    }
+    enable_blur_behind(h);
+}
+
+/// Click-through for a GDI/DWM window: `WS_EX_TRANSPARENT` only.
+///
+/// winit's `set_cursor_hittest(false)` also sets `WS_EX_LAYERED`. That
+/// switches the window off DWM blur-behind (how our 32-bit DIB keeps
+/// per-pixel alpha) and Explorer then posts `WM_CLOSE` when a click lands
+/// on the desktop through a pinned overlay — the process exits, and the
+/// next logon looks like autostart failed.
+pub fn set_click_through(h: isize, on: bool) {
+    if h == 0 {
+        return;
+    }
+    let h = hwnd(h);
+    unsafe {
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+        let mut new = ex;
+        if on {
+            new |= WS_EX_TRANSPARENT.0;
+        } else {
+            new &= !WS_EX_TRANSPARENT.0;
+        }
+        new &= !WS_EX_LAYERED.0;
+        if new == ex {
+            return;
+        }
+        SetWindowLongPtrW(h, GWL_EXSTYLE, new as isize);
+        let _ = SetWindowPos(
+            h,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+    enable_blur_behind(h);
+}
+
+/// Empty blur region: DWM takes the DIB's alpha instead of glass. Same call
+/// winit makes for `with_transparent(true)`; style changes drop it.
+fn enable_blur_behind(h: HWND) {
+    use windows::Win32::Graphics::Dwm::{
+        DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BLURBEHIND, DwmEnableBlurBehindWindow,
+    };
+    use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject};
+    unsafe {
+        let region = CreateRectRgn(0, 0, -1, -1);
+        let bb = DWM_BLURBEHIND {
+            dwFlags: DWM_BB_ENABLE | DWM_BB_BLURREGION,
+            fEnable: true.into(),
+            hRgnBlur: region,
+            fTransitionOnMaximized: false.into(),
+        };
+        let _ = DwmEnableBlurBehindWindow(h, &bb);
+        let _ = DeleteObject(region.into());
     }
 }
 

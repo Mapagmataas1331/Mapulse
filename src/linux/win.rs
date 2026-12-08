@@ -171,6 +171,8 @@ pub fn toggle(h: isize) {
 
 pub fn set_frameless(_: isize, _: bool) {}
 
+pub fn set_click_through(_: isize, _: bool) {}
+
 pub fn set_hotkey(_: isize, spec: &str) -> bool {
     spec.trim().is_empty()
 }
@@ -255,9 +257,9 @@ pub fn set_autostart(on: bool) {
         .map(|x| x.display().to_string())
         .unwrap_or_else(|_| "mapulse".into());
     let exec = if exe.chars().any(char::is_whitespace) {
-        format!("\"{exe}\" --tray")
+        format!("\"{exe}\"")
     } else {
-        format!("{exe} --tray")
+        exe
     };
     let text = format!(
         "[Desktop Entry]
