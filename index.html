@@ -43,7 +43,7 @@
     "@id": "https://pulse.ma.cyou/#app",
     "name": "Mapulse",
     "operatingSystem": "Windows, Linux",
-    "softwareVersion": "0.11.2",
+    "softwareVersion": "0.11.4",
     "applicationCategory": "UtilitiesApplication",
     "description": "A lightweight hardware monitor for Windows and Linux written in Rust: temperatures, fan speeds with animated fans, CPU, GPU, RAM, network, disk and UPS usage in movable, resizable tiles. A screensaver, and no work while hidden in the tray.",
     "url": "https://pulse.ma.cyou/",
@@ -101,6 +101,7 @@
         <a href="#efficiency">Efficiency</a>
         <a href="#presets">Presets</a>
         <a href="#faq">FAQ</a>
+        <a class="nav-gh" href="https://github.com/Mapagmataas1331/Mapulse">GitHub</a>
         <a class="nav-ma" href="https://ma.cyou/">ma.cyou</a>
         <a class="nav-cta" href="#download">Download</a>
         <button class="icon-btn" id="theme" type="button" aria-label="Switch theme">
@@ -232,7 +233,7 @@
         <article class="surface card s4 reveal">
           <span class="ico"><svg aria-hidden="true"><use href="#i-window"/></svg></span>
           <h3>Transparent or borderless</h3>
-          <p>Window and tile backgrounds from solid down to fully transparent. Hide the border and controls, drag from anywhere, keep it on top, pin it to the desktop, or make it click-through.</p>
+          <p>Window and tile backgrounds from solid down to fully transparent. Hide the border and drag from anywhere, keep it on top, or pin it to the desktop. Click-through sends the mouse through, including drags. Turn the taskbar button off and it lives in the tray only.</p>
         </article>
 
         <article class="surface card s4 reveal">
@@ -316,7 +317,7 @@
       <div class="sec-head reveal">
         <p class="kicker">Where the numbers come from</p>
         <h2>Works on any modern PC, with or without HWiNFO.</h2>
-        <p>Mapulse uses what's available and quietly picks the cheapest path. The basics need nothing installed. CPU and motherboard sensors need a one-time setup.</p>
+        <p>On Windows the basics need nothing installed, and CPU and motherboard sensors need a one-time setup. On Linux, Mapulse reads hwmon, thermal zones, AMD and Intel GPUs, NVIDIA through NVML, disks, volumes and systemd services, with nothing to install.</p>
       </div>
       <div class="src">
         <article class="surface card reveal"><h3>Windows counters</h3><p>CPU load per thread, memory, disks, network, ACPI thermal zones, and GPU load and VRAM on AMD and Intel.</p><div class="needs">needs <b>nothing</b></div></article>
@@ -421,7 +422,7 @@
         </ol>
         <ol class="surface steps" id="steps-linux">
           <li><div><h3>Download and unpack</h3><p>Untar the archive for your CPU (<code>x86_64</code> or <code>ARM64</code>), or use the one-line install above to drop <code>mapulse</code> into <code>~/.local/bin</code>.</p></div></li>
-          <li><div><h3>Run it</h3><p>Open <code>./mapulse</code> for the dashboard in a window. Right-click for the menu. To change tiles and options, edit <code>~/.config/mapulse/config.toml</code>.</p></div></li>
+          <li><div><h3>Run it and choose a look</h3><p>Open <code>./mapulse</code>. Settings, the layout editor and the tray menu are the same as on Windows. Right-click anywhere for the menu.</p></div></li>
           <li><div><h3>Optional idle screen</h3><p>Run <code>./mapulse --install-screensaver</code> to show live stats after you are idle, and close them on any input. <code>./mapulse --remove-screensaver</code> turns it off.</p></div></li>
           <li><div><h3>Optional lock screen</h3><p>On GNOME, the archive includes <code>gnome-shell/mapulse-lock@ma.cyou</code>. Enable the extension, then log out and back in once.</p></div></li>
         </ol>
@@ -445,7 +446,27 @@
         <details class="surface reveal" id="faq-ups"><summary>Which UPS does it support?</summary><div class="ans"><p>Megatec/Voltronic units over USB are read directly with no driver, tested on a Systeme Electric Smart-Save SMT. Anything the NUT project supports, including APC and SNMP units through their NUT drivers, works through a read-only NUT client. Native SNMP and APC HID are planned.</p><p>Controls are limited on purpose: beeper on/off and a 10-second battery self-test, which runs the load on battery for a moment and then returns to mains. Shutdown commands can't be sent at all.</p></div></details>
         <details class="surface reveal" id="faq-cpu"><summary>Will it slow my games down?</summary><div class="ans"><p>It uses about 0.4% of one CPU thread and about 9 MB of RAM with the window visible, and 0% CPU / about 4.5 MB in the tray. The Gamer overlay preset is a narrow, calm column made for sitting beside a game. Always-on-top and click-through are one switch each.</p></div></details>
         <details class="surface reveal" id="faq-smartscreen"><summary>Windows shows a SmartScreen warning.</summary><div class="ans"><p>Windows can warn about small, new apps it hasn't seen many times. If you downloaded Mapulse from this site, choose <b>More info, Run anyway</b>. You can compare the file's SHA-256 with the one in the Download section first.</p></div></details>
-        <details class="surface reveal" id="faq-data"><summary>Where are my settings?</summary><div class="ans"><p>In <code>%APPDATA%\Mapulse\config.toml</code>, a plain text file you can edit, back up or copy to another PC. You can also copy and paste a layout as text from Settings.</p></div></details>
+        <details class="surface reveal" id="faq-data"><summary>Where are my settings?</summary><div class="ans"><p>On Windows, <code>%APPDATA%\Mapulse\config.toml</code>. On Linux, <code>~/.config/mapulse/config.toml</code>. Plain text you can edit, back up or copy to another PC. You can also copy and paste a layout as text from Settings.</p></div></details>
+        <details class="surface reveal" id="faq-linux"><summary>Is the Linux app the same window?</summary><div class="ans"><p>Yes. The dashboard, Settings, layout editor, presets and tray menu match Windows. Close hides to the tray and does no sensor work while hidden. The tray needs a StatusNotifier host; on GNOME that is the AppIndicator extension. Without one the window still runs.</p><p>Click-through does not let you drag the window. Turn it off from the tray when you want to move it. Hiding the taskbar button is a Windows setting; on Linux the window follows the desktop's own task list.</p></div></details>
+      </div>
+    </section>
+    <section id="also" class="wrap">
+      <div class="sec-head reveal">
+        <p class="kicker">Same author</p>
+        <h2>Two desktop tools, one person.</h2>
+        <p>Mapulse and PocketCam are both made by Timofey (Mapagmataas). No accounts, no cloud, and the same quiet site.</p>
+      </div>
+      <div class="family">
+        <a class="surface card reveal here" href="/">
+          <span class="who">You are here</span>
+          <h3>Mapulse</h3>
+          <p>A tiny hardware monitor for Windows and Linux. Temps, fans, load and UPS, in tiles, and idle while it is hidden.</p>
+        </a>
+        <a class="surface card reveal" href="https://pocketcam.ma.cyou/">
+          <span class="who">Also by Timofey</span>
+          <h3>PocketCam</h3>
+          <p>Your phone is a Windows webcam. Scan a QR in Safari or Chrome. Nothing to install on the phone.</p>
+        </a>
       </div>
     </section>
   </main>
@@ -454,7 +475,7 @@
     <div class="foot">
       <div>
         <a class="foot-brand" href="https://ma.cyou/">ma<span class="tld">.cyou</span></a>
-        <p>Mapulse is made by Timofey (Mapagmataas). It sits next to PocketCam, a phone-as-webcam app, and a few other things that are actually online.</p>
+        <p>Made by Timofey (Mapagmataas). Mapulse and PocketCam are the two desktop tools on ma.cyou.</p>
         <div class="links"><a href="https://ma.cyou/">ma.cyou</a><a href="https://pocketcam.ma.cyou/">PocketCam</a><a href="https://projects.ma.cyou/">Projects</a><a href="https://me.ma.cyou/">Résumé</a></div>
       </div>
       <nav class="social" aria-label="Contact">
