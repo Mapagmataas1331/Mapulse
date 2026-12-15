@@ -44,11 +44,20 @@ impl MapulseApp {
                     note(ui, &inst.description);
                 }
                 let mut on = self.cfg.extensions.get(&id).is_some_and(|c| c.enabled);
-                if toggle(ui, &mut on, "On", "Runs only while it is on; pauses while Mapulse is hidden.") {
+                if toggle(
+                    ui,
+                    &mut on,
+                    "On",
+                    "Runs only while it is on; pauses while Mapulse is hidden.",
+                ) {
                     self.cfg.extensions.entry(id.clone()).or_default().enabled = on;
                 }
                 ui.horizontal(|ui| {
-                    let has_tile = self.cfg.tiles.iter().any(|t| t.kind == TileKind::Extension && t.ext == id);
+                    let has_tile = self
+                        .cfg
+                        .tiles
+                        .iter()
+                        .any(|t| t.kind == TileKind::Extension && t.ext == id);
                     if ui
                         .add_enabled(!has_tile, egui::Button::new("Add tile"))
                         .on_disabled_hover_text("Already on the dashboard")
@@ -64,7 +73,10 @@ impl MapulseApp {
                         && e.file().is_some()
                         && crate::update::newer(&e.version, &inst.version)
                         && ui
-                            .add_enabled(busy.is_none(), egui::Button::new(format!("Update to {}", e.version)))
+                            .add_enabled(
+                                busy.is_none(),
+                                egui::Button::new(format!("Update to {}", e.version)),
+                            )
                             .clicked()
                     {
                         ext::install(&ctx, e.clone());
@@ -77,7 +89,10 @@ impl MapulseApp {
                         if ui.button("Keep").clicked() {
                             ext::set_confirm(None);
                         }
-                    } else if ui.add_enabled(busy.is_none(), egui::Button::new("Uninstall")).clicked() {
+                    } else if ui
+                        .add_enabled(busy.is_none(), egui::Button::new("Uninstall"))
+                        .clicked()
+                    {
                         ext::set_confirm(Some(&id));
                     }
                 });
@@ -88,7 +103,10 @@ impl MapulseApp {
                     });
                 } else if on {
                     if let Some(why) = ext::crash_note(&id) {
-                        ui.label(RichText::new(format!("Not running: {why}. Trying again shortly.")).color(WARM));
+                        ui.label(
+                            RichText::new(format!("Not running: {why}. Trying again shortly."))
+                                .color(WARM),
+                        );
                     }
                     match ext::live(&id) {
                         Some((fields, _)) => self.ext_fields(ui, &id, &fields),
@@ -100,7 +118,10 @@ impl MapulseApp {
 
         group(ui, "Available", |ui| {
             ui.horizontal(|ui| {
-                note(ui, "Official extensions, checked against their published SHA-256 before install.");
+                note(
+                    ui,
+                    "Official extensions, checked against their published SHA-256 before install.",
+                );
                 if ui.small_button("Check again").clicked() {
                     ext::refresh_index(&ctx);
                 }
@@ -143,11 +164,18 @@ impl MapulseApp {
                                 ui.spinner();
                                 note(ui, "Installing...");
                             });
-                        } else if ui.add_enabled(busy.is_none(), egui::Button::new(label)).clicked() {
+                        } else if ui
+                            .add_enabled(busy.is_none(), egui::Button::new(label))
+                            .clicked()
+                        {
                             // turned on right away; it shows up in Installed
-                            self.cfg
-                                .extensions
-                                .insert(e.id.clone(), ExtCfg { enabled: true, ..Default::default() });
+                            self.cfg.extensions.insert(
+                                e.id.clone(),
+                                ExtCfg {
+                                    enabled: true,
+                                    ..Default::default()
+                                },
+                            );
                             ext::install(&ctx, e.clone());
                         }
                     }
@@ -211,7 +239,9 @@ impl MapulseApp {
                 }
                 FieldKind::Text => row(ui, &f.label, |ui| {
                     let key = egui::Id::unique(("ext-text", id, &f.key));
-                    let mut text: String = ui.data_mut(|d| d.get_temp(key)).unwrap_or_else(|| cur.clone());
+                    let mut text: String = ui
+                        .data_mut(|d| d.get_temp(key))
+                        .unwrap_or_else(|| cur.clone());
                     let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(180.0));
                     if r.changed() {
                         ui.data_mut(|d| d.insert_temp(key, text.clone()));

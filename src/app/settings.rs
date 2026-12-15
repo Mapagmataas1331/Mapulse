@@ -75,7 +75,7 @@ impl Page {
             Page::Layout => "Grid, saved layouts and sharing.",
             Page::Sensors => "Where readings come from, and every sensor found.",
             Page::Fans => "Names, roles and icons for fans and pumps.",
-            Page::Ups => "Your UPS: readings, estimates, logging and the fan-swap comparison.",
+            Page::Ups => "Your UPS: readings, estimates, logging and before / after comparisons.",
             Page::Alerts => "Fade calm tiles, bring problems forward.",
             Page::Burnin => "Protect OLED screens from burn-in.",
             Page::Extensions => "Add tiles for other apps, such as a VPN client.",
@@ -100,13 +100,15 @@ impl Page {
             }
             Page::Fans => "fan pump radiator rpm role icon rename hide cpu fan aio",
             Page::Ups => {
-                "ups battery mains power outage megatec nut load watts va runtime beeper self-test log csv marker fan swap"
+                "ups battery mains power outage megatec nut load watts va runtime beeper self-test log csv marker compare before after change"
             }
             Page::Alerts => {
                 "alert highlight glow pulse calm unstable rise rpm pump disk memory ram threshold"
             }
             Page::Burnin => "oled burn pixel shift dim idle labels black screen saver",
-            Page::Extensions => "extension extensions add-on plugin install update vpn openvpn connect disconnect",
+            Page::Extensions => {
+                "extension extensions add-on plugin install update vpn openvpn connect disconnect"
+            }
             Page::Behavior => {
                 "refresh update animation fps smooth tray close minimize start hidden windows autostart hotkey shortcut"
             }

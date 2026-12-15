@@ -1,5 +1,5 @@
 //! Settings, UPS: source, live readings, estimates and calibration,
-//! confirmed actions, logging and the fan-swap comparison.
+//! confirmed actions, logging and before / after comparisons.
 
 use super::*;
 use crate::ups::{self, LoadBasis, SourceKind, State, log};
@@ -396,15 +396,15 @@ impl MapulseApp {
             });
         });
 
-        group(ui, "Fan swap: before / after", |ui| {
+        group(ui, "Compare before / after a change", |ui| {
             note(
                 ui,
-                "Mark events such as \"fan swapped\" or \"filter added\", then compare UPS temperature over room temperature at the same load before and after.",
+                "Mark a change, such as new hardware or a cleaned dust filter, then compare UPS temperature over room temperature at the same load before and after.",
             );
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut ui_state.marker)
-                        .hint_text("fan swapped")
+                        .hint_text("what changed")
                         .desired_width(220.0),
                 );
                 let ok = !ui_state.marker.trim().is_empty() && u.log;

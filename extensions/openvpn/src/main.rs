@@ -30,7 +30,13 @@ fn out(fields: &[&str]) {
         if i > 0 {
             s.push('\t');
         }
-        s.extend(f.chars().map(|c| if c == '\t' || c == '\n' || c == '\r' { ' ' } else { c }));
+        s.extend(f.chars().map(|c| {
+            if c == '\t' || c == '\n' || c == '\r' {
+                ' '
+            } else {
+                c
+            }
+        }));
     }
     s.push('\n');
     let mut o = std::io::stdout().lock();
@@ -86,7 +92,13 @@ pub fn fmt_rate(b: f64) -> String {
 
 fn fmt_hms(s: u64) -> String {
     if s >= 86400 {
-        format!("{}d {:02}:{:02}:{:02}", s / 86400, s / 3600 % 24, s / 60 % 60, s % 60)
+        format!(
+            "{}d {:02}:{:02}:{:02}",
+            s / 86400,
+            s / 3600 % 24,
+            s / 60 % 60,
+            s % 60
+        )
     } else {
         format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
     }
@@ -172,11 +184,9 @@ impl State {
                     self.view();
                 }
             }
-            "hotkey" => {
-                if self.hotkey != value {
-                    self.hotkey = value.trim().to_string();
-                    self.apply_hotkey();
-                }
+            "hotkey" if self.hotkey != value.trim() => {
+                self.hotkey = value.trim().to_string();
+                self.apply_hotkey();
             }
             _ => {}
         }
@@ -215,7 +225,11 @@ impl State {
         self.profiles
             .iter()
             .find(|p| p.host.eq_ignore_ascii_case(&s.host) && p.proto == s.proto)
-            .or_else(|| self.profiles.iter().find(|p| p.host.eq_ignore_ascii_case(&s.host)))
+            .or_else(|| {
+                self.profiles
+                    .iter()
+                    .find(|p| p.host.eq_ignore_ascii_case(&s.host))
+            })
     }
 
     fn action(&mut self, id: &str) {
@@ -254,7 +268,10 @@ impl State {
 
     fn connect(&mut self) {
         let Some(p) = self.target().cloned() else {
-            out(&["toast", "No OpenVPN profile yet: import one in Settings > Extensions"]);
+            out(&[
+                "toast",
+                "No OpenVPN profile yet: import one in Settings > Extensions",
+            ]);
             return;
         };
         #[cfg(windows)]
@@ -278,7 +295,11 @@ impl State {
     fn disconnect(&mut self) {
         #[cfg(windows)]
         {
-            let id = self.current().or(self.target()).map(|p| p.id.clone()).unwrap_or_default();
+            let id = self
+                .current()
+                .or(self.target())
+                .map(|p| p.id.clone())
+                .unwrap_or_default();
             match win::disconnect(&id) {
                 Ok(()) => self.pending = Some((Conn::Disconnected, Instant::now())),
                 Err(e) => out(&["toast", &e]),
@@ -337,7 +358,15 @@ impl State {
             "Adds a profile to OpenVPN Connect. Logins stay in OpenVPN Connect.",
         ]);
         out(&["field", "refresh", "action", "Refresh profiles", "", "", ""]);
-        out(&["field", "open", "action", "Open OpenVPN Connect", "", "", ""]);
+        out(&[
+            "field",
+            "open",
+            "action",
+            "Open OpenVPN Connect",
+            "",
+            "",
+            "",
+        ]);
         self.fields_sent = true;
     }
 
@@ -401,8 +430,8 @@ impl State {
                 _ => conn,
             };
         }
-        let disconnecting = matches!(self.pending, Some((Conn::Disconnected, _)))
-            && conn == Conn::Connecting;
+        let disconnecting =
+            matches!(self.pending, Some((Conn::Disconnected, _))) && conn == Conn::Connecting;
         let (tone, head) = match conn {
             Conn::Missing => ("bad", "OpenVPN Connect not found"),
             Conn::Disconnected => ("idle", "Disconnected"),

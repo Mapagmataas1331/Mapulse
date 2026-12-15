@@ -47,7 +47,11 @@ fn fire(args: &[String]) -> Result<(), String> {
 }
 
 pub fn connect(id: &str) -> Result<(), String> {
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
         return Err("Pick a profile first".into());
     }
     fire(&["--minimize".into(), format!("--connect-shortcut={id}")])
@@ -166,13 +170,23 @@ fn ovpn_proto(text: &str) -> String {
     for l in text.lines() {
         let l = l.trim();
         if let Some(p) = l.strip_prefix("proto ") {
-            return if p.trim().to_ascii_lowercase().starts_with("tcp") { "tcp" } else { "udp" }.into();
+            return if p.trim().to_ascii_lowercase().starts_with("tcp") {
+                "tcp"
+            } else {
+                "udp"
+            }
+            .into();
         }
         // "remote host port tcp"
         if let Some(r) = l.strip_prefix("remote ")
             && let Some(p) = r.split_whitespace().nth(2)
         {
-            return if p.to_ascii_lowercase().starts_with("tcp") { "tcp" } else { "udp" }.into();
+            return if p.to_ascii_lowercase().starts_with("tcp") {
+                "tcp"
+            } else {
+                "udp"
+            }
+            .into();
         }
     }
     "udp".into()
@@ -251,8 +265,17 @@ pub fn parse_log(text: &str) -> (Status, Option<i64>) {
         let rest = &text[i + "EVENT: CONNECTED ".len()..];
         let line = rest.split(['\n', '\u{23ce}']).next().unwrap_or("");
         let hostport = line.split_whitespace().next().unwrap_or("");
-        s.host = hostport.rsplit_once(':').map(|(h, _)| h).unwrap_or(hostport).to_string();
-        s.proto = if line.to_ascii_uppercase().contains("/TCP") { "tcp" } else { "udp" }.into();
+        s.host = hostport
+            .rsplit_once(':')
+            .map(|(h, _)| h)
+            .unwrap_or(hostport)
+            .to_string();
+        s.proto = if line.to_ascii_uppercase().contains("/TCP") {
+            "tcp"
+        } else {
+            "udp"
+        }
+        .into();
         up_at = stamp_before(text, i);
     }
     let Some(i) = text.rfind("EVENT: ") else {
@@ -287,7 +310,9 @@ fn stamp_before(text: &str, i: usize) -> Option<i64> {
 }
 
 pub fn parse_stamp(s: &str) -> Option<i64> {
-    const M: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const M: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     let parts: Vec<&str> = s.split([',', ' ']).filter(|p| !p.is_empty()).collect();
     let [mon, day, year, time] = parts.as_slice() else {
         return None;
@@ -352,9 +377,14 @@ pub fn adapter_octets() -> Option<(u64, u64)> {
         let n = (*table).NumEntries as usize;
         let rows = std::slice::from_raw_parts((*table).Table.as_ptr(), n);
         for r in rows {
-            let len = r.Description.iter().position(|&c| c == 0).unwrap_or(r.Description.len());
+            let len = r
+                .Description
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(r.Description.len());
             let d = String::from_utf16_lossy(&r.Description[..len]).to_ascii_lowercase();
-            let ours = d.contains("openvpn") && (d.contains("connect") || d.contains("data channel offload"));
+            let ours = d.contains("openvpn")
+                && (d.contains("connect") || d.contains("data channel offload"));
             if ours && r.OperStatus == 1 {
                 a.0 = r.InterfaceIndex;
                 found = Some((r.InOctets, r.OutOctets));
@@ -370,7 +400,9 @@ pub fn adapter_octets() -> Option<(u64, u64)> {
 
 pub fn pick_ovpn() -> Option<String> {
     use windows_sys::Win32::UI::Controls::Dialogs::*;
-    let filter: Vec<u16> = "OpenVPN profile (*.ovpn)\0*.ovpn\0All files\0*.*\0\0".encode_utf16().collect();
+    let filter: Vec<u16> = "OpenVPN profile (*.ovpn)\0*.ovpn\0All files\0*.*\0\0"
+        .encode_utf16()
+        .collect();
     let title: Vec<u16> = "Import OpenVPN profile\0".encode_utf16().collect();
     let mut buf = vec![0u16; 1024];
     let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
@@ -415,7 +447,9 @@ fn parse_hotkey(spec: &str) -> Option<(u32, u32)> {
             k if k.len() == 1 && k.chars().all(|c| c.is_ascii_alphanumeric()) => {
                 vk = Some(k.to_ascii_uppercase().as_bytes()[0] as u32)
             }
-            k if k.starts_with('f') && k[1..].parse::<u32>().is_ok_and(|n| (1..=24).contains(&n)) => {
+            k if k.starts_with('f')
+                && k[1..].parse::<u32>().is_ok_and(|n| (1..=24).contains(&n)) =>
+            {
                 vk = Some(0x70 + k[1..].parse::<u32>().unwrap() - 1)
             }
             _ => return None,
@@ -433,7 +467,8 @@ impl Hotkey {
         use windows_sys::Win32::System::Threading::GetCurrentThreadId;
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::RegisterHotKey;
         use windows_sys::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
-        let (mods, vk) = parse_hotkey(spec).ok_or_else(|| format!("Hotkey not understood: {spec}"))?;
+        let (mods, vk) =
+            parse_hotkey(spec).ok_or_else(|| format!("Hotkey not understood: {spec}"))?;
         let (rtx, rrx) = std::sync::mpsc::channel::<Result<u32, String>>();
         let label = spec.to_string();
         std::thread::spawn(move || unsafe {
@@ -450,7 +485,9 @@ impl Hotkey {
             }
             // the hotkey belongs to this thread and goes away with it
         });
-        let tid = rrx.recv().map_err(|_| "Hotkey thread failed".to_string())??;
+        let tid = rrx
+            .recv()
+            .map_err(|_| "Hotkey thread failed".to_string())??;
         Ok(Hotkey { tid })
     }
 }

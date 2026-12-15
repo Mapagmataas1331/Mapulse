@@ -1,5 +1,5 @@
 //! Interactive regions: parts of the window that stay clickable while
-//! click-through is on (a mod's Connect button, for example). Everything
+//! click-through is on (an extension's Connect button, for example). Everything
 //! else lets clicks, scrolls and drags through to the desktop and apps below.
 //!
 //! Usage from any UI code, every frame the element is shown:
@@ -25,7 +25,6 @@ thread_local! {
     static PENDING: RefCell<Vec<[i32; 4]>> = const { RefCell::new(Vec::new()) };
 }
 
-#[allow(dead_code)] // API for mods
 /// Keep `rect` (egui points) clickable in click-through mode this frame.
 pub fn register_rect(ctx: &egui::Context, rect: egui::Rect) {
     let k = ctx.pixels_per_point();
@@ -38,7 +37,7 @@ pub fn register_rect(ctx: &egui::Context, rect: egui::Rect) {
     PENDING.with(|p| p.borrow_mut().push(r));
 }
 
-#[allow(dead_code)] // API for mods
+#[allow(dead_code)] // API for extension UI in Settings-like windows
 /// Keep a widget clickable in click-through mode this frame.
 pub fn register(resp: &egui::Response) {
     register_rect(&resp.ctx, resp.interact_rect);

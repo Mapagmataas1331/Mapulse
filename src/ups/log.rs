@@ -1,4 +1,4 @@
-//! CSV log of UPS readings, event markers ("fan swapped"), and a
+//! CSV log of UPS readings, event markers ("dust filter cleaned"), and a
 //! before/after comparison of temperature over ambient per load bin.
 //! The file is opened, appended and closed per row (one row a minute).
 

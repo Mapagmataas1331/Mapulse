@@ -173,7 +173,11 @@ fn load_installed() -> Vec<Installed> {
             .and_then(|t| toml::from_str::<Installed>(&t).ok())
             .unwrap_or_default();
         v.push(Installed {
-            name: if meta.name.is_empty() { id.clone() } else { meta.name },
+            name: if meta.name.is_empty() {
+                id.clone()
+            } else {
+                meta.name
+            },
             id,
             ..meta
         });
@@ -427,8 +431,6 @@ struct Host {
     visible: bool,
     /// tile button rects of this frame: (extension, action, rect)
     hits: Vec<(String, String, Rect)>,
-    /// and of the last finished frame, for click-through hit testing
-    hit_rects: Vec<Rect>,
     confirm_uninstall: Option<String>,
 }
 
@@ -442,7 +444,6 @@ static HOST: LazyLock<Mutex<Host>> = LazyLock::new(|| {
         crashed: BTreeMap::new(),
         visible: false,
         hits: Vec::new(),
-        hit_rects: Vec::new(),
         confirm_uninstall: None,
     })
 });
@@ -551,8 +552,7 @@ pub fn sync(ctx: &egui::Context, visible: bool, cfg: &BTreeMap<String, ExtCfg>) 
         if h.procs.contains_key(id) || h.busy.as_deref() == Some(id.as_str()) {
             continue;
         }
-        if h
-            .crashed
+        if h.crashed
             .get(id)
             .is_some_and(|(t, _)| t.elapsed() < Duration::from_secs(15))
         {
@@ -813,7 +813,13 @@ pub fn paint(
         } else {
             ("Starting...", "")
         };
-        p.text(body.left_top(), Align2::LEFT_TOP, msg, ui_font(14.0 * k), DIM);
+        p.text(
+            body.left_top(),
+            Align2::LEFT_TOP,
+            msg,
+            ui_font(14.0 * k),
+            DIM,
+        );
         return (!hint.is_empty()).then(|| hint.to_string());
     };
     let hover = p.ctx().pointer_hover_pos();
@@ -873,10 +879,7 @@ pub fn paint(
             h.hits.clear();
         }
         for (i, b) in v.buttons.iter().enumerate() {
-            let r = Rect::from_min_size(
-                pos2(x + i as f32 * (bw + gap), bottom - bh),
-                vec2(bw, bh),
-            );
+            let r = Rect::from_min_size(pos2(x + i as f32 * (bw + gap), bottom - bh), vec2(bw, bh));
             let off = b.style == "off";
             let hot = !off && hover.is_some_and(|q| r.contains(q));
             let (fill, txt) = match b.style.as_str() {
@@ -965,16 +968,13 @@ pub fn paint(
 /// Make the buttons painted this frame clickable. Call once per frame after
 /// the tiles are painted; enabled = false while the layout is edited.
 pub fn interact(ui: &mut Ui, enabled: bool) {
-    let hits = {
-        let mut h = host();
-        let hits = std::mem::take(&mut h.hits);
-        h.hit_rects = hits.iter().map(|(_, _, r)| *r).collect();
-        hits
-    };
+    let hits = std::mem::take(&mut host().hits);
     if !enabled {
         return;
     }
     for (ext, action, r) in hits {
+        // stays clickable while the window is click-through
+        crate::interact::register_rect(ui.ctx(), r);
         let resp = ui.interact(r, Id::unique(("ext-btn", &ext, &action)), Sense::click());
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -983,12 +983,6 @@ pub fn interact(ui: &mut Ui, enabled: bool) {
             send_action(&ext, &action);
         }
     }
-}
-
-/// Rects (egui points) that must stay clickable while the window is
-/// click-through: the buttons of extension tiles.
-pub fn interactive_rects() -> Vec<Rect> {
-    host().hit_rects.clone()
 }
 
 #[cfg(test)]
