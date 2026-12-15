@@ -108,6 +108,9 @@ struct Smart {
 
 struct Svc {
     events: PathBuf,
+    /// /run/systemd/units/invocation:<unit>: present while the unit is active,
+    /// including oneshot units with RemainAfterExit that own no cgroup
+    invocation: PathBuf,
     id: String,
     name: String,
 }
@@ -216,6 +219,7 @@ impl Linux {
             let base = unit.trim_end_matches(".service");
             s.svcs.push(Svc {
                 events: PathBuf::from(format!("/sys/fs/cgroup/system.slice/{unit}/cgroup.events")),
+                invocation: PathBuf::from(format!("/run/systemd/units/invocation:{unit}")),
                 id: format!("linux/svc/{base}"),
                 name: service_name(base),
             });
@@ -750,6 +754,8 @@ const KNOWN_SERVICES: &[(&str, &str)] = &[
     ("nginx", "nginx"),
     ("httpd", "Apache"),
     ("docker", "Docker"),
+    ("immich", "Immich"),
+    ("fail2ban", "fail2ban"),
     ("jellyfin", "Jellyfin"),
     ("plexmediaserver", "Plex"),
     ("syncthing", "Syncthing"),
@@ -1239,10 +1245,11 @@ impl Backend for Linux {
             );
         }
 
-        // ---- services: systemd cgroups (no D-Bus, no process spawn) ---------------
+        // ---- services: systemd cgroups or invocation files (no D-Bus, no spawn) ----
         for s in &self.svcs {
-            let up = read_into(&s.events, &mut buf)
-                .is_some_and(|t| t.lines().any(|l| l == "populated 1"));
+            let up = (read_into(&s.events, &mut buf)
+                .is_some_and(|t| t.lines().any(|l| l == "populated 1"))
+                || s.invocation.exists());
             // no group: the list would read "Services · Samba" under a
             // "Services" title
             b.push_unit(&s.id, "", &s.name, "svc", if up { 1.0 } else { 0.0 });
