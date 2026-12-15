@@ -108,8 +108,10 @@ struct Smart {
 
 struct Svc {
     events: PathBuf,
-    /// /run/systemd/units/invocation:<unit>: present while the unit is active,
-    /// including oneshot units with RemainAfterExit that own no cgroup
+    /// /run/systemd/units/invocation:<unit>: a symlink present while the unit is
+    /// active, including oneshot units with RemainAfterExit that own no cgroup.
+    /// It dangles (points at the bare invocation id), so it is checked with
+    /// symlink_metadata, which does not follow the link
     invocation: PathBuf,
     id: String,
     name: String,
@@ -1249,7 +1251,7 @@ impl Backend for Linux {
         for s in &self.svcs {
             let up = (read_into(&s.events, &mut buf)
                 .is_some_and(|t| t.lines().any(|l| l == "populated 1"))
-                || s.invocation.exists());
+                || s.invocation.symlink_metadata().is_ok());
             // no group: the list would read "Services · Samba" under a
             // "Services" title
             b.push_unit(&s.id, "", &s.name, "svc", if up { 1.0 } else { 0.0 });
