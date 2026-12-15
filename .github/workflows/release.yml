@@ -112,12 +112,16 @@ jobs:
 
       - name: Test
         if: steps.v.outputs.skip != 'true'
-        run: cargo test
+        run: cargo test --workspace
 
       - name: Build (app + sensor helper)
         if: steps.v.outputs.skip != 'true'
         shell: pwsh
         run: ./build.ps1
+
+      - name: Build extensions
+        if: steps.v.outputs.skip != 'true'
+        run: cargo build --release -p mapulse-ext-openvpn
 
       - uses: actions/download-artifact@v4
         if: steps.v.outputs.skip != 'true'
@@ -140,7 +144,18 @@ jobs:
           Copy-Item dist\mapulse.exe pkg\mapulse.scr
           Compress-Archive -Path pkg\* -DestinationPath "$out\Mapulse-windows-x64.zip" -Force
           Copy-Item linux\*.tar.gz $out
-          $files = @("mapulse.exe", "mapulse-sensord.exe", "Mapulse-windows-x64.zip") + (Get-ChildItem linux\*.tar.gz | ForEach-Object { $_.Name })
+          # extensions: the program plus the official list Settings > Extensions reads
+          Copy-Item target\release\mapulse-ext-openvpn.exe $out
+          $ev = (Select-String -Path extensions\openvpn\Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $ep = "$out\mapulse-ext-openvpn.exe"
+          $ext = @("[[extension]]", "id = `"openvpn`"", "name = `"OpenVPN`"",
+            "description = `"Connection status, speed and connect / disconnect for OpenVPN Connect.`"",
+            "version = `"$ev`"", "", "[[extension.files]]", "target = `"windows-x86_64`"",
+            "url = `"https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/mapulse-ext-openvpn.exe`"",
+            "sha256 = `"$((Get-FileHash $ep -Algorithm SHA256).Hash.ToLower())`"",
+            "size = $((Get-Item $ep).Length)", "")
+          [IO.File]::WriteAllText("$PWD\$out\extensions.toml", ($ext -join "`n"))
+          $files = @("mapulse.exe", "mapulse-sensord.exe", "Mapulse-windows-x64.zip", "mapulse-ext-openvpn.exe", "extensions.toml") + (Get-ChildItem linux\*.tar.gz | ForEach-Object { $_.Name })
           $sums = foreach ($f in $files) { "$((Get-FileHash "$out\$f" -Algorithm SHA256).Hash.ToLower())  $f" }
           [IO.File]::WriteAllText("$PWD\$out\SHA256SUMS", (($sums -join "`n") + "`n"))
           $base = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag"
