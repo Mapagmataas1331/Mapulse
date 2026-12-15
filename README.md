@@ -136,6 +136,16 @@ A separate **UPS** preset and **Settings → UPS** page.
   <img src="docs/screenshots/ups-settings.png" alt="Settings, UPS page: source, device, firmware, ratings and live readings" width="760">
 </p>
 
+## Extensions
+
+Extensions add tiles for other apps. None are installed by default: open **Settings > Extensions** to see the official ones, install one, turn it on or off, change its settings, update or uninstall it. Each download is checked against the SHA-256 published with the release before it is installed.
+
+An extension is a small separate program. It runs only while it is turned on, pauses while Mapulse is hidden, and closes with Mapulse. Its buttons stay clickable while the window is click-through.
+
+**OpenVPN** (Windows, works with OpenVPN Connect): connection status, server, connected time, download and upload speed with a graph and peak, and a Connect / Disconnect button. Pick or import profiles in its settings, and set an optional hotkey that connects or disconnects even while Mapulse is hidden. Saved logins stay in OpenVPN Connect.
+
+Writing an extension: see [docs/extensions.md](docs/extensions.md).
+
 ## Light on your PC
 
 Measured on the developer's PC (i7-9700KF + RTX 5070 Ti, Windows 11), 1 s refresh:
@@ -252,6 +262,7 @@ allow_usb = true   # at your own risk, see above
 | Updates | `%APPDATA%\Mapulse\update.toml` | Last check time, auto on/off, skipped version |
 | UPS log | `%APPDATA%\Mapulse\ups-log.csv` | One row a minute while a UPS is found |
 | Sensor service | `C:\Program Files\Mapulse\` | Service copy of the helper (only after sensor setup) |
+| Extensions | `%APPDATA%\Mapulse\extensions\<id>\` | Only the extensions you install |
 | Screensaver | `%APPDATA%\Mapulse\mapulse.scr` | Only while *Use as Windows screensaver* is on |
 | Linux | `~/.config/mapulse/config.toml`, `~/.config/systemd/user/mapulse-saver.service` | Settings; the idle-screen service (only after `--install-screensaver`) |
 
