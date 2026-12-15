@@ -307,6 +307,13 @@ impl Store {
             .map(|&i| &self.sensors[i])
             .filter(|s| s.fresh)
     }
+    /// The role key ("cpu.temp", ...) whose sensor is this id here, if any.
+    pub fn role_key(&self, id: &str) -> Option<&'static str> {
+        ROLES
+            .iter()
+            .find(|(r, _)| self.role(*r).is_some_and(|s| s.id == id))
+            .map(|(_, k)| *k)
+    }
     pub fn role(&self, r: Role) -> Option<&Sensor> {
         self.roles[r as usize].map(|i| &self.sensors[i])
     }

@@ -23,6 +23,7 @@ mod tiles;
 mod tray;
 mod update;
 mod ups;
+mod userpresets;
 mod widgets;
 #[cfg(windows)]
 mod win;

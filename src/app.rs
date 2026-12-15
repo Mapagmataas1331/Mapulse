@@ -108,6 +108,8 @@ pub struct MapulseApp {
     /// Settings → Layouts
     preset_name: String,
     layout_msg: Option<(bool, String)>,
+    /// Settings → Presets: the user's own presets
+    up: settings::UserPresetsUi,
     /// sample tick the tray tooltip was last built from
     tray_tick: u64,
     /// hidden at start: give back start-up memory once
@@ -247,6 +249,7 @@ impl MapulseApp {
             hotkey_ok: true,
             preset_name: String::new(),
             layout_msg: None,
+            up: Default::default(),
             tray_tick: 0,
             boot_trim: true,
             settings_page: settings::Page::from_env().unwrap_or_default(),

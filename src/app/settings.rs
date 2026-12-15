@@ -15,6 +15,7 @@ use crate::looks::{self, LookCfg};
 use crate::sensors::lhm;
 use crate::sensors::{Kind, SourceState};
 use crate::theme::{self, *};
+use crate::userpresets::{self, UserPreset};
 use crate::widgets;
 use egui::{
     Align, Align2, Color32, CursorIcon, Layout, Painter, Pos2, Rect, RichText, Sense, Stroke,
@@ -65,7 +66,7 @@ impl Page {
     }
     fn subtitle(self) -> &'static str {
         match self {
-            Page::Presets => "Ready-made setups. Your own setup is kept as Custom.",
+            Page::Presets => "Ready-made setups and your own saved presets.",
             Page::Appearance => "Window, tiles, size and status colours.",
             Page::Layout => "Grid, saved layouts and sharing.",
             Page::Sensors => "Where readings come from, and every sensor found.",
@@ -81,7 +82,7 @@ impl Page {
     fn keywords(self) -> &'static str {
         match self {
             Page::Presets => {
-                "look preset style theme widget gamer overlay oled dashboard cooling custom undo"
+                "look preset style theme widget gamer overlay oled dashboard cooling custom undo save my own share code file import export"
             }
             Page::Appearance => {
                 "transparent opacity background borderless border frame on top desktop pin click-through taskbar titles radius gap scale zoom grid colour color fahrenheit celsius threshold warm hot cool load"
@@ -709,6 +710,12 @@ impl MapulseApp {
                 .map(|l| (l.cfg, l.id.to_string()))
         };
         let Some((lc, id)) = target else { return };
+        self.switch_look(ctx, lc, id);
+    }
+
+    /// Switch to a look (built-in, user preset or Custom), keeping the
+    /// current setup as Custom and for undo.
+    fn switch_look(&mut self, ctx: &egui::Context, lc: LookCfg, id: String) {
         if id == self.cfg.look && !id.is_empty() {
             return;
         }
@@ -742,9 +749,20 @@ impl MapulseApp {
 
     /// A look that the user changed afterwards becomes their Custom setup.
     pub(super) fn track_look(&mut self) {
-        if !self.cfg.look.is_empty()
-            && looks::find(&self.cfg.look).is_none_or(|l| !l.cfg.matches(&self.cfg))
-        {
+        if self.cfg.look.is_empty() {
+            return;
+        }
+        let same = if self.cfg.look.starts_with("user:") {
+            let id = self.cfg.look.clone();
+            self.up
+                .list()
+                .iter()
+                .find(|p| p.id() == id)
+                .is_some_and(|p| p.cfg.matches(&self.cfg))
+        } else {
+            looks::find(&self.cfg.look).is_some_and(|l| l.cfg.matches(&self.cfg))
+        };
+        if !same {
             self.cfg.look.clear();
         }
     }
@@ -802,6 +820,8 @@ impl MapulseApp {
         self.welcome = false;
         // belongs to the Settings window's context, which is dropped now
         self.logo_tex = None;
+        // re-read the presets folder next time (files may be added by hand)
+        self.up.list = None;
     }
     pub fn settings_geometry(&self) -> crate::config::WindowCfg {
         self.cfg.settings_window.clone()
@@ -1016,6 +1036,7 @@ impl MapulseApp {
                 "Presets keep your UI scale, fan names, sensor sources, thresholds and hotkey.",
             );
         });
+        self.user_presets(ui);
     }
 
     fn page_appearance(&mut self, ui: &mut Ui) {
@@ -2044,4 +2065,355 @@ fn fmt_at(cfg: &Config, s: &crate::sensors::Sensor, v: f32) -> String {
     let mut x = s.clone();
     x.value = v;
     fmt_value(cfg, &x)
+}
+
+// ------------------------------------------------------------ user presets
+
+/// State of the "Your presets" section on Settings → Presets.
+#[derive(Default)]
+pub struct UserPresetsUi {
+    /// read from the presets folder on first use
+    pub(super) list: Option<Vec<UserPreset>>,
+    name: String,
+    /// slug being renamed, and the name typed so far
+    rename: Option<(String, String)>,
+    msg: Option<(bool, String)>,
+    /// an open file dialog: Some(text) = saving that text, None = importing
+    dialog: Option<(
+        Option<String>,
+        std::sync::mpsc::Receiver<userpresets::Picked>,
+    )>,
+}
+
+impl UserPresetsUi {
+    pub(super) fn list(&mut self) -> &mut Vec<UserPreset> {
+        self.list.get_or_insert_with(userpresets::load_all)
+    }
+}
+
+fn user_desc(p: &UserPreset) -> String {
+    if p.cfg.w > 0.0 && p.cfg.h > 0.0 {
+        format!("Your preset, {:.0} × {:.0} window.", p.cfg.w, p.cfg.h)
+    } else {
+        "Your preset.".into()
+    }
+}
+
+impl MapulseApp {
+    fn user_presets(&mut self, ui: &mut Ui) {
+        let ctx = self.main_ctx.clone();
+        // a file dialog answered
+        if let Some((save, rx)) = &self.up.dialog {
+            match rx.try_recv() {
+                Ok(r) => {
+                    let save = save.clone();
+                    self.up.dialog = None;
+                    self.dialog_done(save, r);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(250));
+                }
+                Err(_) => self.up.dialog = None,
+            }
+        }
+        // preset files dropped on the Settings window
+        let dropped: Vec<std::path::PathBuf> = ui.ctx().input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect()
+        });
+        for p in dropped {
+            self.import_file(&p);
+        }
+
+        ui.add_space(20.0);
+        ui.separator();
+        ui.add_space(8.0);
+        ui.label(RichText::new("Your presets").size(16.0).color(TEXT));
+        note(
+            ui,
+            "Save the current setup (layout, style and modes) as your own preset, then share it as a file or a short code.",
+        );
+        ui.add_space(6.0);
+
+        let list = self.up.list().clone();
+        let mut pick: Option<UserPreset> = None;
+        let mut del: Option<UserPreset> = None;
+        let mut code: Option<UserPreset> = None;
+        let mut file: Option<UserPreset> = None;
+        let mut renamed: Option<Option<(UserPreset, String)>> = None;
+        if !list.is_empty() {
+            let h = list
+                .iter()
+                .map(|p| card_height(ui, &user_desc(p), &p.cfg))
+                .fold(0.0, f32::max);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(10.0, 12.0);
+                for p in &list {
+                    ui.vertical(|ui| {
+                        ui.set_width(CARD_W);
+                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                        let active = self.cfg.look == p.id();
+                        if look_card(ui, &p.name, &user_desc(p), &p.cfg, active, h) {
+                            pick = Some(p.clone());
+                        }
+                        if let Some((slug, new)) = &mut self.up.rename
+                            && *slug == p.slug
+                        {
+                            ui.horizontal(|ui| {
+                                let r = ui.add(
+                                    egui::TextEdit::singleline(new)
+                                        .desired_width(100.0)
+                                        .char_limit(48),
+                                );
+                                let enter =
+                                    r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                if ui.button("OK").clicked() || enter {
+                                    renamed = Some(Some((p.clone(), new.clone())));
+                                }
+                                if ui.button("Cancel").clicked() {
+                                    renamed = Some(None);
+                                }
+                            });
+                        } else {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.menu_button("Share", |ui| {
+                                    if ui
+                                        .button("Copy share code")
+                                        .on_hover_text("A short text to paste in a chat")
+                                        .clicked()
+                                    {
+                                        code = Some(p.clone());
+                                        ui.close();
+                                    }
+                                    if ui.button("Save as file…").clicked() {
+                                        file = Some(p.clone());
+                                        ui.close();
+                                    }
+                                });
+                                if ui.button("Rename").clicked() {
+                                    self.up.rename = Some((p.slug.clone(), p.name.clone()));
+                                }
+                                let key = format!("del_user:{}", p.slug);
+                                if confirm_button(
+                                    ui,
+                                    &mut self.confirm,
+                                    &key,
+                                    "Delete",
+                                    "Delete?",
+                                    true,
+                                ) {
+                                    del = Some(p.clone());
+                                }
+                            });
+                        }
+                    });
+                }
+            });
+            ui.add_space(8.0);
+        }
+
+        let mut save: Option<String> = None;
+        let mut paste = false;
+        ui.horizontal(|ui| {
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut self.up.name)
+                    .desired_width(180.0)
+                    .char_limit(48)
+                    .hint_text("Preset name"),
+            );
+            let name = self.up.name.trim().to_owned();
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (ui
+                .add_enabled(!name.is_empty(), egui::Button::new("Save current setup"))
+                .on_hover_text("Layout, style and modes. A preset with the same name is replaced.")
+                .clicked()
+                || enter)
+                && !name.is_empty()
+            {
+                save = Some(name);
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(self.up.dialog.is_none(), egui::Button::new("Import file…"))
+                .clicked()
+            {
+                self.up.dialog = Some((None, userpresets::pick_file(None)));
+            }
+            if ui
+                .button("Paste code")
+                .on_hover_text("Import a share code from the clipboard")
+                .clicked()
+            {
+                paste = true;
+            }
+            if ui
+                .button("Open folder")
+                .on_hover_text("Preset files put here show up the next time Settings opens")
+                .clicked()
+            {
+                let d = userpresets::dir();
+                let _ = std::fs::create_dir_all(&d);
+                crate::win::open_dir(&d);
+            }
+        });
+        #[cfg(windows)]
+        note(
+            ui,
+            "You can also drop a .mapulse-preset file on this window.",
+        );
+        if let Some((ok, m)) = &self.up.msg {
+            ui.label(
+                RichText::new(m)
+                    .small()
+                    .color(if *ok { GOOD } else { CRIT }),
+            );
+        }
+
+        if let Some(p) = pick {
+            self.switch_look(&ctx, p.cfg.clone(), p.id());
+            self.show_toast(format!("Preset \"{}\" applied", p.name), false);
+        }
+        if let Some(r) = renamed {
+            self.up.rename = None;
+            if let Some((mut p, new)) = r
+                && !new.trim().is_empty()
+            {
+                p.name = new.trim().to_owned();
+                self.up.msg = Some(match userpresets::write(&p) {
+                    Ok(()) => (true, format!("Renamed to \"{}\".", p.name)),
+                    Err(e) => (false, format!("Could not rename: {e}")),
+                });
+                self.up.list = None;
+            }
+        }
+        if let Some(p) = del {
+            self.up.msg = Some(match userpresets::delete(&p) {
+                Ok(()) => (true, format!("Deleted \"{}\".", p.name)),
+                Err(e) => (false, format!("Could not delete: {e}")),
+            });
+            if self.cfg.look == p.id() {
+                self.cfg.look.clear();
+            }
+            self.up.list = None;
+        }
+        if let Some(p) = code {
+            let c = userpresets::to_code(&p.name, &p.cfg);
+            self.up.msg = Some(if userpresets::clip_set(&c) {
+                (
+                    true,
+                    format!(
+                        "Share code for \"{}\" copied ({} characters). Others import it with Paste code.",
+                        p.name,
+                        c.len()
+                    ),
+                )
+            } else {
+                (
+                    false,
+                    "No clipboard tool found (wl-clipboard, xclip or xsel). Save as file instead."
+                        .into(),
+                )
+            });
+        }
+        if let Some(p) = file
+            && self.up.dialog.is_none()
+        {
+            let text = userpresets::to_text(&p.name, &p.cfg);
+            let name = format!("{}.{}", p.slug, userpresets::EXT);
+            self.up.dialog = Some((Some(text), userpresets::pick_file(Some(name))));
+        }
+        if let Some(name) = save {
+            let mut lc = LookCfg::capture(&self.cfg);
+            userpresets::make_portable(&mut lc, &self.sampler.store());
+            let list = self.up.list().clone();
+            self.up.msg = Some(match userpresets::save(&name, &lc, &list) {
+                Ok(p) => {
+                    self.up.name.clear();
+                    (true, format!("Saved \"{}\".", p.name))
+                }
+                Err(e) => (false, format!("Could not save: {e}")),
+            });
+            self.up.list = None;
+        }
+        if paste {
+            match userpresets::clip_get() {
+                Some(t) => self.import_text(&t),
+                None => {
+                    self.up.msg = Some((
+                        false,
+                        "Could not read the clipboard (on Linux this needs wl-clipboard, xclip or xsel). Import a file instead.".into(),
+                    ))
+                }
+            }
+        }
+    }
+
+    fn dialog_done(&mut self, save: Option<String>, r: userpresets::Picked) {
+        match (r, save) {
+            (Err(()), _) => {
+                self.up.msg = Some((
+                    false,
+                    "No file dialog found (zenity or kdialog). Use Open folder or a share code instead.".into(),
+                ))
+            }
+            (Ok(None), _) => {}
+            (Ok(Some(path)), Some(text)) => {
+                self.up.msg = Some(match std::fs::write(&path, text) {
+                    Ok(()) => (true, format!("Saved {}", path.display())),
+                    Err(e) => (false, format!("Could not save the file: {e}")),
+                });
+            }
+            (Ok(Some(path)), None) => self.import_file(&path),
+        }
+    }
+
+    fn import_file(&mut self, path: &std::path::Path) {
+        match userpresets::read_file(path) {
+            Some((name, cfg)) => self.import(name, cfg),
+            None => {
+                self.up.msg = Some((
+                    false,
+                    format!(
+                        "{} is not a Mapulse preset.",
+                        path.file_name().unwrap_or_default().to_string_lossy()
+                    ),
+                ))
+            }
+        }
+    }
+
+    fn import_text(&mut self, text: &str) {
+        match userpresets::parse_any(text) {
+            Some((name, cfg)) => self.import(name, cfg),
+            None => {
+                self.up.msg = Some((false, "The clipboard holds no Mapulse share code.".into()))
+            }
+        }
+    }
+
+    /// Add an imported preset to the list (never replacing one of the same
+    /// name) without applying it.
+    fn import(&mut self, name: String, cfg: LookCfg) {
+        let list = self.up.list().clone();
+        let mut n = name.clone();
+        let mut i = 2;
+        while list.iter().any(|p| p.name.eq_ignore_ascii_case(&n)) {
+            n = format!("{name} ({i})");
+            i += 1;
+        }
+        self.up.msg = Some(match userpresets::save(&n, &cfg, &list) {
+            Ok(p) => (
+                true,
+                format!("Imported \"{}\". Click its card to apply it.", p.name),
+            ),
+            Err(e) => (false, format!("Could not import: {e}")),
+        });
+        self.up.list = None;
+    }
 }

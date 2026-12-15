@@ -1344,6 +1344,7 @@ dependencies = [
  "egui-winit",
  "embed-resource",
  "libc",
+ "miniz_oxide 0.8.9",
  "nvml-wrapper",
  "raw-window-handle",
  "rustc-hash",

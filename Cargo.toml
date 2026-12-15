@@ -18,6 +18,8 @@ nvml-wrapper = "0.13"
 # the screensaver / Linux window present through it (GDI on Windows,
 # shared memory on Wayland / X11)
 softbuffer = { version = "0.4", default-features = false }
+# share codes for user presets (deflate); already in the Windows tree
+miniz_oxide = "0.8"
 
 [target.'cfg(windows)'.dependencies]
 # already in the tree via egui-winit; used directly for "Import layout"
@@ -46,6 +48,8 @@ windows = { version = "0.62", features = [
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_System_WindowsProgramming",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",

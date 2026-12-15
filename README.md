@@ -103,6 +103,10 @@ Pick one on first run, in **Settings → Presets**, or from the tray menu. Your 
 | **Overclocker** | Compact and dense: clocks, Vcore, power vs limit, GPU limiters, RAM speed, total power. |
 | **UPS** | Your UPS next to the PC's power draw and a clock. |
 
+### Your own presets
+
+Under the built-in ones, **Save current setup** keeps your layout, style and modes as a named preset, shown with a preview card like the built-in ones. Click a card to apply it, or rename or delete it. To share one, use **Share → Copy share code** (a short text for a chat) or **Save as file** (a `.mapulse-preset` file). Others add it with **Paste code**, **Import file**, or by dropping the file on the Settings window (Windows). Presets are plain TOML files in the `presets` folder next to `config.toml`. Common sensors are stored by role (CPU temperature, GPU load and so on), so a shared preset picks the matching sensors on another PC; a sensor that PC doesn't have is simply left out. Imported presets are checked and limited to the values Settings allows. On Linux, sharing a code uses `wl-clipboard`, `xclip` or `xsel`, and the file dialog uses `zenity` or `kdialog` when installed.
+
 ## Sensors
 
 Mapulse picks the cheapest source for each reading and switches by itself when one appears or goes away.
