@@ -702,6 +702,78 @@ pub fn refresh_index(ctx: &egui::Context) {
     });
 }
 
+/// Keep installed extensions current: a while after the window is first
+/// shown, then once a day while it is visible, fetch the list and install
+/// newer versions. Nothing happens while hidden or with none installed.
+pub fn auto_update(ctx: &egui::Context, visible: bool) {
+    struct Auto {
+        first: Option<Instant>,
+        last: Option<Instant>,
+        pending: bool,
+        tried: Vec<String>,
+    }
+    static AUTO: Mutex<Auto> = Mutex::new(Auto {
+        first: None,
+        last: None,
+        pending: false,
+        tried: Vec::new(),
+    });
+    const SETTLE: Duration = Duration::from_secs(45);
+    const EVERY: Duration = Duration::from_secs(24 * 3600);
+    if !visible {
+        return;
+    }
+    let mut a = AUTO.lock().unwrap();
+    let first = *a.first.get_or_insert_with(Instant::now);
+    if !a.pending {
+        if first.elapsed() < SETTLE || a.last.is_some_and(|t| t.elapsed() < EVERY) {
+            return;
+        }
+        a.last = Some(Instant::now());
+        a.tried.clear();
+        let any = {
+            let mut h = host();
+            if h.installed.is_none() {
+                h.installed = Some(load_installed());
+            }
+            h.installed.as_ref().is_some_and(|v| !v.is_empty())
+        };
+        if any {
+            a.pending = true;
+            refresh_index(ctx);
+        }
+        return;
+    }
+    let next = {
+        let h = host();
+        if h.busy.is_some() {
+            return;
+        }
+        match &h.index {
+            IndexState::None | IndexState::Loading => return,
+            IndexState::Failed(_) => None,
+            IndexState::Ready(list) => h.installed.as_ref().and_then(|inst| {
+                list.iter()
+                    .find(|e| {
+                        !a.tried.contains(&e.id)
+                            && inst.iter().any(|i| {
+                                i.id == e.id && crate::update::newer(&e.version, &i.version)
+                            })
+                    })
+                    .cloned()
+            }),
+        }
+    };
+    match next {
+        Some(e) => {
+            a.tried.push(e.id.clone());
+            drop(a);
+            install(ctx, e);
+        }
+        None => a.pending = false,
+    }
+}
+
 /// Install or update in the background; the extension's process is stopped
 /// for the swap and started again by sync() if it is turned on.
 pub fn install(ctx: &egui::Context, e: Entry) {
@@ -958,15 +1030,6 @@ pub fn paint(
         );
         for (s, col) in sensors.iter().zip(colors) {
             crate::widgets::sparkline(p, gr, &s.hist, max, col);
-        }
-        if peak > 0.0 && gr.height() > 30.0 {
-            p.text(
-                gr.right_top(),
-                Align2::RIGHT_TOP,
-                fmt_rate(peak),
-                ui_font(10.5 * k),
-                DIM,
-            );
         }
     }
     None

@@ -67,36 +67,142 @@ pub fn disconnect(id: &str) -> Result<(), String> {
 
 /// The shortcut commands always bring OpenVPN Connect's window up
 /// (--minimize is ignored for them). If the window was not on screen
-/// before, hide it again as soon as it shows; it stays reachable from
-/// OpenVPN Connect's tray icon. A window the user already had open is
-/// left alone.
+/// before, it is made fully transparent first and hidden again the moment
+/// it shows (a WinEvent hook, with polling as a fallback), then made
+/// opaque again while hidden. It stays reachable from OpenVPN Connect's
+/// tray icon. A window the user already had open is left alone.
 fn quietly(args: &[String]) -> Result<(), String> {
-    let was_shown = app_window().is_some_and(|h| unsafe { IsWindowVisible(h) } != 0);
-    fire(args)?;
-    if !was_shown {
-        std::thread::spawn(|| {
-            let start = std::time::Instant::now();
-            let mut hidden_at: Option<std::time::Instant> = None;
-            // the app may take a few seconds to start, and may show the
-            // window again right after connecting: keep watching a bit
-            while start.elapsed().as_secs() < 15
-                && hidden_at.is_none_or(|t| t.elapsed().as_millis() < 2500)
-            {
-                if let Some(h) = app_window()
-                    && unsafe { IsWindowVisible(h) } != 0
-                {
-                    unsafe { ShowWindow(h, SW_HIDE) };
-                    hidden_at = Some(std::time::Instant::now());
-                }
-                std::thread::sleep(std::time::Duration::from_millis(40));
-            }
-        });
+    let before = app_window();
+    let was_shown = before.is_some_and(|h| unsafe { IsWindowVisible(h) } != 0);
+    if was_shown {
+        return fire(args);
     }
+    let veil = before.map(Veil::put);
+    fire(args)?;
+    std::thread::spawn(move || watch_and_hide(veil));
     Ok(())
 }
 
+/// A hidden window made transparent, with what to put back.
+/// The window handle is kept as a number so the watcher thread can own it.
+struct Veil(usize, isize, Option<(u32, u8, u32)>);
+
+impl Veil {
+    fn put(h: HWND) -> Veil {
+        unsafe {
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            let layered = ex & WS_EX_LAYERED as isize != 0;
+            let mut old = None;
+            if layered {
+                let (mut key, mut alpha, mut flags) = (0u32, 0u8, 0u32);
+                if GetLayeredWindowAttributes(h, &mut key, &mut alpha, &mut flags) != 0 {
+                    old = Some((key, alpha, flags));
+                }
+            } else {
+                SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED as isize);
+            }
+            SetLayeredWindowAttributes(h, 0, 0, LWA_ALPHA);
+            Veil(h as usize, ex, old)
+        }
+    }
+
+    fn lift(&self) {
+        let h = self.0 as HWND;
+        unsafe {
+            if IsWindow(h) == 0 {
+                return;
+            }
+            match self.2 {
+                Some((key, alpha, flags)) => {
+                    SetLayeredWindowAttributes(h, key, alpha, flags);
+                }
+                None if self.1 & WS_EX_LAYERED as isize != 0 => {
+                    SetLayeredWindowAttributes(h, 0, 255, LWA_ALPHA);
+                }
+                None => {
+                    let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+                    SetWindowLongPtrW(h, GWL_EXSTYLE, ex & !(WS_EX_LAYERED as isize));
+                }
+            }
+        }
+    }
+}
+
+static HIDDEN_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+fn hide_if_app(h: HWND) {
+    if !h.is_null() && app_window() == Some(h) && unsafe { IsWindowVisible(h) } != 0 {
+        unsafe { ShowWindow(h, SW_HIDE) };
+        *HIDDEN_AT.lock().unwrap() = Some(std::time::Instant::now());
+    }
+}
+
+unsafe extern "system" fn on_show(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    h: HWND,
+    obj: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if obj == OBJID_WINDOW {
+        hide_if_app(h);
+    }
+}
+
+fn watch_and_hide(veil: Option<Veil>) {
+    use std::time::{Duration, Instant};
+    *HIDDEN_AT.lock().unwrap() = None;
+    let hook = unsafe {
+        SetWinEventHook(
+            EVENT_OBJECT_SHOW,
+            EVENT_OBJECT_SHOW,
+            std::ptr::null_mut(),
+            Some(on_show),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        )
+    };
+    let start = Instant::now();
+    // the app may take a few seconds to start, and may show the window
+    // again right after connecting: keep watching a bit
+    loop {
+        let last = *HIDDEN_AT.lock().unwrap();
+        if start.elapsed() > Duration::from_secs(15)
+            || last.is_some_and(|t| t.elapsed() > Duration::from_millis(2500))
+        {
+            break;
+        }
+        unsafe {
+            MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 40, QS_ALLINPUT);
+            let mut msg: MSG = std::mem::zeroed();
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        if let Some(h) = app_window() {
+            hide_if_app(h);
+        }
+    }
+    if !hook.is_null() {
+        unsafe { UnhookWinEvent(hook) };
+    }
+    if let Some(v) = veil {
+        v.lift();
+    }
+}
+
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GetWindowThreadProcessId, IsWindowVisible, SW_HIDE, ShowWindow,
+    DispatchMessageW, EVENT_OBJECT_SHOW, FindWindowW, GWL_EXSTYLE, GetLayeredWindowAttributes,
+    GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, LWA_ALPHA, MSG,
+    MsgWaitForMultipleObjects, OBJID_WINDOW, PM_REMOVE, PeekMessageW, QS_ALLINPUT, SW_HIDE,
+    SetLayeredWindowAttributes, SetWindowLongPtrW, ShowWindow, TranslateMessage,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_EX_LAYERED,
 };
 
 /// OpenVPN Connect's main window (Electron), checked to belong to

@@ -1,6 +1,6 @@
 [package]
 name = "mapulse-ext-openvpn"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "OpenVPN extension for Mapulse: status, speed and connect / disconnect in a tile"
 license-file = "../../LICENSE"
@@ -17,6 +17,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_NetworkManagement_Ndis",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_UI_Accessibility",
     "Win32_UI_Controls_Dialogs",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",

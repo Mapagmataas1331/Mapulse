@@ -731,6 +731,7 @@ impl MapulseApp {
         }
         // update check: only while visible, at most once a day (src/update.rs)
         crate::update::tick(ctx, self.active);
+        crate::ext::auto_update(ctx, self.active);
         // extensions: started / stopped to match Settings, paused while hidden
         crate::ext::sync(ctx, self.active, &self.cfg.extensions);
         for t in crate::ext::take_toasts() {
