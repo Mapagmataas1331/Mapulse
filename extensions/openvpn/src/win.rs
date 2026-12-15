@@ -54,15 +54,78 @@ pub fn connect(id: &str) -> Result<(), String> {
     {
         return Err("Pick a profile first".into());
     }
-    fire(&["--minimize".into(), format!("--connect-shortcut={id}")])
+    quietly(&["--minimize".into(), format!("--connect-shortcut={id}")])
 }
 
 pub fn disconnect(id: &str) -> Result<(), String> {
     if id.is_empty() {
-        fire(&["--disconnect-shortcut".into()])
+        quietly(&["--minimize".into(), "--disconnect-shortcut".into()])
     } else {
-        fire(&[format!("--disconnect-shortcut={id}")])
+        quietly(&["--minimize".into(), format!("--disconnect-shortcut={id}")])
     }
+}
+
+/// The shortcut commands always bring OpenVPN Connect's window up
+/// (--minimize is ignored for them). If the window was not on screen
+/// before, hide it again as soon as it shows; it stays reachable from
+/// OpenVPN Connect's tray icon. A window the user already had open is
+/// left alone.
+fn quietly(args: &[String]) -> Result<(), String> {
+    let was_shown = app_window().is_some_and(|h| unsafe { IsWindowVisible(h) } != 0);
+    fire(args)?;
+    if !was_shown {
+        std::thread::spawn(|| {
+            let start = std::time::Instant::now();
+            let mut hidden_at: Option<std::time::Instant> = None;
+            // the app may take a few seconds to start, and may show the
+            // window again right after connecting: keep watching a bit
+            while start.elapsed().as_secs() < 15
+                && hidden_at.is_none_or(|t| t.elapsed().as_millis() < 2500)
+            {
+                if let Some(h) = app_window()
+                    && unsafe { IsWindowVisible(h) } != 0
+                {
+                    unsafe { ShowWindow(h, SW_HIDE) };
+                    hidden_at = Some(std::time::Instant::now());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+        });
+    }
+    Ok(())
+}
+
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, GetWindowThreadProcessId, IsWindowVisible, SW_HIDE, ShowWindow,
+};
+
+/// OpenVPN Connect's main window (Electron), checked to belong to
+/// OpenVPNConnect.exe so another app with the same title is never touched.
+fn app_window() -> Option<windows_sys::Win32::Foundation::HWND> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    let class: Vec<u16> = "Chrome_WidgetWin_1\0".encode_utf16().collect();
+    let title: Vec<u16> = "OpenVPN Connect\0".encode_utf16().collect();
+    let h = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
+    if h.is_null() {
+        return None;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h, &mut pid) };
+    let p = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if p.is_null() {
+        return None;
+    }
+    let mut buf = [0u16; 520];
+    let mut len = buf.len() as u32;
+    let ok =
+        unsafe { QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len) };
+    unsafe { CloseHandle(p) };
+    let exe = String::from_utf16_lossy(&buf[..len as usize]).to_ascii_lowercase();
+    (ok != 0 && exe.ends_with("\\openvpnconnect.exe")).then_some(h)
 }
 
 pub fn import(path: &str) -> Result<(), String> {

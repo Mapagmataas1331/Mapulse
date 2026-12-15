@@ -601,6 +601,9 @@ impl MapulseApp {
         {
             ui.close();
         }
+        #[cfg(windows)]
+        ui.checkbox(&mut a.show_in_taskbar, "Show in taskbar")
+            .on_hover_text("Off = tray icon only, no taskbar button or Alt-Tab entry");
         ui.horizontal(|ui| {
             ui.label("Background");
             ui.add(egui::Slider::new(&mut a.bg_opacity, 0.0..=1.0).show_value(false));

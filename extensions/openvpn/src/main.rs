@@ -452,7 +452,7 @@ impl State {
             self.target()
         };
         match p {
-            Some(p) => out(&["line", &p.name, &p.host]),
+            Some(p) => out(&["line", &p.name, ""]),
             None if conn != Conn::Missing => out(&["line", "No profile", "import one in Settings"]),
             None => out(&["line", "Install OpenVPN Connect", "openvpn.net"]),
         }

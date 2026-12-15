@@ -388,7 +388,8 @@ pub(super) fn power(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
     .filter_map(|(n, x, col)| x.map(|x| (n, x.value, col)))
     .collect();
     if parts.is_empty() {
-        p.text(
+        widgets::text(
+            p,
             body.center(),
             Align2::CENTER_CENTER,
             "No power sensors",

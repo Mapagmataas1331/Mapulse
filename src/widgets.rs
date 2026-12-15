@@ -250,6 +250,42 @@ pub fn status_dot(ui: &mut egui::Ui, color: Color32) {
 }
 
 /// Paints text clipped to `max_w` by eliding with "…".
+/// Where to draw a galley so that `anchor` at `pos` refers to its letters
+/// rather than its line box. For vertically centred anchors the capital
+/// height is centred on pos.y, so a label and a value in different fonts or
+/// sizes share one line (their baselines line up when the sizes match).
+pub fn place(anchor: egui::Align2, pos: Pos2, g: &egui::Galley, size: f32) -> Rect {
+    let r = anchor.anchor_size(pos, g.size());
+    if anchor.y() != egui::Align::Center {
+        return r;
+    }
+    let base = g
+        .rows
+        .first()
+        .and_then(|row| row.glyphs.first().map(|gl| row.pos.y + gl.pos.y));
+    match base {
+        // cap height of the UI and number fonts is about 0.72 em
+        Some(b) => r.translate(vec2(0.0, (pos.y - (r.top() + b - size * 0.36)).round())),
+        None => r,
+    }
+}
+
+/// Like Painter::text, but placed with place().
+pub fn text(
+    p: &Painter,
+    pos: Pos2,
+    anchor: egui::Align2,
+    text: impl ToString,
+    font: egui::FontId,
+    color: Color32,
+) -> Rect {
+    let size = font.size;
+    let g = p.layout_no_wrap(text.to_string(), font, color);
+    let r = place(anchor, pos, &g, size);
+    p.galley(r.min, g, color);
+    r
+}
+
 pub fn text_fit(
     p: &Painter,
     pos: Pos2,
@@ -261,7 +297,7 @@ pub fn text_fit(
 ) -> Rect {
     let g = p.layout_no_wrap(text.to_owned(), font.clone(), color);
     if g.size().x <= max_w || text.chars().count() < 3 {
-        let rect = anchor.anchor_size(pos, g.size());
+        let rect = place(anchor, pos, &g, font.size);
         p.galley(rect.min, g, color);
         return rect;
     }
@@ -271,7 +307,7 @@ pub fn text_fit(
         let f = egui::FontId::new((font.size * scale).floor().max(7.0), font.family.clone());
         let g = p.layout_no_wrap(text.to_owned(), f, color);
         if g.size().x <= max_w + 0.5 {
-            let rect = anchor.anchor_size(pos, g.size());
+            let rect = place(anchor, pos, &g, (font.size * scale).floor().max(7.0));
             p.galley(rect.min, g, color);
             return rect;
         }
@@ -282,7 +318,7 @@ pub fn text_fit(
         let t: String = s.iter().collect::<String>() + "…";
         let g = p.layout_no_wrap(t, font.clone(), color);
         if g.size().x <= max_w {
-            let rect = anchor.anchor_size(pos, g.size());
+            let rect = place(anchor, pos, &g, font.size);
             p.galley(rect.min, g, color);
             return rect;
         }

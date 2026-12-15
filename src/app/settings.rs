@@ -110,7 +110,7 @@ impl Page {
                 "extension extensions add-on plugin install update vpn openvpn connect disconnect"
             }
             Page::Behavior => {
-                "refresh update animation fps smooth tray close minimize start hidden windows autostart hotkey shortcut"
+                "refresh update animation fps smooth tray close minimize start hidden windows autostart hotkey shortcut taskbar tray-only"
             }
             Page::About => {
                 "version update updates check download install config folder reset about keyboard shortcuts keys undo"
@@ -1872,6 +1872,13 @@ impl MapulseApp {
                 "",
             );
             toggle(ui, &mut b.start_hidden, "Start hidden in the tray", "");
+            #[cfg(windows)]
+            toggle(
+                ui,
+                &mut self.cfg.appearance.show_in_taskbar,
+                "Show in taskbar",
+                "Off = tray icon only (in the hidden icons area), no taskbar button or Alt-Tab entry. Same switch as in Appearance.",
+            );
             toggle(
                 ui,
                 &mut b.confirm_remove,

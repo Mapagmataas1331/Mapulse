@@ -826,23 +826,21 @@ pub fn paint(
     let mut y = body.top();
     let x = body.left();
     let w = body.width();
-    // status line
+    // status line: dot and text share one centre line
     let hs = 15.0 * k;
-    p.circle_filled(
-        pos2(x + hs * 0.3, y + hs * 0.6),
-        hs * 0.28,
-        tone_color(v.tone),
-    );
+    let cy = y + hs * 0.7;
+    let dr = (hs * 0.3).max(3.5);
+    p.circle_filled(pos2(x + dr + 1.0, cy), dr, tone_color(v.tone));
     crate::widgets::text_fit(
         p,
-        pos2(x + hs, y),
-        Align2::LEFT_TOP,
+        pos2(x + dr * 2.0 + 7.0, cy),
+        Align2::LEFT_CENTER,
         &v.head,
         ui_font(hs),
         TEXT,
-        w - hs,
+        w - dr * 2.0 - 7.0,
     );
-    y += hs * 1.45;
+    y += hs * 1.5;
     // lines: a value-like line (a timer) is drawn bigger
     for (a, b) in &v.lines {
         let big = b.is_empty() && a.starts_with(|ch: char| ch.is_ascii_digit());
@@ -850,14 +848,15 @@ pub fn paint(
         if y + fs > body.bottom() {
             break;
         }
+        let cy = y + fs * 0.65;
         let font = if big { num_font(fs) } else { ui_font(fs) };
-        let r = crate::widgets::text_fit(p, pos2(x, y), Align2::LEFT_TOP, a, font, TEXT, w);
+        let r = crate::widgets::text_fit(p, pos2(x, cy), Align2::LEFT_CENTER, a, font, TEXT, w);
         if !b.is_empty() {
             let left = (r.right() + 8.0).min(body.right());
             crate::widgets::text_fit(
                 p,
-                pos2(left, y + 1.0),
-                Align2::LEFT_TOP,
+                pos2(left, cy),
+                Align2::LEFT_CENTER,
                 b,
                 ui_font(12.0 * k),
                 DIM,
@@ -866,6 +865,7 @@ pub fn paint(
         }
         y += fs * 1.35;
     }
+
     // bottom up: buttons, rows, then the graph takes what is left
     let mut bottom = body.bottom();
     let bh = (26.0 * k).min(34.0);
@@ -916,17 +916,24 @@ pub fn paint(
         let cw = w / 2.0;
         for (i, (label, value, hint)) in v.rows.iter().enumerate() {
             let cx = x + (i % 2) as f32 * cw;
-            let cy = top + (i / 2) as f32 * rh;
+            let cy = top + (i / 2) as f32 * rh + rh * 0.5;
             let lc = match hint.as_str() {
                 "down" => DOWN,
                 "up" => UP,
                 _ => DIM,
             };
-            let lr = p.text(pos2(cx, cy), Align2::LEFT_TOP, label, ui_font(11.5 * k), lc);
+            let lr = crate::widgets::text(
+                p,
+                pos2(cx, cy),
+                Align2::LEFT_CENTER,
+                label,
+                ui_font(11.5 * k),
+                lc,
+            );
             crate::widgets::text_fit(
                 p,
-                pos2(lr.right() + 6.0, cy - 1.0),
-                Align2::LEFT_TOP,
+                pos2(lr.right() + 6.0, cy),
+                Align2::LEFT_CENTER,
                 value,
                 num_font(13.0 * k),
                 TEXT,

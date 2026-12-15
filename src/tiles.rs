@@ -372,7 +372,8 @@ fn big_ring(p: &Painter, r: Rect, b: &Big) {
         DIM,
     );
     if rad > 24.0 {
-        p.text(
+        widgets::text(
+            p,
             pos2(r.center().x, r.center().y + rad * 0.62),
             Align2::CENTER_CENTER,
             b.sub,
@@ -473,12 +474,12 @@ fn paint_rows(p: &Painter, r: Rect, rows: &[Row], c: &mut Ctx) {
             row.label.as_str()
         };
         let g = p.layout_no_wrap(row.value.clone(), num_font(fs * 1.08), row.color);
-        let vr = Align2::RIGHT_CENTER.anchor_size(pos2(r.right(), y), g.size());
+        let vr = widgets::place(Align2::RIGHT_CENTER, pos2(r.right(), y), &g, fs * 1.08);
         p.galley(vr.min, g, row.color);
         let lg = p.layout_no_wrap(label.to_owned(), ui_font(fs), DIM);
         let lab_w = lg.size().x;
         if c.labels > 0.01 {
-            let lr = Align2::LEFT_CENTER.anchor_size(pos2(r.left(), y), lg.size());
+            let lr = widgets::place(Align2::LEFT_CENTER, pos2(r.left(), y), &lg, fs);
             p.galley(lr.min, lg, DIM.gamma_multiply(c.labels));
         }
         if let Some((id, rpm, icon)) = &row.fan {
@@ -821,7 +822,8 @@ fn disk(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         let n = (vh / row_h).floor() as usize;
         for (i, (name, pct, id)) in vols.iter().take(n).enumerate() {
             let y = vr.top() + i as f32 * row_h + row_h * 0.5;
-            let nr = p.text(
+            let nr = widgets::text(
+                p,
                 pos2(vr.left(), y),
                 Align2::LEFT_CENTER,
                 name,
@@ -832,7 +834,8 @@ fn disk(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
                 .get(&id.replace("/load", "/total"))
                 .map(|t| t.value)
                 .unwrap_or(0.0);
-            let tr = p.text(
+            let tr = widgets::text(
+                p,
                 pos2(vr.right(), y),
                 Align2::RIGHT_CENTER,
                 format!("{:.0}% of {}", pct, fmt_bytes(total)),
@@ -915,7 +918,8 @@ fn pump_value(rpm: f32) -> String {
 fn fans(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
     let list = fan_list(c.cfg, c.store, t);
     if list.is_empty() {
-        p.text(
+        widgets::text(
+            p,
             body.center(),
             Align2::CENTER_CENTER,
             "no fan sensors",
@@ -1213,7 +1217,8 @@ fn fan_rows(
             ang,
             col,
         );
-        let vr = p.text(
+        let vr = widgets::text(
+            p,
             pos2(x1, y),
             Align2::RIGHT_CENTER,
             value,
@@ -1260,7 +1265,8 @@ fn list_rows(p: &Painter, body: Rect, items: &[&Sensor], t: &Tile, c: &mut Ctx, 
         let x1 = x0 + col_w - if col + 1 < ncols { 14.0 } else { 0.0 };
         let y = body.top() + row as f32 * rh + rh * 0.5;
         let color = sensor_color(c.cfg, s);
-        let vr = p.text(
+        let vr = widgets::text(
+            &p,
             pos2(x1, y),
             Align2::RIGHT_CENTER,
             fmt_value(c.cfg, s),
@@ -1356,7 +1362,8 @@ fn temps(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
         t.sensors.iter().filter_map(|k| s.get(k)).collect()
     };
     if items.is_empty() {
-        p.text(
+        widgets::text(
+            p,
             body.center(),
             Align2::CENTER_CENTER,
             "no temperature sensors",
@@ -1374,7 +1381,8 @@ fn temps(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
 fn list(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
     let items: Vec<&Sensor> = t.sensors.iter().filter_map(|k| c.store.get(k)).collect();
     if items.is_empty() {
-        p.text(
+        widgets::text(
+            p,
             body.center(),
             Align2::CENTER_CENTER,
             "edit this tile to pick sensors",
@@ -1389,7 +1397,8 @@ fn list(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
 
 fn sensor(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
     let Some(s) = t.sensors.first().and_then(|k| c.store.get(k)) else {
-        p.text(
+        widgets::text(
+            p,
             body.center(),
             Align2::CENTER_CENTER,
             "edit this tile to pick a sensor",
@@ -1520,7 +1529,8 @@ fn clock(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         .min(body.width() * 0.3)
         .clamp(14.0, 96.0);
     let center = pos2(body.center().x, body.top() + body.height() * 0.42);
-    p.text(
+    widgets::text(
+        p,
         center,
         Align2::CENTER_CENTER,
         format!("{:02}:{:02}", t.hour, t.minute),
@@ -1627,7 +1637,8 @@ fn system(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         if y > r.bottom() {
             break;
         }
-        p.text(
+        widgets::text(
+            p,
             pos2(r.left(), y),
             Align2::LEFT_CENTER,
             *k,
