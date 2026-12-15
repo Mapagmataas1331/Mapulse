@@ -6,6 +6,10 @@ description = "Mapulse - a tiny, efficient hardware monitor with a tile layout, 
 license-file = "LICENSE"
 build = "build.rs"
 
+[workspace]
+# official extensions (docs/extensions.md), built and released with the app
+members = ["extensions/openvpn"]
+
 [dependencies]
 egui = "0.37"
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }

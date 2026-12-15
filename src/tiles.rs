@@ -183,6 +183,7 @@ pub fn paint(p: &Painter, rect: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
         TileKind::GpuDetail => oc::gpu_detail(p, body, c),
         TileKind::Power => oc::power(p, body, c),
         TileKind::Ups => ups::ups(p, body, c),
+        TileKind::Extension => crate::ext::paint(p, body, t, c),
     }
 }
 
@@ -223,6 +224,7 @@ fn title_of(t: &Tile, s: &Store, cfg: &Config) -> (String, String) {
                 }
             })
             .unwrap_or_else(|| "Sensor".into()),
+        TileKind::Extension => crate::ext::title(&t.ext),
         k => k.label().to_string(),
     };
     let title = if t.title.is_empty() {

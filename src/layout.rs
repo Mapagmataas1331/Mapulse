@@ -26,6 +26,8 @@ pub enum TileKind {
     Power,
     /// UPS status, load and battery estimates
     Ups,
+    /// a tile drawn by an extension (Settings > Extensions adds it)
+    Extension,
 }
 
 pub const ALL_KINDS: &[TileKind] = &[
@@ -64,6 +66,7 @@ impl TileKind {
             TileKind::GpuDetail => "GPU detail",
             TileKind::Power => "Power",
             TileKind::Ups => "UPS",
+            TileKind::Extension => "Extension",
         }
     }
     pub fn default_size(self) -> (i32, i32) {
@@ -78,6 +81,7 @@ impl TileKind {
             TileKind::CpuDetail | TileKind::GpuDetail => (12, 7),
             TileKind::Power => (8, 7),
             TileKind::Ups => (14, 9),
+            TileKind::Extension => (10, 9),
         }
     }
 }
@@ -107,6 +111,9 @@ pub struct Tile {
     pub style: SensorStyle,
     /// background opacity for this tile (None = the global setting)
     pub opacity: Option<f32>,
+    /// extension id (Extension tiles)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub ext: String,
 }
 
 impl Default for Tile {
@@ -122,6 +129,7 @@ impl Default for Tile {
             sensors: Vec::new(),
             style: SensorStyle::Auto,
             opacity: None,
+            ext: String::new(),
         }
     }
 }

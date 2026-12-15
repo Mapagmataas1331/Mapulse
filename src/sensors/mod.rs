@@ -643,6 +643,7 @@ fn build(opts: &SourceOpts, _elevated: bool) -> Backends {
     if opts.sim_pump {
         list.push(Box::new(sim::Sim::new()));
     }
+    list.push(Box::new(crate::ext::Backend));
     Backends {
         list,
         using_hwinfo: false,
@@ -689,6 +690,7 @@ fn build(opts: &SourceOpts, elevated: bool) -> Backends {
     if opts.sim_pump {
         list.push(Box::new(sim::Sim::new()));
     }
+    list.push(Box::new(crate::ext::Backend));
     Backends { list, using_hwinfo }
 }
 

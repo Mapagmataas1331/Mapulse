@@ -334,6 +334,7 @@ impl MapulseApp {
         }
         self.sampler.shutdown();
         crate::ups::shutdown();
+        crate::ext::shutdown();
         self.tray = None; // removes the tray icon
         // give the sampler a moment to stop the helper process cleanly
         std::thread::sleep(Duration::from_millis(60));
@@ -727,6 +728,11 @@ impl MapulseApp {
         }
         // update check: only while visible, at most once a day (src/update.rs)
         crate::update::tick(ctx, self.active);
+        // extensions: started / stopped to match Settings, paused while hidden
+        crate::ext::sync(ctx, self.active, &self.cfg.extensions);
+        for t in crate::ext::take_toasts() {
+            self.show_toast(t, false);
+        }
         if let Some(v) = crate::update::take_notice() {
             self.show_toast(format!("Mapulse {v} is available: Settings > About"), false);
         }
@@ -1164,6 +1170,8 @@ impl MapulseApp {
         if reset_minmax {
             store.reset_minmax();
         }
+        // extension tile buttons (they also stay clickable in click-through)
+        crate::ext::interact(ui, !self.edit);
         // tray tooltip with the key readings (only while visible: hidden
         // means no sampling at all)
         if store.tick != self.tray_tick

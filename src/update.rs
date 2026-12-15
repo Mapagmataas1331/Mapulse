@@ -841,7 +841,7 @@ fn have_cmd(name: &str) -> bool {
 // ------------------------------------------------------------------ HTTPS (WinHTTP)
 
 #[cfg(windows)]
-fn http_get(url: &str, max: usize, progress: &mut dyn FnMut(u64, u64)) -> Result<Vec<u8>, String> {
+pub(crate) fn http_get(url: &str, max: usize, progress: &mut dyn FnMut(u64, u64)) -> Result<Vec<u8>, String> {
     use windows::Win32::Networking::WinHttp::*;
     use windows::core::{HSTRING, PCWSTR, w};
 
@@ -956,7 +956,7 @@ fn http_get(url: &str, max: usize, progress: &mut dyn FnMut(u64, u64)) -> Result
 }
 
 #[cfg(not(windows))]
-fn http_get(url: &str, max: usize, progress: &mut dyn FnMut(u64, u64)) -> Result<Vec<u8>, String> {
+pub(crate) fn http_get(url: &str, max: usize, progress: &mut dyn FnMut(u64, u64)) -> Result<Vec<u8>, String> {
     use std::io::Read;
     use std::process::{Command, Stdio};
 

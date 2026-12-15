@@ -434,6 +434,8 @@ pub struct Config {
     pub saver: SaverCfg,
     /// Linux-only sensor extras
     pub linux: LinuxCfg,
+    /// installed extensions: on / off and their settings
+    pub extensions: std::collections::BTreeMap<String, crate::ext::ExtCfg>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -545,6 +547,7 @@ impl Default for Config {
             ups: crate::ups::UpsCfg::default(),
             saver: SaverCfg::default(),
             linux: LinuxCfg::default(),
+            extensions: Default::default(),
         }
     }
 }

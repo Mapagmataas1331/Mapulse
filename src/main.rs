@@ -5,6 +5,7 @@
 mod alerts;
 mod app;
 mod config;
+mod ext;
 mod fans;
 mod interact;
 mod layout;

@@ -1,6 +1,7 @@
 //! The Settings window (sidebar + pages), the look picker shown on first run,
 //! and the small styled widgets they use.
 
+mod extensions;
 mod ups;
 pub use ups::UpsUi;
 
@@ -33,12 +34,13 @@ pub enum Page {
     Ups,
     Alerts,
     Burnin,
+    Extensions,
     Behavior,
     About,
 }
 
 impl Page {
-    pub const ALL: [Page; 10] = [
+    pub const ALL: [Page; 11] = [
         Page::Presets,
         Page::Appearance,
         Page::Layout,
@@ -47,6 +49,7 @@ impl Page {
         Page::Ups,
         Page::Alerts,
         Page::Burnin,
+        Page::Extensions,
         Page::Behavior,
         Page::About,
     ];
@@ -60,6 +63,7 @@ impl Page {
             Page::Ups => "UPS",
             Page::Alerts => "Alerts",
             Page::Burnin => "Burn-in",
+            Page::Extensions => "Extensions",
             Page::Behavior => "Behavior",
             Page::About => "About",
         }
@@ -74,6 +78,7 @@ impl Page {
             Page::Ups => "Your UPS: readings, estimates, logging and the fan-swap comparison.",
             Page::Alerts => "Fade calm tiles, bring problems forward.",
             Page::Burnin => "Protect OLED screens from burn-in.",
+            Page::Extensions => "Add tiles for other apps, such as a VPN client.",
             Page::Behavior => "Updates, tray, startup and hotkey.",
             Page::About => "Version, the author, updates, config file and reset.",
         }
@@ -101,6 +106,7 @@ impl Page {
                 "alert highlight glow pulse calm unstable rise rpm pump disk memory ram threshold"
             }
             Page::Burnin => "oled burn pixel shift dim idle labels black screen saver",
+            Page::Extensions => "extension extensions add-on plugin install update vpn openvpn connect disconnect",
             Page::Behavior => {
                 "refresh update animation fps smooth tray close minimize start hidden windows autostart hotkey shortcut"
             }
@@ -556,7 +562,7 @@ fn look_preview(p: &Painter, r: Rect, l: &LookCfg) {
                     );
                 }
             }
-            TileKind::System => {
+            TileKind::System | TileKind::Extension => {
                 for j in 0..3 {
                     let y = tr.top() + tr.height() * (0.3 + j as f32 * 0.2);
                     pp.line_segment(
@@ -996,6 +1002,7 @@ impl MapulseApp {
                     Page::Ups => self.page_ups(ui),
                     Page::Alerts => self.page_alerts(ui),
                     Page::Burnin => self.page_burnin(ui),
+                    Page::Extensions => self.page_extensions(ui),
                     Page::Behavior => self.page_behavior(ui),
                     Page::About => self.page_about(ui),
                 }
