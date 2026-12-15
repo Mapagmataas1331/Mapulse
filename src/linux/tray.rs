@@ -290,7 +290,7 @@ fn menu_layout(ontop: bool, click: bool) -> Val {
             ),
             sep(ID_SEP1),
             check(ID_ONTOP, "Always on top", ontop),
-            check(ID_CLICK, "Click-through (lock)", click),
+            check(ID_CLICK, "Click-through", click),
             sep(ID_SEP2),
             std_item(ID_UPDATE, "Check for updates…"),
             std_item(ID_QUIT, "Quit Mapulse"),

@@ -356,6 +356,7 @@ impl Shell {
                 &mut actions,
             );
             crate::win::set_click_through(self.hwnd.0 as isize, app.mouse_passthrough());
+            crate::win::set_skip_taskbar(self.hwnd.0 as isize, !app.show_in_taskbar());
             if close_requested && !cancel {
                 app.quit();
             }
@@ -386,6 +387,7 @@ impl Shell {
             &mut actions,
         );
         crate::win::set_click_through(self.hwnd.0 as isize, app.mouse_passthrough());
+        crate::win::set_skip_taskbar(self.hwnd.0 as isize, !app.show_in_taskbar());
         if close_requested && !cancel {
             app.quit();
         }

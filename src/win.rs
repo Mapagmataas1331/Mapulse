@@ -1,7 +1,9 @@
 //! Thin Win32 helpers (window visibility, registry, elevation, single instance).
 
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HLOCAL, HWND, LocalFree,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HLOCAL, HWND, LPARAM, LRESULT,
+    LocalFree, WPARAM,
 };
 use windows::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
@@ -237,6 +239,12 @@ pub fn open_dir(path: &std::path::Path) {
     let _ = std::process::Command::new("explorer").arg(path).spawn();
 }
 
+pub fn open_url(url: &str) {
+    if url.starts_with("https://") {
+        let _ = std::process::Command::new("explorer").arg(url).spawn();
+    }
+}
+
 /// True when the taskbar uses the light theme (then we use the black logo).
 pub fn taskbar_is_light() -> bool {
     reg_u64(
@@ -417,18 +425,17 @@ pub fn set_frameless(h: isize, on: bool) {
     enable_blur_behind(h);
 }
 
-/// Click-through for a GDI/DWM window: `WS_EX_TRANSPARENT` only.
-///
-/// winit's `set_cursor_hittest(false)` also sets `WS_EX_LAYERED`. That
-/// switches the window off DWM blur-behind (how our 32-bit DIB keeps
-/// per-pixel alpha) and Explorer then posts `WM_CLOSE` when a click lands
-/// on the desktop through a pinned overlay — the process exits, and the
-/// next logon looks like autostart failed.
+/// Click-through without `WS_EX_LAYERED` (that flag kills DWM per-pixel
+/// alpha). `WS_EX_TRANSPARENT` only changes paint order; real hit-testing
+/// skip is `WM_NCHITTEST` → `HTTRANSPARENT` on a subclassed WndProc, so
+/// the overlay cannot start a drag.
 pub fn set_click_through(h: isize, on: bool) {
+    CLICK_THROUGH.store(on, Ordering::Relaxed);
     if h == 0 {
         return;
     }
     let h = hwnd(h);
+    install_overlay_proc(h);
     unsafe {
         let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
         let mut new = ex;
@@ -442,6 +449,39 @@ pub fn set_click_through(h: isize, on: bool) {
             return;
         }
         SetWindowLongPtrW(h, GWL_EXSTYLE, new as isize);
+        frame_changed(h);
+    }
+    enable_blur_behind(h);
+}
+
+/// Hide or show the monitor window on the taskbar and in Alt-Tab.
+/// `true` = tray only. Applies immediately (no restart).
+pub fn set_skip_taskbar(h: isize, skip: bool) {
+    if h == 0 {
+        return;
+    }
+    let h = hwnd(h);
+    unsafe {
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+        let mut new = ex;
+        if skip {
+            new |= WS_EX_TOOLWINDOW.0;
+            new &= !WS_EX_APPWINDOW.0;
+        } else {
+            new &= !WS_EX_TOOLWINDOW.0;
+            new |= WS_EX_APPWINDOW.0;
+        }
+        if new == ex {
+            return;
+        }
+        SetWindowLongPtrW(h, GWL_EXSTYLE, new as isize);
+        frame_changed(h);
+    }
+    taskbar_tab(h, !skip);
+}
+
+fn frame_changed(h: HWND) {
+    unsafe {
         let _ = SetWindowPos(
             h,
             None,
@@ -452,7 +492,53 @@ pub fn set_click_through(h: isize, on: bool) {
             SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
         );
     }
-    enable_blur_behind(h);
+}
+
+fn taskbar_tab(h: HWND, show: bool) {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+    use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
+    let Ok(list) =
+        (unsafe { CoCreateInstance::<_, ITaskbarList>(&TaskbarList, None, CLSCTX_INPROC_SERVER) })
+    else {
+        return;
+    };
+    let _ = unsafe { list.HrInit() };
+    if show {
+        let _ = unsafe { list.AddTab(h) };
+    } else {
+        let _ = unsafe { list.DeleteTab(h) };
+    }
+}
+
+static CLICK_THROUGH: AtomicBool = AtomicBool::new(false);
+static ORIG_PROC: AtomicIsize = AtomicIsize::new(0);
+
+fn install_overlay_proc(h: HWND) {
+    if ORIG_PROC.load(Ordering::Relaxed) != 0 {
+        return;
+    }
+    unsafe {
+        let prev = SetWindowLongPtrW(h, GWLP_WNDPROC, overlay_proc as *const () as isize);
+        ORIG_PROC.store(prev, Ordering::Relaxed);
+    }
+}
+
+unsafe extern "system" fn overlay_proc(
+    h: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if msg == WM_NCHITTEST && CLICK_THROUGH.load(Ordering::Relaxed) {
+        return LRESULT(HTTRANSPARENT as isize);
+    }
+    let orig = ORIG_PROC.load(Ordering::Relaxed);
+    if orig == 0 {
+        return unsafe { DefWindowProcW(h, msg, wparam, lparam) };
+    }
+    let f: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT =
+        unsafe { std::mem::transmute(orig) };
+    unsafe { CallWindowProcW(Some(f), h, msg, wparam, lparam) }
 }
 
 /// Empty blur region: DWM takes the DIB's alpha instead of glass. Same call

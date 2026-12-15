@@ -173,6 +173,8 @@ pub fn set_frameless(_: isize, _: bool) {}
 
 pub fn set_click_through(_: isize, _: bool) {}
 
+pub fn set_skip_taskbar(_: isize, _: bool) {}
+
 pub fn set_hotkey(_: isize, spec: &str) -> bool {
     spec.trim().is_empty()
 }
@@ -185,6 +187,12 @@ pub fn bring_to_front(_: isize) {}
 
 pub fn open_dir(path: &std::path::Path) {
     let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+}
+
+pub fn open_url(url: &str) {
+    if url.starts_with("https://") {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
 }
 
 fn autostart_path() -> std::path::PathBuf {

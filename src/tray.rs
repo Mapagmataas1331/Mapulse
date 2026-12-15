@@ -65,7 +65,7 @@ pub fn create(
     let settings = MenuItem::with_id("settings", "Settings…", true, None);
     let update = MenuItem::with_id("update", "Check for updates…", true, None);
     let ontop_i = CheckMenuItem::with_id("ontop", "Always on top", true, ontop, None);
-    let click_i = CheckMenuItem::with_id("click", "Click-through (lock)", true, click, None);
+    let click_i = CheckMenuItem::with_id("click", "Click-through", true, click, None);
     let quit = MenuItem::with_id("quit", "Quit Mapulse", true, None);
     let look = Submenu::new("Preset", true);
     for (i, l) in crate::looks::all().iter().enumerate() {

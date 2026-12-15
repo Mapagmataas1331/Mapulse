@@ -74,7 +74,7 @@ impl Page {
             Page::Alerts => "Fade calm tiles, bring problems forward.",
             Page::Burnin => "Protect OLED screens from burn-in.",
             Page::Behavior => "Updates, tray, startup and hotkey.",
-            Page::About => "Version, updates, config file and reset.",
+            Page::About => "Version, the author, updates, config file and reset.",
         }
     }
     /// words the sidebar search matches
@@ -291,6 +291,33 @@ fn slider<N: egui::emath::Numeric>(
 
 fn note(ui: &mut Ui, s: &str) {
     ui.label(RichText::new(s).small().color(DIM));
+}
+
+/// A clickable card used on About, matching the pair of tools on the sites.
+fn site_card(ui: &mut Ui, kicker: &str, title: &str, body: &str) -> bool {
+    let resp = egui::Frame::new()
+        .fill(Color32::from_white_alpha(8))
+        .stroke(Stroke::new(1.0, ACCENT.gamma_multiply(0.35)))
+        .corner_radius(10)
+        .inner_margin(10)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_min_height(92.0);
+            ui.label(
+                RichText::new(kicker.to_uppercase())
+                    .small()
+                    .strong()
+                    .color(ACCENT),
+            );
+            ui.label(RichText::new(title).size(16.0).color(TEXT));
+            ui.label(RichText::new(body).small().color(DIM));
+        })
+        .response
+        .interact(Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    resp.clicked()
 }
 
 /// A titled card grouping related settings.
@@ -1018,14 +1045,19 @@ impl MapulseApp {
                 ui,
                 &mut a.click_through,
                 "Click-through",
-                "Mouse clicks go to the windows below. Turn off from the tray menu.",
+                "Clicks and drags pass through to whatever is underneath. Turn it off from the tray menu. Edit mode pauses it.",
             );
             #[cfg(windows)]
             toggle(
                 ui,
                 &mut a.show_in_taskbar,
                 "Show in taskbar",
-                "Applies after a restart.",
+                "Off = tray icon only, no taskbar or Alt-Tab entry. Applies immediately.",
+            );
+            #[cfg(not(windows))]
+            note(
+                ui,
+                "The window stays in the desktop's task list. Click-through is the pointer passing through, same as on Windows.",
             );
         });
         group(ui, "Tiles", |ui| {
@@ -1825,7 +1857,11 @@ impl MapulseApp {
                 } else {
                     "Start with the session"
                 },
-                "Honours Start hidden. Toggling this on again re-enables it if Windows stopped launching Mapulse.",
+                if cfg!(windows) {
+                    "Honours Start hidden. Turning this on again re-enables it if Windows stopped launching Mapulse."
+                } else {
+                    "Honours Start hidden. Adds Mapulse to this session's autostart."
+                },
             ) {
                 crate::win::set_autostart(auto);
                 self.autostart = crate::win::autostart_enabled();
@@ -1838,7 +1874,7 @@ impl MapulseApp {
             group(ui, "Screensaver", |ui| {
                 note(
                     ui,
-                    "Idle stats screen: mapulse --install-screensaver. Hidden, it reads no sensors.",
+                    "Install the idle stats screen with mapulse --install-screensaver. While Mapulse is hidden it reads no sensors.",
                 );
             });
         }
@@ -1891,7 +1927,7 @@ impl MapulseApp {
                 if cfg!(windows) {
                     "Works from anywhere, e.g. Ctrl+Alt+M or Win+Shift+F9. Empty = off."
                 } else {
-                    "Global hotkeys are not on Linux yet. Empty = off."
+                    "The combo is saved and used on Windows. Empty = off."
                 },
             );
             #[cfg(windows)]
@@ -1908,6 +1944,30 @@ impl MapulseApp {
     fn page_about(&mut self, ui: &mut Ui) {
         group(ui, "Mapulse", |ui| {
             ui.label(RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION"))).color(TEXT));
+            note(
+                ui,
+                "Made by Timofey (Mapagmataas). Mapulse and PocketCam are the two desktop tools.",
+            );
+            ui.add_space(6.0);
+            ui.columns(2, |cols| {
+                if site_card(
+                    &mut cols[0],
+                    "You are here",
+                    "Mapulse",
+                    "Temps, fans, load and UPS, in tiles. Windows and Linux.",
+                ) {
+                    crate::win::open_url("https://pulse.ma.cyou/");
+                }
+                if site_card(
+                    &mut cols[1],
+                    "Also by Timofey",
+                    "PocketCam",
+                    "A phone used as a Windows webcam. Scan a QR. Nothing to install on the phone.",
+                ) {
+                    crate::win::open_url("https://pocketcam.ma.cyou/");
+                }
+            });
+            ui.add_space(6.0);
             note(ui, &format!("Config: {}", crate::config::path().display()));
             ui.horizontal(|ui| {
                 if ui
@@ -1928,7 +1988,11 @@ impl MapulseApp {
             let keys: [(&str, &str); 11] = [
                 (
                     "Ctrl+Alt+M",
-                    "Show / hide Mapulse (anywhere; set in Behavior)",
+                    if cfg!(windows) {
+                        "Show / hide Mapulse from anywhere (set in Behavior)"
+                    } else {
+                        "Show / hide combo, kept for Windows (set in Behavior)"
+                    },
                 ),
                 ("Ctrl+E", "Edit layout on / off"),
                 ("Ctrl+,", "Open Settings"),

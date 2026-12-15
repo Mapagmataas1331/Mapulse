@@ -59,7 +59,9 @@ fn main() {
     }
     update::startup();
     let tray_only = std::env::args().any(|a| a == "--tray" || a == "--hidden");
-    if !win::single_instance() {
+    // MAPULSE_CONFIG points at a throwaway file (screenshots, tests) and may
+    // run beside the real instance.
+    if std::env::var_os("MAPULSE_CONFIG").is_none() && !win::single_instance() {
         return;
     }
     scr::keep_fresh();

@@ -56,6 +56,7 @@ struct Applied {
     borderless: bool,
     level: Level,
     click_through: bool,
+    show_in_taskbar: bool,
     scale: f32,
 }
 
@@ -179,6 +180,7 @@ impl MapulseApp {
         ctx.set_zoom_factor(cfg.appearance.ui_scale);
         win::set_frameless(hwnd, cfg.appearance.borderless);
         win::set_click_through(hwnd, cfg.appearance.click_through);
+        win::set_skip_taskbar(hwnd, !cfg.appearance.show_in_taskbar);
         if win::autostart_enabled() {
             // keep the Run key pointing at this exe (updates move it) and
             // clear Explorer's "disabled after a failed start" flag
@@ -188,6 +190,7 @@ impl MapulseApp {
             borderless: cfg.appearance.borderless,
             level: cfg.appearance.level,
             click_through: cfg.appearance.click_through,
+            show_in_taskbar: cfg.appearance.show_in_taskbar,
             scale: cfg.appearance.ui_scale,
         };
         Self {
@@ -373,6 +376,7 @@ impl MapulseApp {
             borderless: a.borderless,
             level: a.level,
             click_through: a.click_through && !editing,
+            show_in_taskbar: a.show_in_taskbar,
             scale: a.ui_scale,
         };
         if want == self.applied {
@@ -391,7 +395,7 @@ impl MapulseApp {
             }
         }
         if want.click_through != self.applied.click_through {
-            // Windows: WS_EX_TRANSPARENT only (see win::set_click_through).
+            // Windows: HTTRANSPARENT subclass (see win::set_click_through).
             // winit's MousePassthrough also sets WS_EX_LAYERED and that
             // kills DWM per-pixel alpha, then Explorer closes the window.
             #[cfg(windows)]
@@ -402,12 +406,19 @@ impl MapulseApp {
                 t.set_click_checked(a.click_through);
             }
         }
+        if want.show_in_taskbar != self.applied.show_in_taskbar {
+            win::set_skip_taskbar(self.hwnd, !want.show_in_taskbar);
+        }
         self.applied = want;
     }
 
     /// Live click-through (off while the layout editor is open).
     pub fn mouse_passthrough(&self) -> bool {
         self.applied.click_through
+    }
+
+    pub fn show_in_taskbar(&self) -> bool {
+        self.applied.show_in_taskbar
     }
 
     /// The window's renderer is new, so the logo texture has to be uploaded again.
@@ -579,7 +590,8 @@ impl MapulseApp {
         ui.checkbox(&mut a.borderless, "Borderless")
             .on_hover_text("Hide the title bar and frame");
         if ui
-            .checkbox(&mut a.click_through, "Click-through (undo from tray)")
+            .checkbox(&mut a.click_through, "Click-through")
+            .on_hover_text("Clicks and drags pass through. Turn off from the tray menu.")
             .changed()
         {
             ui.close();
@@ -777,6 +789,7 @@ impl MapulseApp {
             self.frame_fix -= 1;
             win::set_frameless(self.hwnd, self.cfg.appearance.borderless);
             win::set_click_through(self.hwnd, self.applied.click_through);
+            win::set_skip_taskbar(self.hwnd, !self.applied.show_in_taskbar);
             ctx.request_repaint();
         }
         let full = ui.max_rect();
@@ -803,6 +816,7 @@ impl MapulseApp {
         let mut edge_hit = false;
         if self.cfg.appearance.borderless
             && !self.edit
+            && !self.applied.click_through
             && let Some(pos) = ctx.input(|i| i.pointer.hover_pos())
         {
             let m = 6.0;
@@ -842,7 +856,7 @@ impl MapulseApp {
 
         // ---- background: drag window, context menu ---------------------------
         let bg = ui.interact(full, Id::unique("bg"), Sense::click_and_drag());
-        if bg.drag_started() && !edge_hit {
+        if bg.drag_started() && !edge_hit && !self.applied.click_through {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
         if bg.clicked() {
@@ -1083,7 +1097,7 @@ impl MapulseApp {
                     });
                 }
             } else {
-                if resp.drag_started() && !edge_hit {
+                if resp.drag_started() && !edge_hit && !self.applied.click_through {
                     ctx.send_viewport_cmd(ViewportCommand::StartDrag);
                 }
                 if resp.double_clicked() {
