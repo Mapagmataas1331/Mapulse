@@ -332,10 +332,12 @@ impl Shell {
         let t0 = Instant::now();
         let full = if visible {
             IN_PASS.with(|c| c.set(true));
+            crate::interact::begin_frame();
             let full = self.ctx.run_ui(raw, |ui| {
                 app.logic(ui.ctx());
                 app.ui(ui);
             });
+            crate::interact::end_frame();
             IN_PASS.with(|c| c.set(false));
             full
         } else {

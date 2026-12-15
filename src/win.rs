@@ -2,8 +2,8 @@
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HLOCAL, HWND, LPARAM, LRESULT,
-    LocalFree, WPARAM,
+    COLORREF, CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HLOCAL, HWND, LPARAM,
+    LRESULT, LocalFree, POINT, RECT, WPARAM,
 };
 use windows::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
@@ -425,33 +425,151 @@ pub fn set_frameless(h: isize, on: bool) {
     enable_blur_behind(h);
 }
 
-/// Click-through without `WS_EX_LAYERED` (that flag kills DWM per-pixel
-/// alpha). `WS_EX_TRANSPARENT` only changes paint order; real hit-testing
-/// skip is `WM_NCHITTEST` → `HTTRANSPARENT` on a subclassed WndProc, so
-/// the overlay cannot start a drag.
+/// Click-through. Windows skips a window during hit-testing for *other*
+/// processes only when it has both `WS_EX_LAYERED` and `WS_EX_TRANSPARENT`.
+/// `WM_NCHITTEST` → `HTTRANSPARENT` alone only forwards to windows of the
+/// same thread, and `WS_EX_TRANSPARENT` alone only changes paint order, so
+/// before this clicks stopped at the overlay instead of reaching the
+/// desktop or the apps below. `SetLayeredWindowAttributes(255, LWA_ALPHA)`
+/// keeps the normal redirection surface, so DWM still uses the DIB's
+/// per-pixel alpha (blur-behind is set again after the style change).
+///
+/// While click-through is on, a low-rate timer (see `pass_tick`) makes the
+/// window hit-testable again only while the cursor is over an interactive
+/// region (see `crate::interact`) or Ctrl+Alt is held over the window.
 pub fn set_click_through(h: isize, on: bool) {
-    CLICK_THROUGH.store(on, Ordering::Relaxed);
+    let was = CLICK_THROUGH.swap(on, Ordering::Relaxed);
     if h == 0 {
         return;
     }
     let h = hwnd(h);
     install_overlay_proc(h);
+    if !on {
+        INTERACTIVE.store(false, Ordering::Relaxed);
+        HOLD_ALL.store(false, Ordering::Relaxed);
+    }
     unsafe {
         let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
         let mut new = ex;
         if on {
-            new |= WS_EX_TRANSPARENT.0;
+            new |= WS_EX_LAYERED.0;
+            if INTERACTIVE.load(Ordering::Relaxed) {
+                new &= !WS_EX_TRANSPARENT.0;
+            } else {
+                new |= WS_EX_TRANSPARENT.0;
+            }
         } else {
-            new &= !WS_EX_TRANSPARENT.0;
+            new &= !(WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0);
         }
-        new &= !WS_EX_LAYERED.0;
+        if on && IsWindowVisible(h).as_bool() && !TIMER_ON.load(Ordering::Relaxed) {
+            arm_timer(h, PASS_SLOW_MS);
+        }
+        if !on && was {
+            let _ = KillTimer(Some(h), PASS_TIMER);
+            TIMER_ON.store(false, Ordering::Relaxed);
+        }
         if new == ex {
             return;
         }
         SetWindowLongPtrW(h, GWL_EXSTYLE, new as isize);
+        if new & WS_EX_LAYERED.0 != 0 && ex & WS_EX_LAYERED.0 == 0 {
+            let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
+        }
         frame_changed(h);
     }
     enable_blur_behind(h);
+}
+
+/// Interactive regions in client pixels (physical), set once per frame by
+/// `crate::interact::end_frame`. Read on the UI thread only (hit-test and
+/// timer), so the mutex is never contended.
+static REGIONS: std::sync::Mutex<Vec<[i32; 4]>> = std::sync::Mutex::new(Vec::new());
+/// Cursor over a region (or Ctrl+Alt held): `WS_EX_TRANSPARENT` is off.
+static INTERACTIVE: AtomicBool = AtomicBool::new(false);
+/// Ctrl+Alt held over the window: the whole window takes input.
+static HOLD_ALL: AtomicBool = AtomicBool::new(false);
+static TIMER_ON: AtomicBool = AtomicBool::new(false);
+static TIMER_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+const PASS_TIMER: usize = 0x4D51;
+/// Cursor inside the window: 15 Hz; elsewhere 5 Hz. A tick is a
+/// GetCursorPos and a GetWindowRect; no frame is drawn.
+const PASS_FAST_MS: u32 = 66;
+const PASS_SLOW_MS: u32 = 200;
+
+pub fn set_interactive_regions(rects: &[[i32; 4]]) {
+    let mut r = REGIONS.lock().unwrap();
+    if r.as_slice() != rects {
+        r.clear();
+        r.extend_from_slice(rects);
+    }
+}
+
+fn arm_timer(h: HWND, ms: u32) {
+    unsafe { SetTimer(Some(h), PASS_TIMER, ms, None) };
+    TIMER_ON.store(true, Ordering::Relaxed);
+    TIMER_MS.store(ms, Ordering::Relaxed);
+}
+
+fn in_region(h: HWND, screen: POINT) -> bool {
+    let mut p = screen;
+    if !unsafe { windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut p) }.as_bool() {
+        return false;
+    }
+    REGIONS
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|r| p.x >= r[0] && p.y >= r[1] && p.x < r[2] && p.y < r[3])
+}
+
+fn hold_keys() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_MENU};
+    unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 && GetAsyncKeyState(VK_MENU.0 as i32) < 0 }
+}
+
+/// Toggle only `WS_EX_TRANSPARENT` (no frame change, no repaint).
+fn set_interactive(h: HWND, on: bool) {
+    if INTERACTIVE.swap(on, Ordering::Relaxed) == on {
+        return;
+    }
+    unsafe {
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+        let new = if on {
+            ex & !WS_EX_TRANSPARENT.0
+        } else {
+            ex | WS_EX_TRANSPARENT.0
+        };
+        if new != ex {
+            SetWindowLongPtrW(h, GWL_EXSTYLE, new as isize);
+        }
+    }
+}
+
+/// Timer tick while click-through is on: cursor position and window rect,
+/// plus the key state and regions only when the cursor is over the window.
+fn pass_tick(h: HWND) {
+    unsafe {
+        if !CLICK_THROUGH.load(Ordering::Relaxed) || !IsWindowVisible(h).as_bool() {
+            let _ = KillTimer(Some(h), PASS_TIMER);
+            TIMER_ON.store(false, Ordering::Relaxed);
+            HOLD_ALL.store(false, Ordering::Relaxed);
+            set_interactive(h, false);
+            return;
+        }
+        let mut p = POINT::default();
+        let mut r = RECT::default();
+        if GetCursorPos(&mut p).is_err() || GetWindowRect(h, &mut r).is_err() {
+            return;
+        }
+        let inside = p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
+        let hold = inside && hold_keys();
+        HOLD_ALL.store(hold, Ordering::Relaxed);
+        set_interactive(h, hold || (inside && in_region(h, p)));
+        let ms = if inside { PASS_FAST_MS } else { PASS_SLOW_MS };
+        if TIMER_MS.load(Ordering::Relaxed) != ms {
+            arm_timer(h, ms);
+        }
+    }
 }
 
 /// Hide or show the monitor window on the taskbar and in Alt-Tab.
@@ -529,8 +647,24 @@ unsafe extern "system" fn overlay_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    if msg == WM_NCHITTEST && CLICK_THROUGH.load(Ordering::Relaxed) {
-        return LRESULT(HTTRANSPARENT as isize);
+    if msg == WM_TIMER && wparam.0 == PASS_TIMER {
+        pass_tick(h);
+        return LRESULT(0);
+    }
+    if msg == WM_NCHITTEST
+        && CLICK_THROUGH.load(Ordering::Relaxed)
+        && !HOLD_ALL.load(Ordering::Relaxed)
+    {
+        let p = POINT {
+            x: (lparam.0 & 0xFFFF) as i16 as i32,
+            y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+        };
+        if !in_region(h, p) {
+            // left the region between timer ticks: pass through right away
+            set_interactive(h, false);
+            return LRESULT(HTTRANSPARENT as isize);
+        }
+        return LRESULT(HTCLIENT as isize);
     }
     let orig = ORIG_PROC.load(Ordering::Relaxed);
     if orig == 0 {
@@ -628,7 +762,6 @@ pub fn is_hotkey_msg(msg: *const core::ffi::c_void) -> Option<isize> {
 /// Whether a saved window position (logical px, top-left) is still on some
 /// monitor, e.g. after a second screen was unplugged.
 pub fn position_visible(x: f32, y: f32) -> bool {
-    use windows::Win32::Foundation::POINT;
     use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint};
     let k = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() } as f32 / 96.0;
     // a grab point inside the window's top area must be on screen

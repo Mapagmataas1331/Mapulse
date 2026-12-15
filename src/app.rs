@@ -395,9 +395,8 @@ impl MapulseApp {
             }
         }
         if want.click_through != self.applied.click_through {
-            // Windows: HTTRANSPARENT subclass (see win::set_click_through).
-            // winit's MousePassthrough also sets WS_EX_LAYERED and that
-            // kills DWM per-pixel alpha, then Explorer closes the window.
+            // Windows: layered + transparent with interactive regions (see
+            // win::set_click_through); winit's MousePassthrough has no regions.
             #[cfg(windows)]
             win::set_click_through(self.hwnd, want.click_through);
             #[cfg(not(windows))]
@@ -591,7 +590,9 @@ impl MapulseApp {
             .on_hover_text("Hide the title bar and frame");
         if ui
             .checkbox(&mut a.click_through, "Click-through")
-            .on_hover_text("Clicks and drags pass through. Turn off from the tray menu.")
+            .on_hover_text(
+                "Clicks, scrolls and drags pass through. Hold Ctrl+Alt over the window to use it. Turn off from the tray menu.",
+            )
             .changed()
         {
             ui.close();

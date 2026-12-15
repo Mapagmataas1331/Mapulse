@@ -6,6 +6,7 @@ mod alerts;
 mod app;
 mod config;
 mod fans;
+mod interact;
 mod layout;
 #[cfg(target_os = "linux")]
 mod linux;

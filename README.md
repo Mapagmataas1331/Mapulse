@@ -84,7 +84,7 @@ Windows counters + NVIDIA NVML + driver sensors (or HWiNFO)  →  one small samp
 - **Every sensor your PC has.** CPU, GPU, motherboard, drive and memory temperatures, every fan and pump, clocks, voltages, power, load, network and disks.
 - **Works on any modern PC.** No HWiNFO needed. One UAC prompt sets up driver sensors once; after that, no prompts.
 - **Fans you can read at a glance.** Icons spin at rpm / 30 (600 rpm = one turn every 3 s). Water pumps are detected and get an impeller icon.
-- **Your layout.** Move, resize, add and remove tiles; everything scales with the window. Transparent background, borderless, always on top, pinned to the desktop or click-through.
+- **Your layout.** Move, resize, add and remove tiles; everything scales with the window. Transparent background, borderless, always on top, pinned to the desktop, or click-through so clicks reach the desktop and apps below (hold Ctrl+Alt over it to use it). On Windows the taskbar button can be turned off so it lives only in the tray.
 - **Status colours that mean something.** Cold, good, warm, hot and critical, with your own thresholds. Optional alert mode fades calm tiles and brings problems forward.
 - **OLED-safe.** Pixel shift, idle dimming, fading labels and pure black.
 - **UPS monitoring.** Megatec/Voltronic USB units without a driver, anything else through NUT.

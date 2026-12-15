@@ -1045,14 +1045,14 @@ impl MapulseApp {
                 ui,
                 &mut a.click_through,
                 "Click-through",
-                "Clicks and drags pass through to whatever is underneath. Turn it off from the tray menu. Edit mode pauses it.",
+                "Clicks, scrolls and drags reach the desktop and apps underneath. Hold Ctrl+Alt over the window to use it for a moment. Turn it off from the tray menu. Edit mode pauses it.",
             );
             #[cfg(windows)]
             toggle(
                 ui,
                 &mut a.show_in_taskbar,
                 "Show in taskbar",
-                "Off = tray icon only, no taskbar or Alt-Tab entry. Applies immediately.",
+                "Off = tray icon only (in the hidden icons area), no taskbar button or Alt-Tab entry. Applies immediately.",
             );
             #[cfg(not(windows))]
             note(
