@@ -896,10 +896,52 @@ impl MapulseApp {
                             ui.set_width(nav.width() - 20.0);
                             ui.set_min_height(nav.height() - 20.0);
                             ui.horizontal(|ui| {
+                                // The row centers widget boxes, and the title's
+                                // letters sit low in that box, so the logo landed
+                                // above the word. Put the logo on the same line
+                                // as the capital height.
+                                let font_size = 17.0;
+                                let icon = 22.0;
+                                let gap = ui.spacing().item_spacing.x;
+                                let galley = ui.painter().layout_no_wrap(
+                                    "Mapulse".to_owned(),
+                                    egui::FontId::proportional(font_size),
+                                    TEXT,
+                                );
+                                let cap = galley
+                                    .rows
+                                    .first()
+                                    .and_then(|row| {
+                                        row.glyphs.first().map(|gl| row.pos.y + gl.pos.y)
+                                    })
+                                    .map(|baseline| baseline - font_size * 0.36)
+                                    .unwrap_or(galley.size().y * 0.5);
+                                let above = (icon * 0.5 - cap).max(0.0);
+                                let below = (icon * 0.5 - (galley.size().y - cap)).max(0.0);
+                                let (rect, _) = ui.allocate_exact_size(
+                                    vec2(
+                                        icon + gap + galley.size().x,
+                                        above + galley.size().y + below,
+                                    ),
+                                    Sense::hover(),
+                                );
+                                let text_top = rect.top() + above;
                                 if let Some(t) = &self.logo_tex {
-                                    ui.add(egui::Image::new((t.id(), vec2(22.0, 22.0))));
+                                    ui.painter().image(
+                                        t.id(),
+                                        Rect::from_center_size(
+                                            pos2(rect.left() + icon * 0.5, text_top + cap),
+                                            vec2(icon, icon),
+                                        ),
+                                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                                        Color32::WHITE,
+                                    );
                                 }
-                                ui.label(RichText::new("Mapulse").size(17.0).color(TEXT));
+                                ui.painter().galley(
+                                    pos2(rect.left() + icon + gap, text_top),
+                                    galley,
+                                    TEXT,
+                                );
                             });
                             ui.add_space(10.0);
                             let search = ui.add(
