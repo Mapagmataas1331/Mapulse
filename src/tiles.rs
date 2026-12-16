@@ -362,12 +362,15 @@ fn big_ring(p: &Painter, r: Rect, b: &Big) {
     let fs = rad * 0.62;
     let g = p.layout_no_wrap(b.number.clone(), num_font(fs), TEXT);
     let ug = p.layout_no_wrap(b.unit.clone(), num_font(fs * 0.42), DIM);
-    let w = g.size().x + ug.size().x + 2.0;
-    let x = r.center().x - w * 0.5;
+    let (nl, nr) = widgets::ink_overhang(&g);
+    let (ul, ur) = widgets::ink_overhang(&ug);
+    let gap = 3.0 + nr + ul;
+    let vis = nl + g.size().x + gap + ug.size().x + ur;
+    let x = r.center().x - vis * 0.5 + nl;
     let y = r.center().y - g.size().y * 0.55;
     p.galley(pos2(x, y), g.clone(), TEXT);
     p.galley(
-        pos2(x + g.size().x + 2.0, y + g.size().y - ug.size().y * 1.15),
+        pos2(x + g.size().x + gap, y + g.size().y - ug.size().y * 1.15),
         ug,
         DIM,
     );
@@ -419,15 +422,23 @@ fn rows_need(p: &Painter, rows: &[Row], fs: f32, short: bool) -> f32 {
         let w = p.layout_no_wrap(l.to_owned(), ui_font(fs), DIM).size().x
             + if row.fan.is_some() { icon_w } else { 0.0 };
         lab = lab.max(w);
-        // measure with every digit as '8' so the size doesn't wobble as the
-        // value changes (and doesn't mint new glyph sizes each frame)
-        val = val.max(
-            p.layout_no_wrap(widest_digits(&row.value), num_font(fs * 1.08), DIM)
-                .size()
-                .x,
-        );
+        val = val.max(reading_width(p, &row.value, fs * 1.08));
     }
     (lab + 12.0 + val).ceil()
+}
+
+/// Width of a value with its digits widened to '8', including the gap that
+/// keeps the unit off the number.
+fn reading_width(p: &Painter, value: &str, fs: f32) -> f32 {
+    let widened = widest_digits(value);
+    let (n, u) = widgets::split_reading(&widened);
+    let font = num_font(fs);
+    let nw = p.layout_no_wrap(n.to_owned(), font.clone(), DIM).size().x;
+    if u.is_empty() {
+        nw
+    } else {
+        nw + widgets::reading_gap(font.size) + p.layout_no_wrap(u.to_owned(), font, DIM).size().x
+    }
 }
 
 /// `s` with every ASCII digit replaced by '8' (the widest digit) - for
@@ -473,9 +484,19 @@ fn paint_rows(p: &Painter, r: Rect, rows: &[Row], c: &mut Ctx) {
         } else {
             row.label.as_str()
         };
-        let g = p.layout_no_wrap(row.value.clone(), num_font(fs * 1.08), row.color);
-        let vr = widgets::place(Align2::RIGHT_CENTER, pos2(r.right(), y), &g, fs * 1.08);
-        p.galley(vr.min, g, row.color);
+        let (num, unit) = widgets::split_reading(&row.value);
+        widgets::paint_reading(
+            p,
+            pos2(r.right(), y),
+            Align2::RIGHT_CENTER,
+            num,
+            unit,
+            num_font(fs * 1.08),
+            num_font(fs * 1.08),
+            row.color,
+            row.color,
+            r.width(),
+        );
         let lg = p.layout_no_wrap(label.to_owned(), ui_font(fs), DIM);
         let lab_w = lg.size().x;
         if c.labels > 0.01 {
@@ -736,7 +757,7 @@ fn dual(
             } else {
                 widest_digits(&st.value)
             };
-            p.layout_no_wrap(t, num_font(fs), TEXT).size().x
+            reading_width(p, &t, fs)
         })
         .fold(0.0, f32::max);
     let fs = if widest > col_w - 10.0 {
@@ -753,12 +774,16 @@ fn dual(
             ui_font(lf),
             st.color,
         );
-        widgets::text_fit(
+        let (num, unit) = widgets::split_reading(&st.value);
+        widgets::paint_reading(
             p,
             pos2(x, body.top() + lf * 1.2 + gap),
             Align2::LEFT_TOP,
-            &st.value,
+            num,
+            unit,
             num_font(fs),
+            num_font(fs),
+            TEXT,
             TEXT,
             col_w - 10.0,
         );
@@ -1111,9 +1136,10 @@ fn fan_cells_side(
         let name = fans::name(c.cfg, c.store, f);
         let gap = 8.0 * k;
         let max_text = (cw - 2.0 * r - gap - 8.0).max(20.0);
-        let vg = p.layout_no_wrap(value, num_f.clone(), TEXT);
+        let (num, unit) = widgets::split_reading(&value);
+        let color = if alarm { CRIT } else { TEXT };
         let nw = p.layout_no_wrap(name.clone(), name_f.clone(), DIM).size().x;
-        let text_w = vg.size().x.max(nw).min(max_text);
+        let text_w = reading_width(p, &value, num_f.size).max(nw).min(max_text);
         let x0 = cell.center().x - (2.0 * r + gap + text_w) * 0.5;
         let cy = cell.center().y;
         let ang = c.anim.fan_angle(&f.id, rpm);
@@ -1126,8 +1152,18 @@ fn fan_cells_side(
             col,
         );
         let tx = x0 + 2.0 * r + gap;
-        let vr = Align2::LEFT_BOTTOM.anchor_size(pos2(tx, cy + 2.0), vg.size());
-        p.galley(vr.min, vg, if alarm { CRIT } else { TEXT });
+        widgets::paint_reading(
+            p,
+            pos2(tx, cy + 2.0),
+            Align2::LEFT_BOTTOM,
+            num,
+            unit,
+            num_f.clone(),
+            num_f.clone(),
+            color,
+            color,
+            max_text,
+        );
         widgets::text_fit(
             p,
             pos2(tx, cy + 2.0),
@@ -1217,13 +1253,19 @@ fn fan_rows(
             ang,
             col,
         );
-        let vr = widgets::text(
+        let (num, unit) = widgets::split_reading(&value);
+        let color = if is_pump && f.value < 1.0 { CRIT } else { TEXT };
+        let vr = widgets::paint_reading(
             p,
             pos2(x1, y),
             Align2::RIGHT_CENTER,
-            value,
+            num,
+            unit,
             num_font(fs * 1.05),
-            if is_pump && f.value < 1.0 { CRIT } else { TEXT },
+            num_font(fs * 1.05),
+            color,
+            color,
+            x1 - x0,
         );
         let lx = x0 + icon_r * 2.0 + 7.0;
         let name = fans::name(c.cfg, c.store, f);
@@ -1257,6 +1299,7 @@ fn list_rows(p: &Painter, body: Rect, items: &[&Sensor], t: &Tile, c: &mut Ctx, 
     let sc = c.anim.scroll.entry(t.id).or_insert(0.0);
     *sc = sc.clamp(0.0, max_scroll as f32);
     let skip = *sc as usize;
+    let value_font = num_font(14.0 * c.k);
     let p = p.with_clip_rect(body);
     for (i, s) in items.iter().skip(skip).take(capacity).enumerate() {
         let col = i / per_col;
@@ -1265,13 +1308,19 @@ fn list_rows(p: &Painter, body: Rect, items: &[&Sensor], t: &Tile, c: &mut Ctx, 
         let x1 = x0 + col_w - if col + 1 < ncols { 14.0 } else { 0.0 };
         let y = body.top() + row as f32 * rh + rh * 0.5;
         let color = sensor_color(c.cfg, s);
-        let vr = widgets::text(
+        let full = fmt_value(c.cfg, s);
+        let (num, unit) = widgets::split_reading(&full);
+        let vr = widgets::paint_reading(
             &p,
             pos2(x1, y),
             Align2::RIGHT_CENTER,
-            fmt_value(c.cfg, s),
-            num_font(14.0 * c.k),
+            num,
+            unit,
+            value_font.clone(),
+            value_font.clone(),
             color,
+            color,
+            x1 - x0,
         );
         let label_w = if bars {
             (x1 - x0) * 0.5
@@ -1449,6 +1498,7 @@ fn sensor(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
                 })
             .clamp(14.0, 64.0);
             let g = p.layout_no_wrap(num, num_font(fs), color);
+            let (_, nr) = widgets::ink_overhang(&g);
             let w = g.size().x;
             if s.kind == Kind::Fan || s.kind == Kind::Control {
                 // icon about the height of the digits, centred on them
@@ -1471,11 +1521,14 @@ fn sensor(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
                 x += r * 2.0 + 10.0;
             }
             p.galley(pos2(x, body.top()), g, color);
+            let unit_font = num_font(fs * 0.4);
+            let ug = p.layout_no_wrap(unit.clone(), unit_font.clone(), DIM);
+            let (ul, _) = widgets::ink_overhang(&ug);
             p.text(
-                pos2(x + w + 3.0, body.top() + fs * 0.9),
+                pos2(x + w + 3.0 + nr + ul, body.top() + fs * 0.9),
                 Align2::LEFT_BOTTOM,
                 unit,
-                num_font(fs * 0.4),
+                unit_font,
                 DIM,
             );
             if style == SensorStyle::Graph {

@@ -986,6 +986,7 @@ pub fn paint(
     if !v.rows.is_empty() && bottom - rows_h >= y {
         let top = bottom - rows_h;
         let cw = w / 2.0;
+        let value_font = num_font(13.0 * k);
         for (i, (label, value, hint)) in v.rows.iter().enumerate() {
             let cx = x + (i % 2) as f32 * cw;
             let cy = top + (i / 2) as f32 * rh + rh * 0.5;
@@ -1002,14 +1003,19 @@ pub fn paint(
                 ui_font(11.5 * k),
                 lc,
             );
-            crate::widgets::text_fit(
+            let (num, unit) = crate::widgets::split_reading(value);
+            let left = lr.right() + 6.0;
+            crate::widgets::paint_reading(
                 p,
-                pos2(lr.right() + 6.0, cy),
+                pos2(left, cy),
                 Align2::LEFT_CENTER,
-                value,
-                num_font(13.0 * k),
+                num,
+                unit,
+                value_font.clone(),
+                value_font.clone(),
                 TEXT,
-                cw - lr.width() - 10.0,
+                TEXT,
+                (cx + cw - 4.0 - left).max(8.0),
             );
         }
         bottom = top - 6.0;

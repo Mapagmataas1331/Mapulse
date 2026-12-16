@@ -325,3 +325,148 @@ pub fn text_fit(
     }
     Rect::NOTHING
 }
+
+/// Gap between a number and its unit, before glyph-ink overhang.
+pub fn reading_gap(number_size: f32) -> f32 {
+    (number_size * 0.28).clamp(4.0, 10.0)
+}
+
+/// How far a galley's ink sticks out past its advance box: (left, right).
+pub fn ink_overhang(g: &egui::Galley) -> (f32, f32) {
+    let mut left = 0.0f32;
+    let mut right = 0.0f32;
+    let w = g.size().x;
+    for row in &g.rows {
+        for gl in &row.glyphs {
+            if gl.uv_rect.is_nothing() {
+                continue;
+            }
+            let l = gl.pos.x + gl.uv_rect.offset.x;
+            let rgt = l + gl.uv_rect.size.x;
+            left = left.max(-l);
+            right = right.max(rgt - w);
+        }
+    }
+    (left.max(0.0), right.max(0.0))
+}
+
+/// "1.9 KB/s" -> ("1.9", "KB/s"), "45°C" -> ("45", "°C").
+/// A phrase such as "~0 sec ago" stays one piece.
+pub fn split_reading(text: &str) -> (&str, &str) {
+    if let Some((n, u)) = text.rsplit_once(' ')
+        && reading_parts(n, u)
+    {
+        return (n, u);
+    }
+    let mut end = 0;
+    for (idx, c) in text.char_indices() {
+        if c.is_ascii_digit() || matches!(c, '.' | '-' | '+') {
+            end = idx + c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if end > 0 && end < text.len() && reading_parts(&text[..end], &text[end..]) {
+        return (&text[..end], &text[end..]);
+    }
+    (text, "")
+}
+
+fn reading_parts(number: &str, unit: &str) -> bool {
+    !number.is_empty()
+        && !unit.is_empty()
+        && !unit.contains(char::is_whitespace)
+        && number
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | '~' | ','))
+        && unit
+            .chars()
+            .any(|c| c.is_ascii_alphabetic() || matches!(c, '/' | '%' | '°'))
+}
+
+fn y_anchor(y: egui::Align) -> egui::Align2 {
+    match y {
+        egui::Align::Center => egui::Align2::LEFT_CENTER,
+        egui::Align::Max => egui::Align2::LEFT_BOTTOM,
+        _ => egui::Align2::LEFT_TOP,
+    }
+}
+
+/// Number and unit on one line. The gap is the font's own spacing plus
+/// whatever ink sticks out past each advance, so the two never touch.
+/// `max_w` shrinks both fonts together when the pair is wider than the cell.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_reading(
+    p: &Painter,
+    pos: Pos2,
+    anchor: egui::Align2,
+    number: &str,
+    unit: &str,
+    mut number_font: egui::FontId,
+    mut unit_font: egui::FontId,
+    number_color: Color32,
+    unit_color: Color32,
+    max_w: f32,
+) -> Rect {
+    if unit.is_empty() {
+        return if max_w.is_finite() && max_w > 0.0 {
+            text_fit(p, pos, anchor, number, number_font, number_color, max_w)
+        } else {
+            text(p, pos, anchor, number, number_font, number_color)
+        };
+    }
+    let base_num = number_font.size;
+    let base_unit = unit_font.size;
+    let mut scale = 1.0f32;
+    for _ in 0..8 {
+        number_font.size = crate::theme::snap_size((base_num * scale).max(8.0));
+        unit_font.size = crate::theme::snap_size((base_unit * scale).max(7.0));
+        let ng = p.layout_no_wrap(number.to_owned(), number_font.clone(), number_color);
+        let ug = p.layout_no_wrap(unit.to_owned(), unit_font.clone(), unit_color);
+        let (nl, nr) = ink_overhang(&ng);
+        let (ul, ur) = ink_overhang(&ug);
+        let unit_rel = ng.size().x + nr + reading_gap(number_font.size) + ul;
+        let vis_left = -nl;
+        let vis_right = unit_rel + ug.size().x + ur;
+        let vis_w = vis_right - vis_left;
+        if !max_w.is_finite() || vis_w <= max_w + 0.5 || number_font.size <= 8.0 {
+            let num_origin = match anchor.x() {
+                egui::Align::Center => pos.x - (vis_left + vis_right) * 0.5,
+                egui::Align::Max => pos.x - vis_right,
+                _ => pos.x,
+            };
+            let y = y_anchor(anchor.y());
+            let nrct = place(y, pos2(num_origin, pos.y), &ng, number_font.size);
+            p.galley(nrct.min, ng, number_color);
+            let urct = place(y, pos2(num_origin + unit_rel, pos.y), &ug, unit_font.size);
+            p.galley(urct.min, ug, unit_color);
+            return nrct.union(urct);
+        }
+        let next = scale * (max_w / vis_w.max(1.0)).clamp(0.65, 0.9);
+        let snapped = crate::theme::snap_size((base_num * next).max(8.0));
+        scale = if (snapped - number_font.size).abs() < 0.1 {
+            next * 0.75
+        } else {
+            next
+        };
+    }
+    text(p, pos, anchor, number, number_font, number_color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_reading;
+
+    #[test]
+    fn splits_a_number_from_its_unit() {
+        assert_eq!(split_reading("1.9 KB/s"), ("1.9", "KB/s"));
+        assert_eq!(split_reading("488 B/s"), ("488", "B/s"));
+        assert_eq!(split_reading("12.34 MB/s"), ("12.34", "MB/s"));
+        assert_eq!(split_reading("1200 RPM"), ("1200", "RPM"));
+        assert_eq!(split_reading("45°C"), ("45", "°C"));
+        assert_eq!(split_reading("12%"), ("12", "%"));
+        assert_eq!(split_reading("~0 sec ago"), ("~0 sec ago", ""));
+        assert_eq!(split_reading("STOP"), ("STOP", ""));
+        assert_eq!(split_reading("—"), ("—", ""));
+    }
+}

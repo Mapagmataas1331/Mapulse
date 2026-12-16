@@ -22,11 +22,7 @@ pub(super) fn strip(p: &Painter, r: Rect, stats: &[Stat], k: f32, labels: f32) -
     let mut fs = (19.0 * k).clamp(13.0, 30.0);
     let widest = stats
         .iter()
-        .map(|st| {
-            p.layout_no_wrap(widest_digits(&st.value), num_font(fs), TEXT)
-                .size()
-                .x
-        })
+        .map(|st| super::reading_width(p, &super::widest_digits(&st.value), fs))
         .fold(0.0, f32::max);
     if widest > col_w - 8.0 {
         fs = (fs * (col_w - 8.0) / widest).max(9.0);
@@ -43,7 +39,19 @@ pub(super) fn strip(p: &Painter, r: Rect, stats: &[Stat], k: f32, labels: f32) -
                 st.color.gamma_multiply(labels),
             );
         }
-        p.text(pos2(x, vy), Align2::LEFT_TOP, &st.value, num_font(fs), TEXT);
+        let (num, unit) = widgets::split_reading(&st.value);
+        widgets::paint_reading(
+            p,
+            pos2(x, vy),
+            Align2::LEFT_TOP,
+            num,
+            unit,
+            num_font(fs),
+            num_font(fs),
+            TEXT,
+            TEXT,
+            col_w - 8.0,
+        );
     }
     (vy - r.top()) + fs * 1.15
 }
@@ -454,6 +462,9 @@ pub(super) fn power(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         .max(14.0);
     let g = p.layout_no_wrap(format!("{total:.0}"), num_font(fs), TEXT);
     let ug = p.layout_no_wrap("W".into(), num_font(fs * 0.45), DIM);
+    let (_, nr) = widgets::ink_overhang(&g);
+    let (ul, _) = widgets::ink_overhang(&ug);
+    let gap = 3.0 + nr + ul;
     let gy = if wide {
         left.center().y - (g.size().y + 28.0 * k) * 0.5
     } else {
@@ -462,7 +473,7 @@ pub(super) fn power(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
     p.galley(pos2(left.left(), gy), g.clone(), TEXT);
     p.galley(
         pos2(
-            left.left() + g.size().x + 3.0,
+            left.left() + g.size().x + gap,
             gy + g.size().y - ug.size().y * 1.2,
         ),
         ug,
