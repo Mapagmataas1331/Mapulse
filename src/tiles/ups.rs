@@ -19,29 +19,39 @@ pub fn icon(p: &Painter, c: Pos2, s: f32, color: Color32) {
     );
     p.rect_filled(scr, s * 0.03, color.gamma_multiply(0.55));
     let o = pos2(c.x, c.y + s * 0.14);
+    let at = |x: f32, y: f32| o + vec2(s * x, s * y);
+    // 0 tip, 1 left point, 2 inner left, 3 bottom tip, 4 right point, 5 inner right
     let bolt = [
-        o + vec2(s * 0.04, -s * 0.2),
-        o + vec2(-s * 0.12, s * 0.03),
-        o + vec2(-s * 0.01, s * 0.03),
-        o + vec2(-s * 0.05, s * 0.22),
-        o + vec2(s * 0.12, -s * 0.02),
-        o + vec2(s * 0.01, -s * 0.02),
+        at(0.04, -0.2),
+        at(-0.12, 0.03),
+        at(-0.01, 0.03),
+        at(-0.05, 0.22),
+        at(0.12, -0.02),
+        at(0.01, -0.02),
     ];
-    p.add(egui::Shape::convex_polygon(
-        bolt[..3].to_vec(),
-        color,
-        egui::Stroke::NONE,
-    ));
-    p.add(egui::Shape::convex_polygon(
-        vec![bolt[2], bolt[3], bolt[4]],
-        color,
-        egui::Stroke::NONE,
-    ));
-    p.add(egui::Shape::convex_polygon(
-        vec![bolt[0], bolt[2], bolt[4], bolt[5]],
-        color,
-        egui::Stroke::NONE,
-    ));
+    // The bolt is concave, so fill two convex halves that meet on the waist
+    // (2–5). One quad used to be (tip, inner left, right point, inner right):
+    // the edges through the tip turn almost 180°, and egui's fill feather
+    // (miter length 1 / sin² of that turn) grew a vertical spike out past
+    // the top and bottom of the outline.
+    let fill = |pts: [Pos2; 4]| {
+        p.add(egui::Shape::convex_polygon(
+            pts.to_vec(),
+            color,
+            egui::Stroke::NONE,
+        ));
+    };
+    fill([bolt[0], bolt[1], bolt[2], bolt[5]]);
+    fill([bolt[2], bolt[3], bolt[4], bolt[5]]);
+    // The halves only share that edge, and the fill is inset by the feather,
+    // which leaves a hairline crack. A strip across the waist covers it and
+    // stays inside the bolt.
+    let waist = bolt[5] - bolt[2];
+    let len = waist.x.hypot(waist.y).max(0.001);
+    let n = vec2(waist.y, -waist.x) / len * (s * 0.07);
+    let a = bolt[2] + waist * 0.18;
+    let b = bolt[2] + waist * 0.82;
+    fill([a + n, b + n, b - n, a - n]);
 }
 
 fn chip(p: &Painter, right_top: Pos2, text: &str, col: Color32, k: f32) -> f32 {
@@ -242,4 +252,78 @@ pub(super) fn ups(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         "Load % comes from the UPS. W and VA are estimates from it; battery % and runtime are estimated unless the UPS reports them. Details: Settings, UPS."
             .into(),
     )
+}
+
+/// Both bolt halves must be strictly convex, and no corner sharp enough
+/// for egui's fill feather to throw a spike. The old third quad (tip,
+/// inner left, right point, inner right) turns almost 180° at the tip.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cross(a: Pos2, b: Pos2, c: Pos2) -> f32 {
+        let ab = b - a;
+        let bc = c - b;
+        ab.x * bc.y - ab.y * bc.x
+    }
+
+    fn strictly_convex(pts: &[Pos2]) -> bool {
+        let n = pts.len();
+        let mut sign = 0.0f32;
+        for i in 0..n {
+            let z = cross(pts[i], pts[(i + 1) % n], pts[(i + 2) % n]);
+            if z.abs() < 1e-4 {
+                return false;
+            }
+            if sign == 0.0 {
+                sign = z.signum();
+            } else if z.signum() != sign {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Length of the miter egui uses to feather a filled corner.
+    /// A value around 40 is a ~20px spike at the default feather.
+    fn miter_len(prev: Pos2, p: Pos2, next: Pos2) -> f32 {
+        let n0 = (p - prev).normalized().rot90();
+        let n1 = (next - p).normalized().rot90();
+        let normal = (n0 + n1) * 0.5;
+        let length_sq = normal.length_sq().max(1e-8);
+        (normal / length_sq).length()
+    }
+
+    fn max_miter(pts: &[Pos2]) -> f32 {
+        let n = pts.len();
+        (0..n)
+            .map(|i| miter_len(pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]))
+            .fold(0.0, f32::max)
+    }
+
+    fn bolt() -> [Pos2; 6] {
+        let o = pos2(0.0, 0.14);
+        let at = |x: f32, y: f32| o + vec2(x, y);
+        [
+            at(0.04, -0.2),
+            at(-0.12, 0.03),
+            at(-0.01, 0.03),
+            at(-0.05, 0.22),
+            at(0.12, -0.02),
+            at(0.01, -0.02),
+        ]
+    }
+
+    #[test]
+    fn bolt_halves_stay_inside_the_feather() {
+        let bolt = bolt();
+        let upper = [bolt[0], bolt[1], bolt[2], bolt[5]];
+        let lower = [bolt[2], bolt[3], bolt[4], bolt[5]];
+        assert!(strictly_convex(&upper));
+        assert!(strictly_convex(&lower));
+        assert!(max_miter(&upper) < 6.0, "{}", max_miter(&upper));
+        assert!(max_miter(&lower) < 6.0, "{}", max_miter(&lower));
+        let old = [bolt[0], bolt[2], bolt[4], bolt[5]];
+        assert!(max_miter(&old) > 15.0, "{}", max_miter(&old));
+    }
 }
