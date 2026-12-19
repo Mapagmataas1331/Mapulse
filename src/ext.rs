@@ -9,14 +9,15 @@
 //! docs/extensions.md), is told when the window is hidden (it then stops
 //! polling) and exits when its stdin closes, so it never outlives Mapulse.
 
-use crate::sensors::{Batch, Kind};
+use crate::sensors::{Batch, Kind, Sensor, Store};
 use crate::theme::{self, *};
-use egui::{Align2, Color32, Id, Painter, Rect, Sense, Ui, pos2, vec2};
+use egui::{Align2, Color32, Id, Painter, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -31,7 +32,9 @@ pub const DEV_ENV: &str = "MAPULSE_EXT_INDEX";
 const MAX_INDEX: usize = 64 * 1024;
 const MAX_BIN: usize = 32 << 20;
 /// protocol version spoken with extensions
-const PROTO: &str = "1";
+const PROTO: &str = "2";
+const MAX_SUBS: usize = 64;
+const MAX_ALERT_EVENTS: usize = 8;
 
 /// Which build of an extension this Mapulse runs.
 pub const TARGET: &str = if cfg!(all(windows, target_arch = "x86_64")) {
@@ -269,6 +272,55 @@ pub struct Button {
     pub style: String,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bar {
+    pub label: String,
+    pub frac: f32,
+    pub value: String,
+    pub tone: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ring {
+    pub label: String,
+    pub frac: f32,
+    pub value: String,
+    pub tone: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Select {
+    pub id: String,
+    pub selected: usize,
+    /// (value, label)
+    pub options: Vec<(String, String)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum AlertLevel {
+    #[default]
+    Clear,
+    Info,
+    Warn,
+    Crit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtAlert {
+    pub level: AlertLevel,
+    pub title: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AlertEvent {
+    pub ext_id: String,
+    pub ext_name: String,
+    pub level: AlertLevel,
+    pub title: String,
+    pub message: String,
+}
+
 /// What the tile shows, replaced as a whole on each "end".
 #[derive(Clone, Debug, Default)]
 pub struct View {
@@ -276,10 +328,13 @@ pub struct View {
     pub head: String,
     /// (text, dim text)
     pub lines: Vec<(String, String)>,
+    pub bars: Vec<Bar>,
+    pub rings: Vec<Ring>,
     /// value keys plotted together
     pub graph: Vec<String>,
     /// (label, value, colour hint)
     pub rows: Vec<(String, String, String)>,
+    pub selects: Vec<Select>,
     pub buttons: Vec<Button>,
 }
 
@@ -297,14 +352,54 @@ pub struct Live {
     pub version: String,
     pub fields: Vec<Field>,
     pub view: View,
+    pub alert: Option<ExtAlert>,
     draft: View,
     vals: Vec<Val>,
     toasts: Vec<String>,
+    alert_events: Vec<ExtAlert>,
+    subs: Vec<String>,
+}
+
+#[derive(Default)]
+struct ApplyResult {
+    repaint: bool,
+    sub_delta: isize,
+    alert_event: Option<ExtAlert>,
+}
+
+fn parse_options(raw: &str) -> Vec<(String, String)> {
+    raw.split('|')
+        .filter(|o| !o.is_empty())
+        .map(|o| match o.split_once('=') {
+            Some((v, l)) => (v.to_string(), l.to_string()),
+            None => (o.to_string(), o.to_string()),
+        })
+        .collect()
+}
+
+fn parse_frac(raw: Option<&str>) -> f32 {
+    raw.and_then(|s| s.parse::<f32>().ok())
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.0)
+        .clamp(0.0, 1.0)
+}
+
+fn next_select_option(s: &Select) -> Option<(usize, &str)> {
+    if s.options.len() < 2 {
+        return None;
+    }
+    let next = (s.selected + 1) % s.options.len();
+    Some((next, s.options[next].0.as_str()))
 }
 
 impl Live {
     /// Apply one line from the extension; true when the UI should repaint.
+    #[cfg(test)]
     fn apply(&mut self, line: &str) -> bool {
+        self.apply_line(line).repaint
+    }
+
+    fn apply_line(&mut self, line: &str) -> ApplyResult {
         let f: Vec<&str> = line.trim_end_matches('\r').split('\t').collect();
         let get = |i: usize| f.get(i).copied().unwrap_or("").to_string();
         match f[0] {
@@ -320,14 +415,7 @@ impl Live {
                     "action" => FieldKind::Action,
                     _ => FieldKind::Text,
                 };
-                let options = get(5)
-                    .split('|')
-                    .filter(|o| !o.is_empty())
-                    .map(|o| match o.split_once('=') {
-                        Some((v, l)) => (v.to_string(), l.to_string()),
-                        None => (o.to_string(), o.to_string()),
-                    })
-                    .collect();
+                let options = parse_options(&get(5));
                 let fld = Field {
                     key: get(1),
                     kind,
@@ -340,7 +428,10 @@ impl Live {
                     Some(x) => *x = fld,
                     None => self.fields.push(fld),
                 }
-                return true;
+                return ApplyResult {
+                    repaint: true,
+                    ..Default::default()
+                };
             }
             "val" => {
                 let value = f
@@ -369,8 +460,36 @@ impl Live {
                 self.draft.head = get(2);
             }
             "line" => self.draft.lines.push((get(1), get(2))),
+            "bar" => self.draft.bars.push(Bar {
+                label: get(1),
+                frac: parse_frac(f.get(2).copied()),
+                value: get(3),
+                tone: get(4),
+            }),
+            "ring" => self.draft.rings.push(Ring {
+                label: get(1),
+                frac: parse_frac(f.get(2).copied()),
+                value: get(3),
+                tone: get(4),
+            }),
             "graph" => self.draft.graph = f[1..].iter().map(|s| s.to_string()).collect(),
             "row" => self.draft.rows.push((get(1), get(2), get(3))),
+            "select" => {
+                let id = get(1);
+                let options = parse_options(&get(3));
+                if !id.is_empty() && !options.is_empty() {
+                    let selected = f
+                        .get(2)
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .unwrap_or(0)
+                        .min(options.len() - 1);
+                    self.draft.selects.push(Select {
+                        id,
+                        selected,
+                        options,
+                    });
+                }
+            }
             "button" => self.draft.buttons.push(Button {
                 id: get(1),
                 label: get(2),
@@ -378,17 +497,86 @@ impl Live {
             }),
             "end" => {
                 self.view = std::mem::take(&mut self.draft);
-                return true;
+                return ApplyResult {
+                    repaint: true,
+                    ..Default::default()
+                };
             }
             "toast" => {
                 if self.toasts.len() < 4 {
                     self.toasts.push(get(1));
                 }
-                return true;
+                return ApplyResult {
+                    repaint: true,
+                    ..Default::default()
+                };
+            }
+            "alert" => {
+                let level = match f.get(1).copied().unwrap_or("") {
+                    "info" => AlertLevel::Info,
+                    "warn" => AlertLevel::Warn,
+                    "crit" => AlertLevel::Crit,
+                    "clear" | "" => AlertLevel::Clear,
+                    _ => return ApplyResult::default(),
+                };
+                if level == AlertLevel::Clear {
+                    if self.alert.take().is_some() {
+                        return ApplyResult {
+                            repaint: true,
+                            ..Default::default()
+                        };
+                    }
+                } else {
+                    let a = ExtAlert {
+                        level,
+                        title: get(2),
+                        message: get(3),
+                    };
+                    let changed = self.alert.as_ref() != Some(&a);
+                    self.alert = Some(a.clone());
+                    if changed && self.alert_events.len() < MAX_ALERT_EVENTS {
+                        self.alert_events.push(a.clone());
+                    }
+                    return ApplyResult {
+                        repaint: true,
+                        alert_event: changed.then_some(a),
+                        ..Default::default()
+                    };
+                }
+            }
+            "sub" => {
+                let pat = get(1);
+                if !pat.is_empty()
+                    && self.subs.len() < MAX_SUBS
+                    && !self.subs.iter().any(|s| s == &pat)
+                {
+                    self.subs.push(pat);
+                    return ApplyResult {
+                        sub_delta: 1,
+                        ..Default::default()
+                    };
+                }
+            }
+            "unsub" => {
+                let pat = get(1);
+                if pat.is_empty() || pat == "*" {
+                    let removed = self.subs.len() as isize;
+                    self.subs.clear();
+                    return ApplyResult {
+                        sub_delta: -removed,
+                        ..Default::default()
+                    };
+                } else if let Some(idx) = self.subs.iter().position(|s| s == &pat) {
+                    self.subs.remove(idx);
+                    return ApplyResult {
+                        sub_delta: -1,
+                        ..Default::default()
+                    };
+                }
             }
             _ => {}
         }
-        false
+        ApplyResult::default()
     }
 }
 
@@ -418,6 +606,39 @@ pub enum IndexState {
     Failed(String),
 }
 
+enum HitKind {
+    Button(String),
+    Select {
+        id: String,
+        next_idx: usize,
+        next_val: String,
+    },
+}
+
+type AlertHook = Box<dyn Fn(&AlertEvent) + Send + Sync>;
+
+/// Total active sensor subscription patterns across all running extensions.
+/// Checked with a single relaxed atomic load on every sensor tick so there is
+/// zero overhead when no extension subscribes.
+static SUB_COUNT: AtomicUsize = AtomicUsize::new(0);
+static ALERT_HOOK: LazyLock<Mutex<Option<AlertHook>>> = LazyLock::new(|| Mutex::new(None));
+
+fn sub_count_dec(n: usize) {
+    if n == 0 {
+        return;
+    }
+    let _ = SUB_COUNT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
+        Some(cur.saturating_sub(n))
+    });
+}
+
+fn clear_subs(live: &Mutex<Live>) {
+    if let Ok(mut l) = live.lock() {
+        let n = std::mem::take(&mut l.subs).len();
+        sub_count_dec(n);
+    }
+}
+
 struct Host {
     procs: BTreeMap<String, Proc>,
     installed: Option<Vec<Installed>>,
@@ -429,8 +650,8 @@ struct Host {
     /// extensions that exited on their own, with when (restart after a pause)
     crashed: BTreeMap<String, (Instant, String)>,
     visible: bool,
-    /// tile button rects of this frame: (extension, action, rect)
-    hits: Vec<(String, String, Rect)>,
+    /// tile interactive rects of this frame: (extension, kind, rect)
+    hits: Vec<(String, HitKind, Rect)>,
     confirm_uninstall: Option<String>,
 }
 
@@ -469,6 +690,7 @@ fn spawn(ctx: &egui::Context, id: &str, cfg: &ExtCfg, visible: bool) -> Result<P
     let stdout = child.stdout.take().ok_or("no stdout")?;
     let live = Arc::new(Mutex::new(Live::default()));
     let l2 = live.clone();
+    let ext_id = id.to_string();
     let ctx = ctx.clone();
     std::thread::Builder::new()
         .name(format!("ext-{id}"))
@@ -485,14 +707,46 @@ fn spawn(ctx: &egui::Context, id: &str, cfg: &ExtCfg, visible: bool) -> Result<P
                 if line.len() > 8192 {
                     continue;
                 }
-                let repaint = l2
+                let (res, ext_name) = l2
                     .lock()
-                    .map(|mut l| l.apply(line.trim_end_matches('\n')))
-                    .unwrap_or(false);
-                if repaint {
+                    .map(|mut l| {
+                        let res = l.apply_line(line.trim_end_matches('\n'));
+                        let name = if res.alert_event.is_some() {
+                            if l.name.is_empty() {
+                                ext_id.clone()
+                            } else {
+                                l.name.clone()
+                            }
+                        } else {
+                            String::new()
+                        };
+                        (res, name)
+                    })
+                    .unwrap_or_default();
+                if res.sub_delta > 0 {
+                    SUB_COUNT.fetch_add(res.sub_delta as usize, Ordering::Relaxed);
+                } else if res.sub_delta < 0 {
+                    sub_count_dec((-res.sub_delta) as usize);
+                }
+                if let Some(a) = res.alert_event {
+                    let ev = AlertEvent {
+                        ext_id: ext_id.clone(),
+                        ext_name,
+                        level: a.level,
+                        title: a.title,
+                        message: a.message,
+                    };
+                    if let Ok(guard) = ALERT_HOOK.lock()
+                        && let Some(hook) = guard.as_ref()
+                    {
+                        hook(&ev);
+                    }
+                }
+                if res.repaint {
                     ctx.request_repaint();
                 }
             }
+            clear_subs(&l2);
         })
         .map_err(|e| e.to_string())?;
     let mut p = Proc { child, stdin, live };
@@ -507,6 +761,7 @@ fn spawn(ctx: &egui::Context, id: &str, cfg: &ExtCfg, visible: bool) -> Result<P
 
 fn stop(h: &mut Host, id: &str) {
     if let Some(mut p) = h.procs.remove(id) {
+        clear_subs(&p.live);
         // closing stdin asks it to exit; kill makes sure
         drop(p.stdin);
         let _ = p.child.kill();
@@ -591,9 +846,212 @@ pub fn send_action(id: &str, action: &str) {
     }
 }
 
+pub fn send_select(id: &str, select_id: &str, index: usize, value: &str) {
+    if let Some(p) = host().procs.get_mut(id) {
+        let idx = index.to_string();
+        p.send(&["select", select_id, &idx, value]);
+    }
+}
+
 pub fn send_setting(id: &str, key: &str, value: &str) {
     if let Some(p) = host().procs.get_mut(id) {
         p.send(&["set", key, value]);
+    }
+}
+
+/// Active alert state of a running extension, if any.
+#[allow(dead_code)] // API for alert / notification systems
+pub fn alert(id: &str) -> Option<ExtAlert> {
+    let h = host();
+    let p = h.procs.get(id)?;
+    p.live.lock().ok().and_then(|l| l.alert.clone())
+}
+
+/// Tile alert level for Mapulse's alert-opacity / glow rendering.
+pub fn tile_alert(id: &str) -> crate::alerts::Alert {
+    alert_to_tile(alert(id).as_ref())
+}
+
+fn alert_to_tile(a: Option<&ExtAlert>) -> crate::alerts::Alert {
+    match a.map(|x| x.level) {
+        Some(AlertLevel::Crit) => crate::alerts::Alert {
+            level: 1.0,
+            color: CRIT,
+        },
+        Some(AlertLevel::Warn) => crate::alerts::Alert {
+            level: 0.65,
+            color: WARM,
+        },
+        _ => crate::alerts::Alert::CALM,
+    }
+}
+
+/// Newly raised alert events from extensions (for OS toast / sound alerts).
+#[allow(dead_code)] // API for OS notification / alert system
+pub fn take_alerts() -> Vec<AlertEvent> {
+    let h = host();
+    let mut out = Vec::new();
+    for (id, p) in &h.procs {
+        if let Ok(mut l) = p.live.lock()
+            && !l.alert_events.is_empty()
+        {
+            let name = if l.name.is_empty() {
+                id.clone()
+            } else {
+                l.name.clone()
+            };
+            for a in l.alert_events.drain(..) {
+                out.push(AlertEvent {
+                    ext_id: id.clone(),
+                    ext_name: name.clone(),
+                    level: a.level,
+                    title: a.title,
+                    message: a.message,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Register an optional callback invoked whenever an extension raises or
+/// updates an alert. Pass `None` to clear it.
+#[allow(dead_code)] // Hook for OS notification / alert system
+pub fn set_alert_hook(hook: Option<AlertHook>) {
+    if let Ok(mut g) = ALERT_HOOK.lock() {
+        *g = hook;
+    }
+}
+
+/// True when at least one running extension subscribes to core sensors.
+pub fn has_subscribers() -> bool {
+    SUB_COUNT.load(Ordering::Relaxed) > 0
+}
+
+/// Glob matching with `*` (any sequence) and `?` (any single char).
+fn glob_match(pat: &str, text: &str) -> bool {
+    let p: Vec<char> = pat.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star, mut match_ti) = (None::<usize>, 0usize);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            pi += 1;
+            match_ti = ti;
+        } else if let Some(sp) = star {
+            pi = sp + 1;
+            match_ti += 1;
+            ti = match_ti;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn sensor_unit(s: &Sensor) -> &str {
+    if !s.unit.is_empty() {
+        return &s.unit;
+    }
+    match s.kind {
+        Kind::Temperature => "C",
+        Kind::Fan => "rpm",
+        Kind::Load | Kind::Control => "pct",
+        Kind::Clock => "MHz",
+        Kind::Power => "W",
+        Kind::Voltage => "V",
+        Kind::Current => "A",
+        Kind::Data => "bytes",
+        Kind::Throughput => "bps",
+        Kind::Duration => "s",
+        Kind::Other => "",
+    }
+}
+
+fn format_reading_line(id: &str, value: f32, unit: &str, buf: &mut String) {
+    use std::fmt::Write as _;
+    let _ = writeln!(buf, "reading\t{id}\t{value}\t{unit}");
+}
+
+/// Build batched `reading\t<id>\t<value>\t<unit>` lines for one extension.
+/// Skips the extension's own `ext.<ext_id>.*` sensors to prevent echo loops.
+fn collect_matching_readings(ext_id: &str, subs: &[String], store: &Store) -> String {
+    let mut buf = String::new();
+    let self_prefix = format!("ext.{ext_id}.");
+    // 1. Role subscriptions (@cpu.temp, @gpu.load, ...)
+    for pat in subs {
+        if pat.starts_with('@')
+            && let Some(s) = store.get(pat)
+            && s.target.is_finite()
+        {
+            format_reading_line(pat, s.target, sensor_unit(s), &mut buf);
+        }
+    }
+    // 2. Exact / glob sensor-id subscriptions
+    let id_pats: Vec<&str> = subs
+        .iter()
+        .map(String::as_str)
+        .filter(|p| !p.starts_with('@'))
+        .collect();
+    if !id_pats.is_empty() {
+        for s in store.fresh() {
+            if s.id.starts_with(&self_prefix) || !s.target.is_finite() {
+                continue;
+            }
+            if id_pats.iter().any(|pat| glob_match(pat, &s.id)) {
+                format_reading_line(&s.id, s.target, sensor_unit(s), &mut buf);
+            }
+        }
+    }
+    buf
+}
+
+/// Push fresh core sensor readings to extensions with active subscriptions.
+/// Zero locks and zero allocations when no extension subscribes.
+pub fn push_readings(store: &Mutex<Store>) {
+    if !has_subscribers() {
+        return;
+    }
+    // Snapshot subscriptions without holding store and HOST locks together.
+    let active: Vec<(String, Vec<String>)> = {
+        let h = host();
+        h.procs
+            .iter()
+            .filter_map(|(id, p)| {
+                let l = p.live.lock().ok()?;
+                (!l.subs.is_empty()).then(|| (id.clone(), l.subs.clone()))
+            })
+            .collect()
+    };
+    if active.is_empty() {
+        return;
+    }
+    let payloads: Vec<(String, String)> = {
+        let st = store.lock().unwrap_or_else(|e| e.into_inner());
+        active
+            .into_iter()
+            .filter_map(|(id, subs)| {
+                let buf = collect_matching_readings(&id, &subs, &st);
+                (!buf.is_empty()).then_some((id, buf))
+            })
+            .collect()
+    };
+    if payloads.is_empty() {
+        return;
+    }
+    let mut h = host();
+    for (id, buf) in payloads {
+        if let Some(p) = h.procs.get_mut(&id) {
+            let _ = p.stdin.write_all(buf.as_bytes());
+            let _ = p.stdin.flush();
+        }
     }
 }
 
@@ -628,13 +1086,6 @@ pub fn title(id: &str) -> String {
         .and_then(|v| v.iter().find(|i| i.id == id))
         .map(|i| i.name.clone())
         .unwrap_or_else(|| "Extension".into())
-}
-
-/// The tile view of a running extension.
-pub fn view(id: &str) -> Option<View> {
-    let h = host();
-    let p = h.procs.get(id)?;
-    p.live.lock().ok().map(|l| l.view.clone())
 }
 
 // ----------------------------------------------------- settings page API
@@ -868,7 +1319,50 @@ fn tone_color(t: Tone) -> Color32 {
     }
 }
 
-/// Paint an extension tile. Its buttons are remembered for interact().
+fn parse_color(tone: &str, default: Color32) -> Color32 {
+    match tone {
+        "ok" | "good" => GOOD,
+        "warn" => WARM,
+        "hot" => HOT,
+        "bad" | "crit" => CRIT,
+        "idle" | "dim" => DIM,
+        "accent" => ACCENT,
+        "cool" => COOL,
+        "cold" => COLD,
+        "down" => DOWN,
+        "up" => UP,
+        s if s.len() == 7 && s.starts_with('#') => {
+            let r = u8::from_str_radix(&s[1..3], 16).ok();
+            let g = u8::from_str_radix(&s[3..5], 16).ok();
+            let b = u8::from_str_radix(&s[5..7], 16).ok();
+            match (r, g, b) {
+                (Some(r), Some(g), Some(b)) => Color32::from_rgb(r, g, b),
+                _ => default,
+            }
+        }
+        _ => default,
+    }
+}
+
+fn alert_color(level: AlertLevel) -> Color32 {
+    match level {
+        AlertLevel::Crit => CRIT,
+        AlertLevel::Warn => WARM,
+        AlertLevel::Info => ACCENT,
+        AlertLevel::Clear => DIM,
+    }
+}
+
+fn view_and_alert(id: &str) -> Option<(View, Option<ExtAlert>)> {
+    let h = host();
+    let p = h.procs.get(id)?;
+    p.live
+        .lock()
+        .ok()
+        .map(|l| (l.view.clone(), l.alert.clone()))
+}
+
+/// Paint an extension tile. Its buttons and selectors are remembered for interact().
 pub fn paint(
     p: &Painter,
     body: Rect,
@@ -877,7 +1371,7 @@ pub fn paint(
 ) -> Option<String> {
     let k = c.k;
     let id = tile.ext.as_str();
-    let Some(v) = view(id) else {
+    let Some((v, ext_alert)) = view_and_alert(id) else {
         let (msg, hint) = if !is_installed(id) {
             ("Not installed", "Install it in Settings > Extensions")
         } else if !c.cfg.extensions.get(id).is_some_and(|e| e.enabled) {
@@ -913,6 +1407,45 @@ pub fn paint(
         w - dr * 2.0 - 7.0,
     );
     y += hs * 1.5;
+    // active alert strip (if the extension raised info / warn / crit)
+    if let Some(a) = &ext_alert
+        && a.level != AlertLevel::Clear
+        && (!a.title.is_empty() || !a.message.is_empty())
+    {
+        let ah = 18.0 * k;
+        if y + ah <= body.bottom() {
+            let acol = alert_color(a.level);
+            let ar = Rect::from_min_size(pos2(x, y), vec2(w, ah));
+            p.rect_filled(ar, 5.0, acol.gamma_multiply(0.18));
+            p.rect_stroke(
+                ar,
+                5.0,
+                Stroke::new(1.0, acol.gamma_multiply(0.55)),
+                egui::StrokeKind::Inside,
+            );
+            let ad = (3.0 * k).max(2.5);
+            let acy = ar.center().y;
+            p.circle_filled(pos2(ar.left() + 6.0 + ad, acy), ad, acol);
+            let label = if a.title.is_empty() {
+                a.message.clone()
+            } else if a.message.is_empty() {
+                a.title.clone()
+            } else {
+                format!("{} - {}", a.title, a.message)
+            };
+            let tx = ar.left() + 6.0 + ad * 2.0 + 5.0;
+            crate::widgets::text_fit(
+                p,
+                pos2(tx, acy),
+                Align2::LEFT_CENTER,
+                &label,
+                ui_font(11.0 * k),
+                TEXT,
+                (ar.right() - tx - 4.0).max(8.0),
+            );
+            y += ah + 4.0;
+        }
+    }
     // lines: a value-like line (a timer) is drawn bigger
     for (a, b) in &v.lines {
         let big = b.is_empty() && a.starts_with(|ch: char| ch.is_ascii_digit());
@@ -976,10 +1509,81 @@ pub fn paint(
                 r.width() - 8.0,
             );
             if !off {
-                h.hits.push((id.to_string(), b.id.clone(), r));
+                h.hits
+                    .push((id.to_string(), HitKind::Button(b.id.clone()), r));
             }
         }
         bottom -= bh + 8.0;
+    }
+    let sh = (24.0 * k).min(30.0);
+    if !v.selects.is_empty() && bottom - sh >= y {
+        let n = v.selects.len() as f32;
+        let gap = 6.0;
+        let sw = (w - gap * (n - 1.0)) / n;
+        let mut h = host();
+        if h.hits.len() > 64 {
+            h.hits.clear();
+        }
+        for (i, s) in v.selects.iter().enumerate() {
+            let r = Rect::from_min_size(pos2(x + i as f32 * (sw + gap), bottom - sh), vec2(sw, sh));
+            let interactive = s.options.len() > 1;
+            let hot = interactive && hover.is_some_and(|q| r.contains(q));
+            let base = Color32::from_white_alpha(18);
+            let fill = if hot {
+                theme::lerp(base, Color32::WHITE, 0.12)
+            } else {
+                base
+            };
+            p.rect_filled(r, 6.0, fill);
+            p.rect_stroke(
+                r,
+                6.0,
+                Stroke::new(1.0, Color32::from_white_alpha(if hot { 52 } else { 30 })),
+                egui::StrokeKind::Inside,
+            );
+            let label = s
+                .options
+                .get(s.selected)
+                .map(|(_, l)| l.as_str())
+                .unwrap_or("");
+            let pad = 8.0;
+            let chev_space = if interactive { 16.0 * k } else { pad };
+            crate::widgets::text_fit(
+                p,
+                pos2(r.left() + pad, r.center().y),
+                Align2::LEFT_CENTER,
+                label,
+                ui_font(12.0 * k),
+                TEXT,
+                (r.width() - pad - chev_space).max(8.0),
+            );
+            if interactive {
+                let cx = r.right() - 9.0 * k;
+                let cy = r.center().y;
+                let d = (3.0 * k).clamp(2.5, 4.5);
+                let stroke = Stroke::new(1.3, DIM);
+                p.line_segment(
+                    [pos2(cx - d, cy - d * 0.45), pos2(cx, cy + d * 0.55)],
+                    stroke,
+                );
+                p.line_segment(
+                    [pos2(cx, cy + d * 0.55), pos2(cx + d, cy - d * 0.45)],
+                    stroke,
+                );
+                if let Some((next_idx, next_val)) = next_select_option(s) {
+                    h.hits.push((
+                        id.to_string(),
+                        HitKind::Select {
+                            id: s.id.clone(),
+                            next_idx,
+                            next_val: next_val.to_string(),
+                        },
+                        r,
+                    ));
+                }
+            }
+        }
+        bottom -= sh + 6.0;
     }
     let rh = 18.0 * k;
     let rows_h = v.rows.len().div_ceil(2) as f32 * rh;
@@ -1020,6 +1624,89 @@ pub fn paint(
         }
         bottom = top - 6.0;
     }
+    // rings: compact radial gauges across the tile width
+    if !v.rings.is_empty() && bottom - y >= 32.0 * k {
+        let block_h = (54.0 * k).min(bottom - y);
+        let n = v.rings.len() as f32;
+        let cw = w / n;
+        let label_h = 13.0 * k;
+        let rad = ((cw * 0.42).min((block_h - label_h) * 0.5)).clamp(9.0 * k, 22.0 * k);
+        let thick = (rad * 0.2).clamp(2.0, 4.5);
+        for (i, ring) in v.rings.iter().enumerate() {
+            let cx = x + (i as f32 + 0.5) * cw;
+            let cy = y + rad + thick * 0.5;
+            let col = parse_color(&ring.tone, ACCENT);
+            crate::widgets::ring(p, pos2(cx, cy), rad, thick, ring.frac, col, TRACK);
+            let val_txt = if ring.value.is_empty() {
+                format!("{:.0}%", (ring.frac * 100.0).round())
+            } else {
+                ring.value.clone()
+            };
+            crate::widgets::text_fit(
+                p,
+                pos2(cx, cy),
+                Align2::CENTER_CENTER,
+                &val_txt,
+                num_font((rad * 0.65).max(9.0 * k)),
+                TEXT,
+                rad * 1.55,
+            );
+            if !ring.label.is_empty() {
+                crate::widgets::text_fit(
+                    p,
+                    pos2(cx, cy + rad + label_h * 0.5),
+                    Align2::CENTER_CENTER,
+                    &ring.label,
+                    ui_font(10.5 * k),
+                    DIM,
+                    (cw - 4.0).max(8.0),
+                );
+            }
+        }
+        y += block_h + 4.0;
+    }
+    // bars: horizontal progress bars
+    if !v.bars.is_empty() {
+        let bar_h = (5.0 * k).clamp(4.0, 8.0);
+        for b in &v.bars {
+            let has_hdr = !b.label.is_empty() || !b.value.is_empty();
+            let hdr_h = if has_hdr { 14.0 * k } else { 0.0 };
+            let row_h = hdr_h + bar_h + 5.0;
+            if y + row_h > bottom {
+                break;
+            }
+            if has_hdr {
+                let hcy = y + hdr_h * 0.5;
+                let mut val_left = body.right();
+                if !b.value.is_empty() {
+                    let vr = crate::widgets::text_fit(
+                        p,
+                        pos2(body.right(), hcy),
+                        Align2::RIGHT_CENTER,
+                        &b.value,
+                        num_font(12.0 * k),
+                        TEXT,
+                        w * 0.5,
+                    );
+                    val_left = vr.left() - 6.0;
+                }
+                if !b.label.is_empty() {
+                    crate::widgets::text_fit(
+                        p,
+                        pos2(x, hcy),
+                        Align2::LEFT_CENTER,
+                        &b.label,
+                        ui_font(11.5 * k),
+                        DIM,
+                        (val_left - x).max(8.0),
+                    );
+                }
+            }
+            let br = Rect::from_min_size(pos2(x, y + hdr_h + 1.0), vec2(w, bar_h));
+            crate::widgets::bar(p, br, b.frac, parse_color(&b.tone, ACCENT), TRACK);
+            y += row_h;
+        }
+    }
     if !v.graph.is_empty() && bottom - y > 18.0 {
         let gr = Rect::from_min_max(pos2(x, y + 2.0), pos2(body.right(), bottom));
         let colors = [DOWN, UP, GOOD, WARM];
@@ -1041,22 +1728,39 @@ pub fn paint(
     None
 }
 
-/// Make the buttons painted this frame clickable. Call once per frame after
-/// the tiles are painted; enabled = false while the layout is edited.
+/// Make the buttons and selectors painted this frame clickable. Call once per
+/// frame after the tiles are painted; enabled = false while the layout is edited.
 pub fn interact(ui: &mut Ui, enabled: bool) {
     let hits = std::mem::take(&mut host().hits);
     if !enabled {
         return;
     }
-    for (ext, action, r) in hits {
+    for (ext, kind, r) in hits {
         // stays clickable while the window is click-through
         crate::interact::register_rect(ui.ctx(), r);
-        let resp = ui.interact(r, Id::unique(("ext-btn", &ext, &action)), Sense::click());
-        if resp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if resp.clicked() {
-            send_action(&ext, &action);
+        match kind {
+            HitKind::Button(action) => {
+                let resp = ui.interact(r, Id::unique(("ext-btn", &ext, &action)), Sense::click());
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    send_action(&ext, &action);
+                }
+            }
+            HitKind::Select {
+                id,
+                next_idx,
+                next_val,
+            } => {
+                let resp = ui.interact(r, Id::unique(("ext-sel", &ext, &id)), Sense::click());
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    send_select(&ext, &id, next_idx, &next_val);
+                }
+            }
         }
     }
 }
@@ -1107,5 +1811,191 @@ version = "1"
         assert_eq!(l.view.tone, Tone::Ok);
         assert_eq!(l.view.buttons[0].id, "toggle");
         assert_eq!(l.vals[0].value, 1024.0);
+    }
+
+    #[test]
+    fn protocol_v2_bars_and_rings() {
+        let mut l = Live::default();
+        l.apply("begin");
+        l.apply("bar	Pump	0.65	65%	ok");
+        l.apply("bar	ClampedHi	1.8		#ff8800");
+        l.apply("bar	ClampedLo	-0.5	0%	");
+        l.apply("bar	BadNum	nope");
+        l.apply("ring	CPU	0.42	42%	cool");
+        l.apply("ring	Fan	NaN	1200	warn");
+        assert!(l.apply("end"));
+
+        assert_eq!(l.view.bars.len(), 4);
+        assert_eq!(l.view.bars[0].label, "Pump");
+        assert!((l.view.bars[0].frac - 0.65).abs() < 1e-6);
+        assert_eq!(l.view.bars[0].value, "65%");
+        assert_eq!(l.view.bars[0].tone, "ok");
+        assert_eq!(l.view.bars[1].frac, 1.0);
+        assert_eq!(l.view.bars[2].frac, 0.0);
+        assert_eq!(l.view.bars[3].frac, 0.0);
+
+        assert_eq!(l.view.rings.len(), 2);
+        assert_eq!(l.view.rings[0].label, "CPU");
+        assert!((l.view.rings[0].frac - 0.42).abs() < 1e-6);
+        assert_eq!(l.view.rings[1].frac, 0.0);
+        assert_eq!(l.view.rings[1].value, "1200");
+
+        assert_eq!(parse_color("ok", ACCENT), GOOD);
+        assert_eq!(parse_color("warn", ACCENT), WARM);
+        assert_eq!(parse_color("crit", ACCENT), CRIT);
+        assert_eq!(
+            parse_color("#12ab34", ACCENT),
+            Color32::from_rgb(0x12, 0xab, 0x34)
+        );
+        assert_eq!(parse_color("unknown", ACCENT), ACCENT);
+    }
+
+    #[test]
+    fn protocol_v2_select() {
+        let mut l = Live::default();
+        l.apply("begin");
+        l.apply("select	curve	1	silent=Silent|bal=Balanced|perf=Performance");
+        l.apply("select	plain	99	Auto|Manual");
+        l.apply("select	single	0	Only");
+        l.apply("select	empty	0	");
+        assert!(l.apply("end"));
+
+        assert_eq!(l.view.selects.len(), 3);
+        let s0 = &l.view.selects[0];
+        assert_eq!(s0.id, "curve");
+        assert_eq!(s0.selected, 1);
+        assert_eq!(s0.options.len(), 3);
+        assert_eq!(s0.options[2], ("perf".into(), "Performance".into()));
+        assert_eq!(next_select_option(s0), Some((2, "perf")));
+
+        let s1 = &l.view.selects[1];
+        assert_eq!(s1.selected, 1); // clamped to last option
+        assert_eq!(next_select_option(s1), Some((0, "Auto"))); // wraps around
+
+        assert_eq!(next_select_option(&l.view.selects[2]), None);
+    }
+
+    #[test]
+    fn protocol_v2_alerts() {
+        let mut l = Live::default();
+        let r1 = l.apply_line("alert	warn	High coolant	42 C");
+        assert!(r1.repaint);
+        assert!(r1.alert_event.is_some());
+        assert_eq!(l.alert.as_ref().unwrap().level, AlertLevel::Warn);
+        assert_eq!(l.alert_events.len(), 1);
+        let ta = alert_to_tile(l.alert.as_ref());
+        assert_eq!(ta.color, WARM);
+        assert!(ta.level > 0.5);
+
+        // Identical alert does not duplicate event
+        let r_dup = l.apply_line("alert	warn	High coolant	42 C");
+        assert!(r_dup.alert_event.is_none());
+        assert_eq!(l.alert_events.len(), 1);
+
+        // Escalate to crit
+        let r2 = l.apply_line("alert	crit	Pump stopped	0 RPM");
+        assert!(r2.alert_event.is_some());
+        assert_eq!(l.alert_events.len(), 2);
+        let ta2 = alert_to_tile(l.alert.as_ref());
+        assert_eq!(ta2.color, CRIT);
+        assert_eq!(ta2.level, 1.0);
+
+        // Info does not trigger warning/critical tile glow
+        l.apply_line("alert	info	Syncing	");
+        assert_eq!(alert_to_tile(l.alert.as_ref()), crate::alerts::Alert::CALM);
+
+        // Clear resets active alert
+        let r3 = l.apply_line("alert	clear");
+        assert!(r3.repaint);
+        assert!(l.alert.is_none());
+        assert_eq!(alert_to_tile(l.alert.as_ref()), crate::alerts::Alert::CALM);
+    }
+
+    #[test]
+    fn protocol_v2_subscriptions_and_glob() {
+        assert!(glob_match("*", "nvml/0/temp"));
+        assert!(glob_match("nvml/*", "nvml/0/temp"));
+        assert!(glob_match("*/temp*", "native/cpu/temp_pkg"));
+        assert!(glob_match("cpu/?/load", "cpu/0/load"));
+        assert!(!glob_match("cpu/?/load", "cpu/10/load"));
+        assert!(!glob_match("nvml/*", "native/cpu/load"));
+
+        let mut l = Live::default();
+        assert_eq!(l.apply_line("sub	nvml/*").sub_delta, 1);
+        assert_eq!(l.apply_line("sub	nvml/*").sub_delta, 0); // deduped
+        assert_eq!(l.apply_line("sub	@cpu.temp").sub_delta, 1);
+        assert_eq!(l.subs.len(), 2);
+        assert_eq!(l.apply_line("unsub	nvml/*").sub_delta, -1);
+        assert_eq!(l.subs, vec!["@cpu.temp"]);
+        assert_eq!(l.apply_line("unsub	*").sub_delta, -1);
+        assert!(l.subs.is_empty());
+
+        // Sensor dispatch & self-sensor loop avoidance
+        let mut store = Store::default();
+        let mut s_gpu =
+            crate::sensors::test_sensor("nvml/0/temp", "GPU", "Temp", Kind::Temperature);
+        s_gpu.target = 64.5;
+        let mut s_cpu = crate::sensors::test_sensor("native/cpu/load", "CPU", "Load", Kind::Load);
+        s_cpu.target = 37.0;
+        let mut s_self =
+            crate::sensors::test_sensor("ext.mqtt.rate", "MQTT", "Rate", Kind::Throughput);
+        s_self.target = 100.0;
+        let mut s_other =
+            crate::sensors::test_sensor("ext.openvpn.down", "OpenVPN", "Down", Kind::Throughput);
+        s_other.target = 2048.0;
+        store.sensors = vec![s_gpu, s_cpu, s_self, s_other];
+
+        let out = collect_matching_readings("mqtt", &["*".into()], &store);
+        assert!(out.contains(
+            "reading	nvml/0/temp	64.5	C
+"
+        ));
+        assert!(out.contains(
+            "reading	native/cpu/load	37	pct
+"
+        ));
+        assert!(out.contains(
+            "reading	ext.openvpn.down	2048	bps
+"
+        ));
+        assert!(!out.contains("ext.mqtt.rate"));
+
+        let filtered = collect_matching_readings("mqtt", &["nvml/*".into()], &store);
+        assert_eq!(
+            filtered,
+            "reading	nvml/0/temp	64.5	C
+"
+        );
+    }
+
+    #[test]
+    fn interact_registers_button_and_select_for_click_through() {
+        let ctx = egui::Context::default();
+        let btn_rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(80.0, 24.0));
+        let sel_rect = Rect::from_min_size(pos2(10.0, 50.0), vec2(120.0, 24.0));
+        {
+            let mut h = host();
+            h.hits.clear();
+            h.hits
+                .push(("demo".into(), HitKind::Button("go".into()), btn_rect));
+            h.hits.push((
+                "demo".into(),
+                HitKind::Select {
+                    id: "mode".into(),
+                    next_idx: 1,
+                    next_val: "quiet".into(),
+                },
+                sel_rect,
+            ));
+        }
+        crate::interact::begin_frame();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            interact(ui, true);
+        });
+        out.textures_delta.clear();
+        let rects = crate::interact::pending_rects();
+        assert_eq!(rects.len(), 2);
+        assert_eq!(rects[0], [10, 20, 90, 44]);
+        assert_eq!(rects[1], [10, 50, 130, 74]);
     }
 }

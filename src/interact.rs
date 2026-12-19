@@ -48,6 +48,11 @@ pub(crate) fn begin_frame() {
     PENDING.with(|p| p.borrow_mut().clear());
 }
 
+#[cfg(test)]
+pub(crate) fn pending_rects() -> Vec<[i32; 4]> {
+    PENDING.with(|p| p.borrow().clone())
+}
+
 /// End of a frame of the main window: publish this frame's regions.
 pub(crate) fn end_frame() {
     #[cfg(windows)]

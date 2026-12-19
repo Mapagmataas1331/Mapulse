@@ -776,6 +776,7 @@ fn run(sh: Arc<Shared>, ctx: egui::Context) {
             }
         }
         sh.store.lock().unwrap().apply(&batch);
+        crate::ext::push_readings(&sh.store);
         // a zero-delay request makes egui paint twice; one frame is enough
         ctx.request_repaint_after(Duration::from_micros(1));
         if let Some(f) = sh.notify.lock().unwrap().as_ref() {

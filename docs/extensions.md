@@ -4,7 +4,8 @@ An extension is a separate program that Mapulse starts while the extension is
 turned on. It talks to Mapulse over its **stdin / stdout**: one message per
 line, UTF-8, fields separated by a tab. Fields never contain tabs or newlines
 (replace them with spaces). Unknown messages are ignored on both sides, so
-either side can add messages later.
+either side can add messages later. Protocol version 2 is backwards-compatible
+with version 1 extensions.
 
 Official extensions live in this repository (`extensions/<name>`, workspace
 members) and are released with the app.
@@ -24,22 +25,27 @@ members) and are released with the app.
 
 | Message | Meaning |
 |---|---|
-| `hello\t1` | protocol version 1 |
+| `hello\t2` | protocol version (backwards-compatible with version 1) |
 | `set\t<key>\t<value>` | a saved setting, sent at start and whenever the user changes it |
 | `visible\t0` / `visible\t1` | the window was hidden / shown |
 | `ready` | start-up settings are all sent: declare fields and send a first view |
 | `action\t<id>` | a tile button or an action field was clicked |
+| `select\t<id>\t<index>\t<value>` | an inline tile selector was clicked; `index` is the 0-based new option index and `value` is its value |
+| `reading\t<sensor_id>\t<value>\t<unit>` | a subscribed core sensor reading, pushed on each sample tick |
 
 ## Extension to Mapulse
 
 | Message | Meaning |
 |---|---|
-| `hello\t1\t<name>\t<version>` | first line |
+| `hello\t<ver>\t<name>\t<version>` | first line (`ver` is `1` or `2`) |
 | `fields` | forget all declared settings fields |
 | `field\t<key>\t<type>\t<label>\t<value>\t<options>\t<help>` | a settings field (replaces one with the same key) |
 | `val\t<key>\t<name>\t<unit>\t<number>` | a reading |
 | `begin` ... `end` | a tile view; replaces the previous view on `end` |
 | `toast\t<text>` | a short message shown in Mapulse |
+| `alert\t<level>\t<title>\t<message>` | raise or clear a tile alert (`info`, `warn`, `crit` or `clear`) |
+| `sub\t<pattern>` | subscribe to core Mapulse sensor readings (exact id, `@role.key`, or glob with `*` / `?`) |
+| `unsub\t<pattern>` | remove a sensor subscription (`unsub\t*` or empty clears all) |
 
 Field types: `text`, `choice` (options `value=Label|value=Label`), `bool`
 (`1` / `0`), `action` (a button in Settings; clicking sends
@@ -51,17 +57,83 @@ Reading units: `bps` (bytes per second), `s` (seconds), `pct`, `bytes`, or
 any other text shown as the unit. Readings appear in the sensor list as
 `ext.<id>.<key>` and can be used in Sensor and List tiles.
 
-Inside `begin` ... `end`:
+### Tile view (`begin` ... `end`)
 
 | Message | Shown as |
 |---|---|
 | `head\t<tone>\t<text>` | status line with a dot; tone `ok`, `warn`, `bad` or `idle` |
 | `line\t<text>\t<dim text>` | a line; a line that starts with a digit and has no dim text is drawn large |
-| `graph\t<key>\t<key>...` | readings plotted together, with the peak |
+| `ring\t<label>\t<frac>\t<value>\t<tone>` | compact radial gauge (`frac` in `0.0..=1.0`); empty `value` displays percentage |
+| `bar\t<label>\t<frac>\t<value>\t<tone>` | horizontal progress bar (`frac` in `0.0..=1.0`) with optional label and value |
+| `graph\t<key>\t<key>...` | readings plotted together |
 | `row\t<label>\t<value>\t<hint>` | two rows per line; hint `down` / `up` colours the label |
+| `select\t<id>\t<selected>\t<opt1>|<opt2>|...` | inline clickable selector pill; options use `Label` or `value=Label`, `selected` is 0-based |
 | `button\t<id>\t<label>\t<style>` | a button row at the bottom; style `primary`, `danger`, `normal` or `off` (not clickable) |
 
-Tile buttons stay clickable while the window is click-through.
+Colour tones for `bar` and `ring`: `ok`, `warn`, `hot`, `bad`/`crit`,
+`idle`, `accent`, `cool`, `cold`, `down`, `up`, or a `#RRGGBB` hex colour
+(empty defaults to the accent colour).
+
+Tile buttons and inline selectors stay clickable while the window is
+click-through.
+
+### Alerts
+
+Send `alert\t<level>\t<title>\t<message>` outside `begin` ... `end`:
+
+```text
+alert	warn	High coolant temp	44 C
+alert	crit	Pump stopped	0 RPM
+alert	clear
+```
+
+- `warn` and `crit` highlight the tile using Mapulse's alert-opacity and glow
+  styling, show a tinted alert strip inside the tile, and emit an alert event
+  for Mapulse's notification system.
+- `info` shows an informational strip without triggering warning/critical glow.
+- Repeating the exact same alert does not re-fire notification events until the
+  alert changes or is cleared with `alert\tclear`.
+
+### Core sensor subscriptions
+
+Bridge and exporter extensions (such as in-game OSDs, USB mini-displays, or
+Home Assistant / MQTT / Prometheus exporters) can subscribe to Mapulse's live
+hardware sensors instead of polling hardware themselves:
+
+```text
+sub	@cpu.temp
+sub	nvml/*
+```
+
+On each sample tick, Mapulse writes matching readings to the extension's stdin:
+
+```text
+reading	@cpu.temp	62.5	C
+reading	nvml/0/temp	58	C
+reading	nvml/0/load	41	pct
+```
+
+- Role subscriptions (`@cpu.temp`, `@gpu.load`, `@ram.used`, etc.) are echoed
+  with their `@role.key` so extensions stay portable across backends and OSes.
+- Exact IDs and globs (`*` and `?`) are matched against fresh sensor IDs; an
+  extension's own `ext.<id>.*` readings are skipped to avoid echo loops.
+- When no extension has active subscriptions, Mapulse does no subscription work
+  on sample ticks.
+- Send `unsub\t<pattern>` to remove one pattern, or `unsub\t*` to unsubscribe
+  from everything.
+
+### Example v2 tile view
+
+```text
+begin
+head	ok	Cooling Profile
+ring	Pump	0.72	2150	cool
+ring	Case	0.45		ok
+bar	Coolant	0.62	34.5 C	warn
+select	profile	1	silent=Silent|bal=Balanced|perf=Performance
+button	refresh	Sync	normal
+end
+```
 
 ## The official list
 

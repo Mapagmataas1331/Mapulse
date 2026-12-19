@@ -149,8 +149,7 @@ pub fn of_tile(cfg: &Config, st: &Store, tile: &Tile) -> Alert {
     let t = &cfg.thresholds;
     let r = |role| st.role(role);
     match tile.kind {
-        // extensions show their own state
-        TileKind::Extension => Alert::CALM,
+        TileKind::Extension => crate::ext::tile_alert(&tile.ext),
         TileKind::Cpu | TileKind::CpuDetail => {
             let mut a = temp(cfg, r(Role::CpuTemp), 0.0).max(load(
                 cfg,
