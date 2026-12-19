@@ -170,3 +170,22 @@ OpenVPN Connect. The state comes from the end of OpenVPN Connect's log (re-read
 only when it changes) and the speeds from the tunnel adapter's counters. The
 optional hotkey is registered by the extension itself, so it works while
 Mapulse is hidden or click-through.
+
+## Cooling extension
+
+`extensions/cooling`, Windows and Linux (Protocol v2). Bridges **FanControl**
+on Windows and **CoolerControl** (`coolercontrold` local REST API) on Linux:
+
+- **Windows (FanControl):** auto-discovers FanControl (or uses a custom folder
+  or executable path from Settings), lists saved `.json` profiles from its
+  `Configurations` folder, switches profiles with `FanControl.exe -c <file> -m`,
+  and subscribes to Mapulse's core fan, pump, and temperature sensors for live
+  gauges.
+- **Linux (CoolerControl):** talks to `coolercontrold` over local HTTP (default
+  `http://127.0.0.1:11987`, configurable in Settings) to list and switch
+  cooling modes (`/modes`, `/modes-active`) and display live fan/pump RPM,
+  duty, and coolant temperature from `/status`.
+- Shows radial gauges (`ring`) for top fans and pumps, a progress `bar` for
+  coolant temperature or peak duty, an inline profile/mode `select` pill, and
+  optional critical alerts if a previously spinning fan or pump drops to 0 RPM
+  or coolant temperature climbs too high.

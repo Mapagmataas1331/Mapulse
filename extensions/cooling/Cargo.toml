@@ -1,0 +1,11 @@
+[package]
+name = "mapulse-ext-cooling"
+version = "0.1.0"
+edition = "2024"
+description = "Cooling control extension for Mapulse: FanControl (Windows) and CoolerControl (Linux) profiles, gauges and alerts"
+license-file = "../../LICENSE"
+publish = false
+
+[[bin]]
+name = "mapulse-ext-cooling"
+path = "src/main.rs"

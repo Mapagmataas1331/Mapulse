@@ -1360,6 +1360,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mapulse-ext-cooling"
+version = "0.1.0"
+
+[[package]]
 name = "mapulse-ext-openvpn"
 version = "0.1.2"
 dependencies = [

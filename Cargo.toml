@@ -8,7 +8,7 @@ build = "build.rs"
 
 [workspace]
 # official extensions (docs/extensions.md), built and released with the app
-members = ["extensions/openvpn"]
+members = ["extensions/openvpn", "extensions/cooling"]
 
 [dependencies]
 egui = "0.37"
@@ -90,4 +90,5 @@ debug = false
 
 [profile.dev.package."*"]
 opt-level = 2
+
 

@@ -52,6 +52,7 @@ jobs:
           mkdir -p out
           for a in x86_64 aarch64; do
             cargo zigbuild --release --target $a-unknown-linux-gnu.2.28
+            cargo zigbuild --release -p mapulse-ext-cooling --target $a-unknown-linux-gnu.2.28
             d=mapulse-linux-$a
             mkdir -p $d
             cp target/$a-unknown-linux-gnu/release/mapulse LICENSE THIRD_PARTY.md $d/
@@ -63,7 +64,9 @@ jobs:
         if: steps.v.outputs.skip != 'true'
         with:
           name: linux
-          path: out/*.tar.gz
+          path: |
+            out/*.tar.gz
+            out/mapulse-ext-*
 
   release:
     needs: linux
@@ -121,7 +124,7 @@ jobs:
 
       - name: Build extensions
         if: steps.v.outputs.skip != 'true'
-        run: cargo build --release -p mapulse-ext-openvpn
+        run: cargo build --release -p mapulse-ext-openvpn -p mapulse-ext-cooling
 
       - uses: actions/download-artifact@v4
         if: steps.v.outputs.skip != 'true'
@@ -154,8 +157,25 @@ jobs:
             "url = `"https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/mapulse-ext-openvpn.exe`"",
             "sha256 = `"$((Get-FileHash $ep -Algorithm SHA256).Hash.ToLower())`"",
             "size = $((Get-Item $ep).Length)", "")
+          Copy-Item target\release\mapulse-ext-cooling.exe $out
+          Copy-Item linux\mapulse-ext-cooling-linux-* $out
+          $cv = (Select-String -Path extensions\cooling\Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $ext += "[[extension]]", "id = `"cooling`"", "name = `"Cooling`"",
+            "description = `"FanControl (Windows) and CoolerControl (Linux) profile switching, live fan/pump gauges and zero-RPM alerts.`"",
+            "version = `"$cv`"", ""
+          foreach ($entry in @(
+            @{ target = "windows-x86_64"; file = "mapulse-ext-cooling.exe" },
+            @{ target = "linux-x86_64";   file = "mapulse-ext-cooling-linux-x86_64" },
+            @{ target = "linux-aarch64";  file = "mapulse-ext-cooling-linux-aarch64" }
+          )) {
+            $cp = "$out\$($entry.file)"
+            $ext += "[[extension.files]]", "target = `"$($entry.target)`"",
+              "url = `"https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($entry.file)`"",
+              "sha256 = `"$((Get-FileHash $cp -Algorithm SHA256).Hash.ToLower())`"",
+              "size = $((Get-Item $cp).Length)", ""
+          }
           [IO.File]::WriteAllText("$PWD\$out\extensions.toml", ($ext -join "`n"))
-          $files = @("mapulse.exe", "mapulse-sensord.exe", "Mapulse-windows-x64.zip", "mapulse-ext-openvpn.exe", "extensions.toml") + (Get-ChildItem linux\*.tar.gz | ForEach-Object { $_.Name })
+          $files = @("mapulse.exe", "mapulse-sensord.exe", "Mapulse-windows-x64.zip", "mapulse-ext-openvpn.exe", "mapulse-ext-cooling.exe", "extensions.toml") + (Get-ChildItem linux\* | ForEach-Object { $_.Name })
           $sums = foreach ($f in $files) { "$((Get-FileHash "$out\$f" -Algorithm SHA256).Hash.ToLower())  $f" }
           [IO.File]::WriteAllText("$PWD\$out\SHA256SUMS", (($sums -join "`n") + "`n"))
           $base = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag"
@@ -198,3 +218,4 @@ jobs:
               throw "gh release create failed"
             }
           }
+
