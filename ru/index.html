@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- Pre-paint theme: same cookie as every ma.cyou site (ma.theme = {"mode":"dark|light|system","accentH":n}), then the system setting. -->
+  <script>(function(){try{var d=document.documentElement,c=('; '+document.cookie).split('; ma.theme='),s={};if(c.length>1)try{s=JSON.parse(decodeURIComponent(c[1].split(';')[0]))||{}}catch(e){}if(!s.mode)try{s=JSON.parse(localStorage.getItem('ma.theme')||'{}')||{}}catch(e){}var m=s.mode;d.classList.toggle('dark',m==='dark'||(m!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches));if(typeof s.accentH==='number')d.style.setProperty('--accent-h',String(s.accentH));d.classList.add('js')}catch(e){}})()</script>
+  <title>Mapulse — лёгкий монитор железа для Windows и Linux</title>
+  <meta name="description" content="Mapulse — лёгкий монитор железа на Rust для Windows и Linux: температуры, вентиляторы с реальной скоростью вращения, CPU, GPU, ОЗУ, сеть, диски и ИБП в настраиваемых плитках. Заставка, трей и 0% нагрузки в фоне.">
+  <meta name="keywords" content="Mapulse, Тимофей Анашин, Mapagmataas, монитор железа, мониторинг ПК, температура CPU, температура GPU, скорость вентиляторов, ИБП, NUT, заставка, Windows, Linux, Wayland, Rust, датчики">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+  <link rel="canonical" href="https://pulse.ma.cyou/ru/">
+  <link rel="alternate" hreflang="en" href="https://pulse.ma.cyou/">
+  <link rel="alternate" hreflang="ru" href="https://pulse.ma.cyou/ru/">
+  <link rel="alternate" hreflang="x-default" href="https://pulse.ma.cyou/">
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/images/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <link rel="preload" href="/assets/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/assets/site.css">
+  <meta name="theme-color" content="#12141c" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f7f6fb" media="(prefers-color-scheme: light)">
+  <meta name="color-scheme" content="dark light">
+  <meta name="author" content="Timofey Anashin (Mapagmataas)">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Mapulse">
+  <meta property="og:url" content="https://pulse.ma.cyou/ru/">
+  <meta property="og:title" content="Mapulse — лёгкий монитор железа для Windows и Linux">
+  <meta property="og:description" content="Температуры, вентиляторы, нагрузка, диски и ИБП в подвижных плитках для Windows и Linux. Около 0,4% одного потока CPU и 9 МБ ОЗУ, режим заставки и 0% нагрузки в трее.">
+  <meta property="og:locale" content="ru_RU">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:image" content="https://pulse.ma.cyou/images/og.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Mapulse: лёгкий монитор железа для Windows и Linux. Окно Mapulse с плитками CPU, GPU, памяти, вентиляторов, сети, дисков и температур.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Mapulse — лёгкий монитор железа для Windows и Linux">
+  <meta name="twitter:description" content="Температуры, вентиляторы, нагрузка, диски и ИБП на Windows и Linux. Режим заставки и 0% нагрузки, пока окно скрыто.">
+  <meta name="twitter:image" content="https://pulse.ma.cyou/images/og.png">
+  <meta name="twitter:image:alt" content="Mapulse: лёгкий монитор железа для Windows и Linux. Окно Mapulse с плитками CPU, GPU, памяти, вентиляторов, сети, дисков и температур.">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "@id": "https://pulse.ma.cyou/#app",
+    "name": "Mapulse",
+    "operatingSystem": "Windows, Linux",
+    "applicationCategory": "UtilitiesApplication",
+    "description": "Лёгкий монитор железа на Rust для Windows и Linux: температуры, вентиляторы с реальной скоростью вращения, CPU, GPU, ОЗУ, сеть, диски и ИБП в настраиваемых плитках. Режим заставки и 0% нагрузки в трее.",
+    "url": "https://pulse.ma.cyou/ru/",
+    "image": "https://pulse.ma.cyou/images/og.png",
+    "screenshot": [
+      "https://pulse.ma.cyou/images/hero-main.webp",
+      "https://pulse.ma.cyou/images/preset-ups.webp"
+    ],
+    "isAccessibleForFree": true,
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "featureList": [
+      "Температуры CPU, GPU, материнской платы, ОЗУ, дисков и ACPI",
+      "Вентиляторы, вращающиеся с реальными оборотами (замедленно в 30 раз)",
+      "Мониторинг ИБП (Megatec/Voltronic по USB и NUT)",
+      "Семь пресетов в один клик, включая Overclocker и OLED desktop",
+      "Прозрачное или безрамочное окно, поверх окон и режим click-through",
+      "Работа в трее с нулевой нагрузкой, пока окно скрыто",
+      "Windows и Linux (x86_64 и ARM64, Wayland и X11)",
+      "Заставка: .scr для Windows с живым предпросмотром или экран простоя в Linux"
+    ],
+    "sameAs": ["https://github.com/Mapagmataas1331/Mapulse", "https://projects.ma.cyou/ru/p/mapulse"],
+    "author": { "@id": "https://ma.cyou/#person" }
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    "name": "Mapulse",
+    "url": "https://pulse.ma.cyou/ru/",
+    "inLanguage": "ru",
+    "about": { "@id": "https://pulse.ma.cyou/#app" },
+    "author": { "@id": "https://ma.cyou/#person" }
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Person",
+    "@id": "https://ma.cyou/#person",
+    "name": "Timofey Anashin",
+    "givenName": "Timofey",
+    "familyName": "Anashin",
+    "alternateName": ["Mapagmataas", "Тимофей Анашин"],
+    "url": "https://ma.cyou/"
+  }
+  </script>
+</head>
+<body>
+  <a class="skip" href="#main">Перейти к содержимому</a>
+  <div class="sky" aria-hidden="true"></div>
+
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></symbol>
+    <symbol id="i-temp" viewBox="0 0 24 24"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></symbol>
+    <symbol id="i-fan" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.8"/><path d="M12 10.2C10.5 6 11.5 3 14 3c2 0 2.6 2.6.6 5M13.8 12c4.2-1.5 7.2-.5 7.2 2 0 2-2.6 2.6-5 .6M12 13.8c1.5 4.2.5 7.2-2 7.2-2 0-2.6-2.6-.6-5M10.2 12C6 13.5 3 12.5 3 10c0-2 2.6-2.6 5-.6"/></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx=".5"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></symbol>
+    <symbol id="i-net" viewBox="0 0 24 24"><path d="M8 4v16M4 16l4 4 4-4M16 20V4M12 8l4-4 4 4"/></symbol>
+    <symbol id="i-ups" viewBox="0 0 24 24"><rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 11v2M11.5 9.5 9 12.5h3l-1.5 3"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z"/></symbol>
+    <symbol id="i-window" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5" stroke-dasharray="3.2 2.8"/><path d="M8 12h8"/></symbol>
+    <symbol id="i-tray" viewBox="0 0 24 24"><path d="M3 13h5l1 3h6l1-3h5M5 13l2-8h10l2 8v6H5z"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 8H4c0-1 2-2 2-8zM10 20a2 2 0 0 0 4 0"/></symbol>
+    <symbol id="i-layout" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="10" rx="1.5"/><rect x="13" y="3" width="8" height="6" rx="1.5"/><rect x="13" y="11" width="8" height="10" rx="1.5"/><rect x="3" y="15" width="8" height="6" rx="1.5"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h8M18 7h2M4 17h2M12 17h8"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></symbol>
+    <symbol id="i-disk" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="8" ry="2.6"/><path d="M4 5.5v13c0 1.4 3.6 2.6 8 2.6s8-1.2 8-2.6v-13M4 12c0 1.4 3.6 2.6 8 2.6s8-1.2 8-2.6"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+  </svg>
+
+  <header class="header">
+    <div class="wrap">
+      <a class="brand" href="/ru/" aria-label="Mapulse — главная"><img src="/images/apple-touch-icon.png" alt="" width="30" height="30"><span>pulse<span class="tld">.ma.cyou</span></span></a>
+      <nav class="nav" aria-label="Основная навигация">
+        <a href="#features">Возможности</a>
+        <a href="#efficiency">Лёгкость</a>
+        <a href="#presets">Пресеты</a>
+        <a href="#faq">Частые вопросы</a>
+        <a class="nav-gh" href="https://github.com/Mapagmataas1331/Mapulse">GitHub</a>
+        <a class="nav-ma" href="https://ma.cyou/ru/">ma.cyou</a>
+        <a href="/" hreflang="en" lang="en" aria-label="English version">EN</a>
+        <a class="nav-cta" href="#download">Скачать</a>
+        <button class="icon-btn" id="theme" type="button" aria-label="Переключить тему">
+          <svg class="icon-moon" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-moon"/></svg>
+          <svg class="icon-sun" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Hero -->
+    <div class="wrap hero">
+      <p class="tag rise" style="animation-delay:20ms"><span class="dot"></span><span id="eyebrow">Монитор железа для Windows и Linux</span></p>
+      <h1 class="rise" style="animation-delay:60ms">
+        <span class="wordmark"><span class="a">ma</span><span class="b">pulse</span></span>
+        <span class="subtitle">Лёгкий монитор железа</span>
+      </h1>
+      <p class="lead rise" style="animation-delay:140ms">
+        Температуры, вентиляторы с реальной скоростью вращения, CPU, GPU, память, сеть, диски и ваш ИБП — в виде контрастных плиток, которые можно двигать, масштабировать и делать прозрачными. Лёгкая альтернатива системным виджетам Wallpaper Engine, и <b>нулевая нагрузка</b>, пока окно скрыто.
+      </p>
+      <div class="cta rise" style="animation-delay:200ms">
+        <a class="btn btn-primary" id="hero-dl" href="#download"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-down"/></svg><span id="hero-dl-label">Скачать</span></a>
+        <a class="btn btn-ghost" href="#presets">Смотреть пресеты</a>
+      </div>
+      <div class="hero-meta rise" style="animation-delay:240ms">
+        <span class="tag">~0,4% одного потока CPU</span>
+        <span class="tag">~9 МБ ОЗУ</span>
+        <span class="tag">0% в трее</span>
+        <span class="tag">Windows и Linux</span>
+        <span class="tag">нативный Rust, без рантайма</span>
+      </div>
+      <figure class="surface hero-shot rise" style="animation-delay:300ms">
+        <img src="/images/hero-main.webp" width="868" height="727" alt="Окно Mapulse в пресете Dashboard: шкалы CPU, GPU и памяти, три вращающихся вентилятора, сеть, диски, список температур, часы и сводка системы." fetchpriority="high">
+      </figure>
+      <p class="hero-caption">Пресет Dashboard на реальном ПК. Каждую плитку можно передвинуть, растянуть или заменить.</p>
+    </div>
+
+    <!-- Features -->
+    <section id="features" class="wrap">
+      <div class="sec-head reveal">
+        <p class="kicker">Что показывает</p>
+        <h2>Всё о вашем ПК на одном спокойном экране.</h2>
+        <p>Выберите нужные датчики, расставьте плитки и просто забудьте про программу. Цвета состояния меняются от холодного до критического, а пороги полностью настраиваются.</p>
+      </div>
+
+      <div class="bento">
+        <article class="surface card s4 reveal">
+          <span class="ico"><svg aria-hidden="true"><use href="#i-temp"/></svg></span>
+          <h3>Все температуры</h3>
+          <p>Пакет и ядра CPU, GPU и hotspot, материнская плата и Super I/O, модули ОЗУ, SMART-температуры дисков и зоны ACPI — в понятной цветовой шкале.</p>
+          <div class="thermo" aria-hidden="true">
+            <div class="thermo-bar"></div>
+            <div class="thermo-scale"><span>холодно</span><span>норма</span><span>тепло</span><span>горячо</span><span>крит.</span></div>
+          </div>
+        </article>
+
+        <article class="surface card s8 reveal" id="fans">
+          <span class="ico"><svg aria-hidden="true"><use href="#i-fan"/></svg></span>
+          <h3>Вентиляторы вращаются с реальной скоростью</h3>
+          <p>Иконка крутится пропорционально настоящим оборотам, замедленным в 30 раз, чтобы движение было видно: 600 об/мин — один оборот за 3 секунды, 1800 об/мин — один оборот в секунду, 0 об/мин — стоит на месте. Скорость меняется плавно. Для помп СЖО есть отдельная иконка крыльчатки.</p>
+          <div class="fanlab">
+            <div class="fan-big" data-fan data-rpm="1180" id="bigfan" role="img" aria-label="Анимированный вентилятор"></div>
+            <div class="fan-read">
+              <div class="rpm"><span id="rpm-val">1180</span><small>rpm</small></div>
+              <div class="turn" id="rpm-turn">1 оборот за 1,5 с</div>
+              <input class="range focusable" id="rpm" type="range" min="0" max="3000" step="10" value="1180" aria-label="Скорость вентилятора в об/мин">
+              <div class="range-note">Подвигайте ползунок, чтобы проверить. В программе он следует за реальным датчиком.</div>
+              <div class="fan-row">
+                <div class="fan-mini"><div data-fan data-rpm="708" aria-hidden="true"></div><b>708</b>Fan 2</div>
+                <div class="fan-mini"><div data-fan data-rpm="1172" aria-hidden="true"></div><b>1172</b>Fan 5</div>
+                <div class="fan-mini"><div data-fan data-rpm="0" aria-hidden="true"></div><b>0</b>GPU</div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="surface card s4 reveal">
+          <span class="ico"><svg aria-hidden="true"><use href="#i-cpu"/></svg></span>
+          <h3>Загрузка CPU, GPU и ОЗУ</h3>
+          <p>Кольца загрузки, столбики по потокам, частоты, энергопотребление, VRAM, выделенная память и её частота. Для видеокарт NVIDIA — полные данные через NVML.</p>
+          <div class="threads" aria-hidden="true"><i style="height:46%"></i><i style="height:72%"></i><i style="height:34%"></i><i style="height:28%"></i><i style="height:38%"></i><i style="height:52%"></i><i style="height:40%"></i><i style="height:84%"></i></div>
+        </article>
+
+        <article class="surface card s4 reveal">
+          <span class="ico"><svg aria-hidden="true"><use href="#i-net"/></svg></span>
+          <h3>Сеть и диски</h3>
+          <p>Приём и отдача со спарклайнами. Чтение, запись и занятость по каждому диску, а также свободное место на всех томах.</p>
+          <div class="rows" aria-hidden="true">
+            <div><span class="c-down">DOWN</span><b>793 B/s</b></div>
+            <div><span class="c-up">UP</span><b>1 KB/s</b></div>
+            <div><span>C:</span><b class="c-ok">56% из 893 ГБ</b></div>
+          </div>
+        </article>
+
+        <article class="surface card s4 reveal">
+          <span class="ico"><svg aria-hidden="true"><use href="#i-bell"/></svg></span>
+          <h3>Плитки сами привлекают внимание</h3>
+          <p>Опциональная прозрачность по тревоге: спокойные плитки приглушаются, а датчик, который перегрелся, быстро растёт или остановился, <b>выходит на передний план</b> с подсветкой цвета статуса.</p>
+        </article>
+
+        <article class="surface card shot-card split s8 reveal" id="ups">
+          <div class="body">
+            <span class="ico"><svg aria-hidden="true"><use href="#i-ups"/></svg></span>
+            <h3>Встроенный монитор ИБП</h3>
+            <p>Отдельный пресет ИБП читает входное и выходное напряжение, нагрузку, частоту, заряд батареи и температуру напрямую по USB — <b>без установки драйверов</b> для моделей Megatec/Voltronic. Другие производители работают через NUT.</p>
+            <ul class="list">
+              <li>Уровень заряда и расчёт времени автономной работы с явной пометкой, что это оценка</li>
+              <li>Уведомления о переходе на батарею, низком заряде, неисправности и перегреве</li>
+              <li>Журнал в CSV раз в минуту (даже когда окно скрыто) и маркеры для сравнения температур до и после изменений</li>
+              <li>Включение/выключение пищалки и 10-секундный тест батареи. Команды выключения отправить нельзя.</li>
+            </ul>
+          </div>
+          <img src="/images/preset-ups.webp" width="640" height="400" loading="lazy" alt="Пресет ИБП в Mapulse: входное и выходное напряжение, нагрузка, заряд батареи, температура, расчётное время работы и статус питания от сети.">
+        </article>
+
+        <article class="surface card s4 reveal">
+          <span class="ico"><svg aria-hidden="true"><use href="#i-moon"/></svg></span>
+          <h3>Защита OLED</h3>
+          <p>Сдвиг пикселей по малой орбите, затемнение при простое, скрытие заголовков и чисто чёрный режим без рамок, чтобы неиспользуемые пиксели были полностью выключены. Достаточно шевельнуть мышкой — и всё просыпается.</p>
+        </article>
+
+        <article class="surface card s4 reveal">
+          <span class="ico"><svg aria-hidden="true"><use href="#i-layout"/></svg></span>
+          <h3>Свободная раскладка плиток</h3>
+          <p>Перетаскивайте мышью, тяните за угол для изменения размера, добавляйте, удаляйте, переименовывайте и дублируйте. Пропорциональная сетка масштабируется вместе с окном, а отмена и повтор работают для любого действия.</p>
+        </article>
+
+        <article class="surface card s4 reveal">
+          <span class="ico"><svg aria-hidden="true"><use href="#i-window"/></svg></span>
+          <h3>Прозрачное или без рамок</h3>
+          <p>Фон окна и плиток — от плотного до полностью прозрачного. Можно скрыть рамку, закрепить поверх всех окон или на рабочем столе, включить прозрачность для кликов (click-through) и убрать кнопку с панели задач.</p>
+        </article>
+
+        <article class="surface card s4 reveal">
+          <span class="ico"><svg aria-hidden="true"><use href="#i-tray"/></svg></span>
+          <h3>Ноль работы в трее</h3>
+          <p>Закройте окно в трей — и поток опроса просто уснёт. Никаких таймеров и фонового опроса. <b>Ctrl+Alt+M</b> возвращает окно из любой программы, а запуск можно сделать скрытым вместе с системой.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Efficiency -->
+    <section id="efficiency" class="wrap">
+      <div class="sec-head reveal">
+        <p class="kicker">Эффективность</p>
+        <h2>Создан, чтобы не мешать.</h2>
+        <p>Монитор железа не должен быть самой тяжёлой программой на компьютере. Mapulse рисует компактным программным рендерером, перерисовывает только изменившиеся участки и читает только то, что реально выведено на экран.</p>
+      </div>
+      <div class="stats">
+        <div class="surface stat reveal">
+          <div class="num">0.4<small>%</small></div>
+          <div class="what">одного потока CPU</div>
+          <p>При открытом окне и живом обновлении всех плиток.</p>
+          <div class="meter" aria-hidden="true"><i style="width:4%"></i></div>
+        </div>
+        <div class="surface stat reveal">
+          <div class="num">9<small>МБ</small></div>
+          <div class="what">ОЗУ при открытом окне</div>
+          <p>Без браузерного движка, без рантайма и без GPU-контекста.</p>
+          <div class="meter" aria-hidden="true"><i style="width:7%"></i></div>
+        </div>
+        <div class="surface stat reveal">
+          <div class="num">0<small>%</small></div>
+          <div class="what">CPU, пока скрыт</div>
+          <p>Свёрнутый или в трее не делает ничего и занимает около 4,5 МБ.</p>
+          <div class="meter" aria-hidden="true"><i style="width:0"></i></div>
+        </div>
+      </div>
+      <div class="how">
+        <div class="reveal"><h3>Скрыт — значит спит</h3><p>Поток опроса блокируется, пока окно скрыто, свёрнуто или в трее. Никаких таймеров и опроса впустую.</p></div>
+        <div class="reveal"><h3>Перерисовка только изменений</h3><p>Вращающийся вентилятор обновляет несколько тысяч пикселей, а не всё окно. Кадры рисуются только при реальном изменении.</p></div>
+        <div class="reveal"><h3>Один запрос, дешёвые источники</h3><p>Счётчики Windows за один запрос, NVIDIA напрямую через NVML и простое чтение памяти, если запущен HWiNFO.</p></div>
+        <div class="reveal"><h3>Ничего лишнего в системе</h3><p>Компактное нативное приложение без установки сред выполнения. Служба датчиков запускается по требованию и останавливается через 15 секунд после выхода.</p></div>
+      </div>
+      <p class="footnote">Замерено на ПК разработчика (Core i7-9700KF, Windows 11) с раскладкой Dashboard по умолчанию и обновлением раз в секунду. Итоговые цифры зависят от раскладки, числа вентиляторов и активных источников датчиков.</p>
+    </section>
+
+    <!-- Presets / screenshots -->
+    <section id="presets" class="wrap">
+      <div class="sec-head reveal">
+        <p class="kicker">Пресеты и скриншоты</p>
+        <h2>Семь готовых видов в один клик.</h2>
+        <p>Выберите пресет в настройках — и готово, либо возьмите его за основу и настройте под себя. Ваши изменения сохраняются как раскладка Custom, к которой всегда можно вернуться.</p>
+      </div>
+      <div class="chips reveal" role="group" aria-label="Пресеты" id="chips">
+        <button class="chip" type="button" aria-pressed="true" data-i="0">Dashboard</button>
+        <button class="chip" type="button" aria-pressed="false" data-i="1">Overclocker</button>
+        <button class="chip" type="button" aria-pressed="false" data-i="2">Fans &amp; cooling</button>
+        <button class="chip" type="button" aria-pressed="false" data-i="3">OLED desktop</button>
+        <button class="chip" type="button" aria-pressed="false" data-i="4">Minimal widget</button>
+        <button class="chip" type="button" aria-pressed="false" data-i="5">Gamer overlay</button>
+        <button class="chip" type="button" aria-pressed="false" data-i="6">UPS</button>
+      </div>
+      <div class="surface gallery reveal">
+        <div class="stage"><img id="g-img" src="/images/preset-dashboard.webp" width="760" height="500" alt="Пресет Dashboard."></div>
+        <div class="gal-text" aria-live="polite">
+          <h3 id="g-title">Dashboard</h3>
+          <p id="g-text">Всё сразу: CPU, GPU, память, вентиляторы, сеть, диски, температуры, часы и сведения о системе.</p>
+          <ul class="list" id="g-list"></ul>
+        </div>
+      </div>
+
+      <div class="sets">
+        <a class="surface card set reveal" href="/images/settings-presets.webp" target="_blank" rel="noopener"><img src="/images/settings-presets.webp" width="900" height="640" loading="lazy" alt="Настройки Mapulse, вкладка Пресеты с карточками предпросмотра."><b>Пресеты в настройках</b><span>Отдельное окно настроек с выбором пресетов в один клик.</span></a>
+        <a class="surface card set reveal" href="/images/settings-fans.webp" target="_blank" rel="noopener"><img src="/images/settings-fans.webp" width="900" height="640" loading="lazy" alt="Настройки Mapulse, вкладка Вентиляторы и помпы со списком вентиляторов, ролями и иконками."><b>Вентиляторы и помпы</b><span>Переименование, роли и отметка для водяных помп.</span></a>
+        <a class="surface card set reveal" href="/images/settings-sensors.webp" target="_blank" rel="noopener"><img src="/images/settings-sensors.webp" width="900" height="640" loading="lazy" alt="Настройки Mapulse, вкладка Датчики со списком всех источников и сенсоров."><b>Все датчики</b><span>Просмотр всех доступных сенсоров и добавление любой плитки.</span></a>
+      </div>
+    </section>
+
+    <!-- Sensors -->
+    <section id="sensors" class="wrap">
+      <div class="sec-head reveal">
+        <p class="kicker">Источники данных</p>
+        <h2>Работает на любом современном ПК — с HWiNFO или без него.</h2>
+        <p>На Windows базовые показатели работают сразу, а датчики CPU и материнской платы требуют разовой настройки. На Linux Mapulse читает hwmon, thermal zones, GPU AMD/Intel, NVIDIA через NVML, диски, тома и службы systemd без какой-либо дополнительной установки.</p>
+      </div>
+      <div class="src">
+        <article class="surface card reveal"><h3>Счётчики Windows</h3><p>Загрузка CPU по потокам, память, диски, сеть, термальные зоны ACPI, а также нагрузка и VRAM для GPU AMD и Intel.</p><div class="needs">нужно: <b>ничего</b></div></article>
+        <article class="surface card reveal"><h3>NVIDIA NVML</h3><p>Температура GPU, нагрузка, VRAM, частоты, мощность и лимиты, обороты вентиляторов, энкодер и декодер прямо из драйвера.</p><div class="needs">нужно: <b>драйвер NVIDIA</b></div></article>
+        <article class="surface card reveal"><h3>Драйверные датчики</h3><p>Температуры пакета и ядер CPU, частоты и мощность, датчики платы, все вентиляторы и напряжения, DIMM, диски, СЖО и БП.</p><div class="needs">нужно: <b>PawnIO + служба датчиков</b>, один раз</div></article>
+        <article class="surface card reveal"><h3>HWiNFO (если запущен)</h3><p>Всё, что видит HWiNFO, читается из его общей памяти почти без затрат. Определяется автоматически и не обязателен.</p><div class="needs">нужно: <b>HWiNFO</b> с включённым Shared Memory</div></article>
+      </div>
+    </section>
+
+    <!-- Download -->
+    <section id="download" class="wrap">
+      <div class="sec-head reveal">
+        <p class="kicker">Скачать</p>
+        <h2>Получить Mapulse.</h2>
+        <p>Последняя сборка для Windows и Linux. Выберите пакет ниже или нажмите кнопку для вашей системы.</p>
+      </div>
+      <div class="dl">
+        <div class="surface dl-card reveal" data-os="windows" id="dl-windows">
+          <div class="dl-top">
+            <img src="/images/app-icon.png" width="256" height="256" alt="" loading="lazy">
+            <div>
+              <h3>Windows</h3>
+              <div class="ver" data-dl-ver><a href="https://github.com/Mapagmataas1331/Mapulse/releases/latest">Последний релиз</a></div>
+            </div>
+          </div>
+          <p class="dl-blurb">ZIP-архив с <code>mapulse.exe</code>, службой датчиков <code>mapulse-sensord.exe</code> и заставкой <code>mapulse.scr</code>. Без установщика и без сторонних сред выполнения.</p>
+          <a class="btn btn-primary" data-asset="Mapulse-windows-x64.zip" href="https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/Mapulse-windows-x64.zip">
+            <svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-down"/></svg><span>Скачать ZIP</span>
+          </a>
+          <p class="dl-alt">Только приложение без службы датчиков и заставки: <a data-asset="mapulse.exe" href="https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse.exe">отдельный <code>mapulse.exe</code></a></p>
+          <p class="dl-released" data-dl-date></p>
+          <ul class="dl-files">
+            <li data-file="Mapulse-windows-x64.zip">
+              <div class="dl-file-head"><span class="dl-file-name">Mapulse-windows-x64.zip</span><span class="dl-file-size" data-size></span></div>
+              <div class="dl-hash" hidden><span>SHA-256</span> <code data-sha></code> <button class="chip copy" type="button" hidden data-copy-sha>Копировать</button></div>
+            </li>
+            <li data-file="mapulse.exe">
+              <div class="dl-file-head"><span class="dl-file-name">mapulse.exe</span><span class="dl-file-size" data-size></span></div>
+              <div class="dl-hash" hidden><span>SHA-256</span> <code data-sha></code> <button class="chip copy" type="button" hidden data-copy-sha>Копировать</button></div>
+            </li>
+          </ul>
+          <p class="dl-note">Требуется 64-разрядная Windows (разрабатывается на Windows 11). Заставка включается в Settings &rarr; Behavior &rarr; <i>Use as Windows screensaver</i> и появляется как <i>Mapulse</i> в настройках заставок Windows с живым предпросмотром. Права администратора не нужны; выключение возвращает прежнюю заставку.</p>
+        </div>
+        <div class="surface dl-card reveal" data-os="linux" id="dl-linux">
+          <div class="dl-top">
+            <img src="/images/app-icon.png" width="256" height="256" alt="" loading="lazy">
+            <div>
+              <h3>Linux</h3>
+              <div class="ver" data-dl-ver><a href="https://github.com/Mapagmataas1331/Mapulse/releases/latest">Последний релиз</a></div>
+            </div>
+          </div>
+          <p class="dl-blurb">Один бинарный файл для x86_64 или ARM64 для любого дистрибутива с glibc 2.28+ (2018+), Wayland или X11.</p>
+          <div class="dl-btns">
+            <a class="btn btn-primary" data-asset="mapulse-linux-x86_64.tar.gz" href="https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse-linux-x86_64.tar.gz">
+              <svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-down"/></svg><span>Скачать x86_64</span>
+            </a>
+            <a class="btn btn-ghost" data-asset="mapulse-linux-aarch64.tar.gz" href="https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse-linux-aarch64.tar.gz">
+              <svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-down"/></svg><span>Скачать ARM64</span>
+            </a>
+          </div>
+          <div class="dl-install">
+            <div class="dl-arch">
+              <input type="radio" name="dl-arch" id="arch-x64" checked>
+              <input type="radio" name="dl-arch" id="arch-arm">
+              <div class="dl-install-head">
+                <span>Установка в одну строку в <code>~/.local/bin</code></span>
+                <div class="chips" role="group" aria-label="Архитектура CPU">
+                  <label class="chip" for="arch-x64">x86_64</label>
+                  <label class="chip" for="arch-arm">ARM64</label>
+                </div>
+              </div>
+              <pre class="dl-cmd" id="cmd-x64"><code>mkdir -p ~/.local/bin && curl -fsSL https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse-linux-x86_64.tar.gz | tar -xzf - --strip-components=1 -C ~/.local/bin mapulse-linux-x86_64/mapulse</code><button class="chip copy" type="button" data-copy-cmd="cmd-x64">Копировать</button></pre>
+              <pre class="dl-cmd" id="cmd-arm"><code>mkdir -p ~/.local/bin && curl -fsSL https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/mapulse-linux-aarch64.tar.gz | tar -xzf - --strip-components=1 -C ~/.local/bin mapulse-linux-aarch64/mapulse</code><button class="chip copy" type="button" data-copy-cmd="cmd-arm">Копировать</button></pre>
+            </div>
+          </div>
+          <p class="dl-released" data-dl-date></p>
+          <ul class="dl-files">
+            <li data-file="mapulse-linux-x86_64.tar.gz">
+              <div class="dl-file-head"><span class="dl-file-name">mapulse-linux-x86_64.tar.gz</span><span class="dl-file-size" data-size></span></div>
+              <div class="dl-hash" hidden><span>SHA-256</span> <code data-sha></code> <button class="chip copy" type="button" hidden data-copy-sha>Копировать</button></div>
+            </li>
+            <li data-file="mapulse-linux-aarch64.tar.gz">
+              <div class="dl-file-head"><span class="dl-file-name">mapulse-linux-aarch64.tar.gz</span><span class="dl-file-size" data-size></span></div>
+              <div class="dl-hash" hidden><span>SHA-256</span> <code data-sha></code> <button class="chip copy" type="button" hidden data-copy-sha>Копировать</button></div>
+            </li>
+          </ul>
+          <p class="dl-note">После установки запустите <code>mapulse</code>. Экран простоя добавляется командой <code>mapulse --install-screensaver</code>. В архиве также лежит расширение GNOME <code>gnome-shell/mapulse-lock@ma.cyou</code> для экрана блокировки (читает датчики только пока экран заблокирован). Убедитесь, что <code>~/.local/bin</code> есть в PATH.</p>
+        </div>
+      </div>
+      <div class="dl-guides reveal">
+        <input type="radio" name="dl-guide" id="guide-win" checked>
+        <input type="radio" name="dl-guide" id="guide-linux">
+        <div class="chips dl-tabs" role="group" aria-label="Шаги установки">
+          <label class="chip" for="guide-win">Windows</label>
+          <label class="chip" for="guide-linux">Linux</label>
+        </div>
+        <ol class="surface steps" id="steps-win">
+          <li><div><h3>Скачайте и распакуйте</h3><p>Распакуйте в любую папку с правами записи, оставив <code>mapulse.exe</code> и <code>mapulse-sensord.exe</code> рядом. Установщик и дополнительные рантаймы не нужны.</p></div></li>
+          <li><div><h3>Запустите и выберите вид</h3><p>Откройте Settings, выберите пресет и расставьте плитки. Правый клик в любом месте открывает меню.</p></div></li>
+          <li><div><h3>Разрешите датчики один раз</h3><p>Для температур CPU, материнской платы и оборотов вентиляторов подтвердите один запрос Windows — он установит драйвер PawnIO и службу Mapulse Sensor Service. Если пропустить, всё равно будут работать загрузка, память, диски, сеть и NVIDIA GPU.</p></div></li>
+          <li><div><h3>Сверните в трей</h3><p>Левый клик по иконке в трее или <b>Ctrl+Alt+M</b> показывает и скрывает окно. В скрытом виде программа ничего не тратит.</p></div></li>
+        </ol>
+        <ol class="surface steps" id="steps-linux">
+          <li><div><h3>Скачайте и распакуйте</h3><p>Распакуйте архив под вашу архитектуру (<code>x86_64</code> или <code>ARM64</code>) или установите одной строкой выше в <code>~/.local/bin</code>.</p></div></li>
+          <li><div><h3>Запустите и выберите вид</h3><p>Откройте <code>./mapulse</code>. Настройки, редактор раскладки и меню трея такие же, как на Windows.</p></div></li>
+          <li><div><h3>Опциональный экран простоя</h3><p>Команда <code>./mapulse --install-screensaver</code> включает показ статистики при простое и скрывает её при любом действии. <code>./mapulse --remove-screensaver</code> отключает его.</p></div></li>
+          <li><div><h3>Опциональный экран блокировки</h3><p>Для GNOME в архиве есть <code>gnome-shell/mapulse-lock@ma.cyou</code>. Включите расширение, затем перезайдите в сессию один раз.</p></div></li>
+        </ol>
+      </div>
+      <p class="manifest">Манифест обновлений: <a href="https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/latest.toml"><code>latest.toml</code></a>. Контрольные суммы: <a href="https://github.com/Mapagmataas1331/Mapulse/releases/latest/download/SHA256SUMS"><code>SHA256SUMS</code></a>.</p>
+    </section>
+
+    <!-- FAQ -->
+    <section id="faq" class="wrap">
+      <div class="sec-head reveal">
+        <p class="kicker">Частые вопросы</p>
+        <h2>Ответы, в основном про датчики.</h2>
+      </div>
+      <div class="faq">
+        <details class="surface reveal" id="faq-hwinfo"><summary>Нужен ли HWiNFO?</summary><div class="ans"><p>Нет. Mapulse работает сам по себе: счётчики Windows для загрузки, памяти, дисков и сети, NVML для NVIDIA и собственные драйверные датчики для CPU, платы и вентиляторов.</p><p>Если HWiNFO запущен с включённой опцией <b>Shared Memory Support</b>, Mapulse заметит его и будет читать данные оттуда — это самый дешёвый путь без дублирования. После закрытия HWiNFO программа сама вернётся к встроенным источникам.</p></div></details>
+        <details class="surface reveal" id="faq-pawnio"><summary>Что такое PawnIO и зачем Windows просит разрешение?</summary><div class="ans"><p>Температуры CPU, датчики платы и обороты вентиляторов доступны только с правами ядра. <b>PawnIO</b> — подписанный драйвер, который для этого использует LibreHardwareMonitor. Mapulse просит права администратора один раз для его установки и больше не требует их в обычной работе.</p><p>Лицензия PawnIO запрещает перераспространение, поэтому он не вшит в архив. Mapulse скачивает официальный установщик с GitHub автора, проверяет SHA-256 и тихо устанавливает его. Для офлайн-установки положите <code>PawnIO_setup.exe</code> рядом с <code>mapulse.exe</code>.</p></div></details>
+        <details class="surface reveal" id="faq-service"><summary>Что делает Mapulse Sensor Service?</summary><div class="ans"><p>Это небольшой помощник на базе LibreHardwareMonitor, который общается с драйвером от имени приложения. Он запускается только по требованию, отдаёт показания <b>только для чтения</b> по локальному каналу и сам останавливается через 15 секунд после отключения Mapulse.</p><p>Его можно починить, обновить или удалить в <b>Settings → Sensors</b>. PawnIO удаляется отдельно через «Приложения» в параметрах Windows.</p></div></details>
+        <details class="surface reveal" id="faq-nodriver"><summary>Что будет, если пропустить установку драйвера?</summary><div class="ans"><p>Останутся загрузка CPU и потоков, память, диски, сеть, ACPI-зоны и все данные NVML для видеокарт NVIDIA. Не будет только температуры CPU, датчиков материнской платы и корпусных вентиляторов. Установку всегда можно запустить позже в <b>Settings → Sensors</b>.</p></div></details>
+        <details class="surface reveal" id="faq-gpu"><summary>Поддерживаются ли GPU NVIDIA, AMD и Intel?</summary><div class="ans"><p>Больше всего данных получают видеокарты NVIDIA через NVML (температура, нагрузка, VRAM, частоты, мощность и лимиты, обороты вентиляторов). AMD и Intel отдают нагрузку и VRAM через системные счётчики, а драйверные датчики добавляют температуры и частоты там, где они поддерживаются.</p></div></details>
+        <details class="surface reveal" id="faq-control"><summary>Умеет ли Mapulse управлять вентиляторами?</summary><div class="ans"><p>Нет. Mapulse только читает датчики. Он показывает обороты, распознаёт помпы СЖО и позволяет задавать имена, роли и иконки, но никогда не меняет кривые и скорости вентиляторов.</p></div></details>
+        <details class="surface reveal" id="faq-ups"><summary>Какие ИБП поддерживаются?</summary><div class="ans"><p>Модели Megatec/Voltronic по USB читаются напрямую без драйверов (проверено на Systeme Electric Smart-Save SMT). Всё, что поддерживает проект NUT (включая APC и SNMP через драйверы NUT), работает через клиент NUT только для чтения.</p><p>Управление намеренно ограничено: пищалка и 10-секундный тест батареи. Команды выключения отправить невозможно.</p></div></details>
+        <details class="surface reveal" id="faq-cpu"><summary>Будет ли тормозить игры?</summary><div class="ans"><p>При открытом окне программа потребляет около 0,4% одного потока CPU и 9 МБ ОЗУ, а в трее — 0% CPU и около 4,5 МБ. Пресет Gamer overlay сделан узкой спокойной колонкой сбоку от игры, а режимы поверх окон и click-through включаются одним переключателем.</p></div></details>
+        <details class="surface reveal" id="faq-smartscreen"><summary>Windows показывает предупреждение SmartScreen.</summary><div class="ans"><p>Windows часто предупреждает о новых небольших приложениях без платной подписи. Если вы скачали Mapulse с официального сайта или GitHub Releases, нажмите <b>Подробнее → Выполнить в любом случае</b>. Перед запуском можно сверить SHA-256 в разделе скачивания.</p></div></details>
+        <details class="surface reveal" id="faq-data"><summary>Где хранятся настройки?</summary><div class="ans"><p>На Windows — <code>%APPDATA%\Mapulse\config.toml</code>, на Linux — <code>~/.config/mapulse/config.toml</code>. Это обычный текстовый файл, который легко редактировать, копировать и переносить. Раскладку также можно копировать и вставлять текстом прямо в настройках.</p></div></details>
+        <details class="surface reveal" id="faq-linux"><summary>Окно на Linux такое же, как на Windows?</summary><div class="ans"><p>Да. Панель, настройки, редактор раскладки, пресеты и меню трея совпадают. Закрытие сворачивает окно в трей и останавливает опрос датчиков. Для трея нужен StatusNotifier (в GNOME — расширение AppIndicator), но без него окно всё равно работает.</p><p>В режиме click-through окно нельзя перетаскивать — отключите его через трей, чтобы подвинуть окно.</p></div></details>
+      </div>
+    </section>
+    <section id="also" class="wrap">
+      <div class="sec-head reveal">
+        <p class="kicker">Тот же автор</p>
+        <h2>Две десктоп-утилиты от одного автора.</h2>
+        <p>Mapulse и PocketCam сделал Тимофей (Mapagmataas). Без аккаунтов, без облака и на таких же спокойных страницах.</p>
+      </div>
+      <div class="family">
+        <a class="surface card reveal here" href="/ru/">
+          <span class="who">Вы здесь</span>
+          <h3>Mapulse</h3>
+          <p>Лёгкий монитор железа для Windows и Linux. Температуры, вентиляторы, нагрузка и ИБП в плитках — и 0% нагрузки в трее.</p>
+        </a>
+        <a class="surface card reveal" href="https://pocketcam.ma.cyou/ru/">
+          <span class="who">Также от Тимофея</span>
+          <h3>PocketCam</h3>
+          <p>Телефон как веб-камера для Windows. Отсканируйте QR в Safari или Chrome — ничего не нужно ставить на телефон.</p>
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <div class="foot">
+      <div>
+        <a class="foot-brand" href="https://ma.cyou/ru/">ma<span class="tld">.cyou</span></a>
+        <p>Сделал Тимофей (Mapagmataas). Mapulse и PocketCam — два десктопных инструмента на ma.cyou.</p>
+        <div class="links"><a href="https://ma.cyou/ru/">ma.cyou</a><a href="https://pocketcam.ma.cyou/ru/">PocketCam</a><a href="https://projects.ma.cyou/ru/">Проекты</a><a href="https://me.ma.cyou/ru/">Резюме</a><a href="/" hreflang="en" lang="en">English</a></div>
+      </div>
+      <nav class="social" aria-label="Контакты">
+        <a href="https://github.com/mapagmataas1331/" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://t.me/mapagmataas" target="_blank" rel="noopener noreferrer">Telegram</a>
+        <a href="mailto:me@ma.cyou">Email</a>
+        <a href="https://youtube.com/@mapagmataas/" target="_blank" rel="noopener noreferrer">YouTube</a>
+      </nav>
+      <p class="legal">Драйверные датчики Mapulse используют LibreHardwareMonitor (MPL 2.0) и драйвер PawnIO от namazso. HWiNFO, NVIDIA, Wallpaper Engine и другие названия принадлежат их правообладателям; проект с ними не аффилирован.</p>
+    </div>
+  </footer>
+
+  <script src="/assets/site.js" defer></script>
+</body>
+</html>
