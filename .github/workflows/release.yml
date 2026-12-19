@@ -51,8 +51,7 @@ jobs:
           cargo test
           mkdir -p out
           for a in x86_64 aarch64; do
-            cargo zigbuild --release -p mapulse-ext-storage-health -p mapulse-ext-usb-lcd --target $a-unknown-linux-gnu.2.28
-            cargo zigbuild --release -p mapulse-ext-cooling -p mapulse-ext-wireguard-tailscale -p mapulse-ext-audio -p mapulse-ext-containers -p mapulse-ext-exporter -p mapulse-ext-osd -p mapulse-ext-osd -p mapulse-ext-usb-lcd --target $a-unknown-linux-gnu.2.28
+            cargo zigbuild --release -p mapulse -p mapulse-ext-cooling -p mapulse-ext-wireguard-tailscale -p mapulse-ext-audio -p mapulse-ext-containers -p mapulse-ext-exporter -p mapulse-ext-osd -p mapulse-ext-storage-health -p mapulse-ext-usb-lcd --target $a-unknown-linux-gnu.2.28
             d=mapulse-linux-$a
             mkdir -p $d
             cp target/$a-unknown-linux-gnu/release/mapulse LICENSE THIRD_PARTY.md $d/
