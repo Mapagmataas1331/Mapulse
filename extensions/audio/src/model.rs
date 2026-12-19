@@ -205,7 +205,7 @@ fn format_select_options(prefix: &str, devices: &[AudioDevice]) -> (usize, Strin
         .iter()
         .map(|d| {
             let val = sanitize_option_value(&d.id);
-            let label = sanitize_option_label(prefix, &d.name, 30);
+            let label = sanitize_option_label(prefix, &d.name, 120);
             format!("{val}={label}")
         })
         .collect::<Vec<_>>()
@@ -485,6 +485,57 @@ mod tests {
         assert_eq!(
             sanitize_option_label("Out: ", "Headphones \u{2014} USB | A=B \u{1F50A}", 40),
             "Out: Headphones - USB / A-B"
+        );
+    }
+
+    #[test]
+    fn windows_device_ids_and_long_names_survive_framing() {
+        let out_id = "{0.0.0.00000000}.{78830516-79ad-4cb2-9a04-1ff747297439}";
+        let in_id = "{0.0.1.00000000}.{208f6f99-b9bc-4441-9ef6-d225314c3526}";
+        let snap = AudioSnapshot {
+            available: true,
+            volume_pct: 50,
+            muted: false,
+            output_devices: vec![AudioDevice {
+                id: out_id.into(),
+                name: "Speakers (EDIFIER QR65)".into(),
+                is_default: true,
+            }],
+            input_devices: vec![AudioDevice {
+                id: in_id.into(),
+                name: "Microphone (Virtual Desktop Audio)".into(),
+                is_default: true,
+            }],
+            status_note: String::new(),
+        };
+        let settings = Settings {
+            show_output: true,
+            show_input: true,
+            ..Settings::default()
+        };
+        let frame = build_frame_lines(&snap, &settings);
+        let out_line = frame
+            .iter()
+            .find(|l| {
+                l.first().map(String::as_str) == Some("select")
+                    && l.get(1).map(String::as_str) == Some("out")
+            })
+            .expect("out select line");
+        assert_eq!(
+            out_line[3],
+            format!("{out_id}=Out: Speakers (EDIFIER QR65)")
+        );
+
+        let in_line = frame
+            .iter()
+            .find(|l| {
+                l.first().map(String::as_str) == Some("select")
+                    && l.get(1).map(String::as_str) == Some("in")
+            })
+            .expect("in select line");
+        assert_eq!(
+            in_line[3],
+            format!("{in_id}=In: Microphone (Virtual Desktop Audio)")
         );
     }
 }

@@ -384,12 +384,55 @@ fn parse_frac(raw: Option<&str>) -> f32 {
         .clamp(0.0, 1.0)
 }
 
+#[cfg(test)]
 fn next_select_option(s: &Select) -> Option<(usize, &str)> {
     if s.options.len() < 2 {
         return None;
     }
     let next = (s.selected + 1) % s.options.len();
     Some((next, s.options[next].0.as_str()))
+}
+
+/// Lay out selector pills above bottom.
+/// When 2+ selectors are present and avail_height leaves enough vertical room
+/// for both the remaining tile content (content_needed) and stacked full-width
+/// rows, each selector gets its own full-width row so long labels remain readable.
+/// Returns (rects, total_height_used).
+fn select_rects(
+    count: usize,
+    x: f32,
+    w: f32,
+    bottom: f32,
+    sh: f32,
+    avail_height: f32,
+    content_needed: f32,
+) -> (Vec<Rect>, f32) {
+    if count == 0 || avail_height < sh {
+        return (Vec::new(), 0.0);
+    }
+    let row_gap = 5.0;
+    let col_gap = 6.0;
+    let stacked_h = count as f32 * sh + (count - 1) as f32 * row_gap;
+    let stack = count >= 2 && avail_height >= content_needed + stacked_h + 6.0;
+    if stack {
+        let top = bottom - stacked_h;
+        let rects = (0..count)
+            .map(|i| Rect::from_min_size(pos2(x, top + i as f32 * (sh + row_gap)), vec2(w, sh)))
+            .collect();
+        (rects, stacked_h)
+    } else {
+        let n = count as f32;
+        let sw = (w - col_gap * (n - 1.0)) / n;
+        let rects = (0..count)
+            .map(|i| {
+                Rect::from_min_size(
+                    pos2(x + i as f32 * (sw + col_gap), bottom - sh),
+                    vec2(sw, sh),
+                )
+            })
+            .collect();
+        (rects, sh)
+    }
 }
 
 impl Live {
@@ -610,9 +653,18 @@ enum HitKind {
     Button(String),
     Select {
         id: String,
-        next_idx: usize,
-        next_val: String,
+        selected: usize,
+        options: Vec<(String, String)>,
     },
+}
+
+#[derive(Clone, Debug)]
+struct OpenSelect {
+    ext: String,
+    id: String,
+    anchor: Rect,
+    selected: usize,
+    options: Vec<(String, String)>,
 }
 
 type AlertHook = Box<dyn Fn(&AlertEvent) + Send + Sync>;
@@ -652,6 +704,8 @@ struct Host {
     visible: bool,
     /// tile interactive rects of this frame: (extension, kind, rect)
     hits: Vec<(String, HitKind, Rect)>,
+    /// currently open selector dropdown popup, if any
+    open_select: Option<OpenSelect>,
     confirm_uninstall: Option<String>,
 }
 
@@ -665,6 +719,7 @@ static HOST: LazyLock<Mutex<Host>> = LazyLock::new(|| {
         crashed: BTreeMap::new(),
         visible: false,
         hits: Vec::new(),
+        open_select: None,
         confirm_uninstall: None,
     })
 });
@@ -1516,20 +1571,56 @@ pub fn paint(
         bottom -= bh + 8.0;
     }
     let sh = (24.0 * k).min(30.0);
-    if !v.selects.is_empty() && bottom - sh >= y {
-        let n = v.selects.len() as f32;
-        let gap = 6.0;
-        let sw = (w - gap * (n - 1.0)) / n;
+    let rh_est = 18.0 * k;
+    let rows_needed = if v.rows.is_empty() {
+        0.0
+    } else {
+        v.rows.len().div_ceil(2) as f32 * rh_est + 6.0
+    };
+    let rings_needed = if v.rings.is_empty() {
+        0.0
+    } else {
+        54.0 * k + 4.0
+    };
+    let bar_h_est = (5.0 * k).clamp(4.0, 8.0);
+    let bars_needed: f32 = v
+        .bars
+        .iter()
+        .map(|b| {
+            let has_hdr = !b.label.is_empty() || !b.value.is_empty();
+            (if has_hdr { 14.0 * k } else { 0.0 }) + bar_h_est + 5.0
+        })
+        .sum();
+    let graph_needed = if v.graph.is_empty() { 0.0 } else { 36.0 * k };
+    let content_needed = rows_needed + rings_needed + bars_needed + graph_needed;
+    let (sel_rects, sel_used_h) = select_rects(
+        v.selects.len(),
+        x,
+        w,
+        bottom,
+        sh,
+        bottom - y,
+        content_needed,
+    );
+    if !sel_rects.is_empty() {
         let mut h = host();
         if h.hits.len() > 64 {
             h.hits.clear();
         }
-        for (i, s) in v.selects.iter().enumerate() {
-            let r = Rect::from_min_size(pos2(x + i as f32 * (sw + gap), bottom - sh), vec2(sw, sh));
-            let interactive = s.options.len() > 1;
-            let hot = interactive && hover.is_some_and(|q| r.contains(q));
+        let open_key = h
+            .open_select
+            .as_ref()
+            .map(|o| (o.ext.clone(), o.id.clone()));
+        for (s, r) in v.selects.iter().zip(sel_rects) {
+            let interactive = !s.options.is_empty();
+            let is_open = open_key
+                .as_ref()
+                .is_some_and(|(e, sid)| e == id && sid == &s.id);
+            let hot = interactive && (is_open || hover.is_some_and(|q| r.contains(q)));
             let base = Color32::from_white_alpha(18);
-            let fill = if hot {
+            let fill = if is_open {
+                theme::lerp(base, c.design.accent, 0.22)
+            } else if hot {
                 theme::lerp(base, Color32::WHITE, 0.12)
             } else {
                 base
@@ -1538,7 +1629,14 @@ pub fn paint(
             p.rect_stroke(
                 r,
                 6.0,
-                Stroke::new(1.0, Color32::from_white_alpha(if hot { 52 } else { 30 })),
+                Stroke::new(
+                    1.0,
+                    if is_open {
+                        c.design.accent.gamma_multiply(0.85)
+                    } else {
+                        Color32::from_white_alpha(if hot { 52 } else { 30 })
+                    },
+                ),
                 egui::StrokeKind::Inside,
             );
             let label = s
@@ -1561,29 +1659,38 @@ pub fn paint(
                 let cx = r.right() - 9.0 * k;
                 let cy = r.center().y;
                 let d = (3.0 * k).clamp(2.5, 4.5);
-                let stroke = Stroke::new(1.3, DIM);
-                p.line_segment(
-                    [pos2(cx - d, cy - d * 0.45), pos2(cx, cy + d * 0.55)],
-                    stroke,
-                );
-                p.line_segment(
-                    [pos2(cx, cy + d * 0.55), pos2(cx + d, cy - d * 0.45)],
-                    stroke,
-                );
-                if let Some((next_idx, next_val)) = next_select_option(s) {
-                    h.hits.push((
-                        id.to_string(),
-                        HitKind::Select {
-                            id: s.id.clone(),
-                            next_idx,
-                            next_val: next_val.to_string(),
-                        },
-                        r,
-                    ));
+                let stroke = Stroke::new(1.3, if is_open { TEXT } else { DIM });
+                if is_open {
+                    p.line_segment(
+                        [pos2(cx - d, cy + d * 0.45), pos2(cx, cy - d * 0.55)],
+                        stroke,
+                    );
+                    p.line_segment(
+                        [pos2(cx, cy - d * 0.55), pos2(cx + d, cy + d * 0.45)],
+                        stroke,
+                    );
+                } else {
+                    p.line_segment(
+                        [pos2(cx - d, cy - d * 0.45), pos2(cx, cy + d * 0.55)],
+                        stroke,
+                    );
+                    p.line_segment(
+                        [pos2(cx, cy + d * 0.55), pos2(cx + d, cy - d * 0.45)],
+                        stroke,
+                    );
                 }
+                h.hits.push((
+                    id.to_string(),
+                    HitKind::Select {
+                        id: s.id.clone(),
+                        selected: s.selected,
+                        options: s.options.clone(),
+                    },
+                    r,
+                ));
             }
         }
-        bottom -= sh + 6.0;
+        bottom -= sel_used_h + 6.0;
     }
     let rh = 18.0 * k;
     let rows_h = v.rows.len().div_ceil(2) as f32 * rh;
@@ -1747,8 +1854,11 @@ pub fn paint(
 pub fn interact(ui: &mut Ui, enabled: bool) {
     let hits = std::mem::take(&mut host().hits);
     if !enabled {
+        host().open_select = None;
         return;
     }
+    let mut opened_now = false;
+    let mut pill_clicked = false;
     for (ext, kind, r) in hits {
         // stays clickable while the window is click-through
         crate::interact::register_rect(ui.ctx(), r);
@@ -1759,22 +1869,158 @@ pub fn interact(ui: &mut Ui, enabled: bool) {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 if resp.clicked() {
+                    host().open_select = None;
                     send_action(&ext, &action);
                 }
             }
             HitKind::Select {
                 id,
-                next_idx,
-                next_val,
+                selected,
+                options,
             } => {
+                {
+                    let mut h = host();
+                    if let Some(open) = h.open_select.as_mut()
+                        && open.ext == ext
+                        && open.id == id
+                    {
+                        open.anchor = r;
+                        open.selected = selected;
+                        open.options = options.clone();
+                    }
+                }
                 let resp = ui.interact(r, Id::unique(("ext-sel", &ext, &id)), Sense::click());
                 if resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 if resp.clicked() {
-                    send_select(&ext, &id, next_idx, &next_val);
+                    pill_clicked = true;
+                    let mut h = host();
+                    let same = h
+                        .open_select
+                        .as_ref()
+                        .is_some_and(|o| o.ext == ext && o.id == id);
+                    if same {
+                        h.open_select = None;
+                    } else {
+                        h.open_select = Some(OpenSelect {
+                            ext,
+                            id,
+                            anchor: r,
+                            selected,
+                            options,
+                        });
+                        opened_now = true;
+                    }
                 }
             }
+        }
+    }
+
+    let open = host().open_select.clone();
+    if let Some(open) = open {
+        let screen = ui.ctx().content_rect();
+        let max_w = (screen.width() - 16.0).max(160.0);
+        let min_w = open.anchor.width().max(180.0).min(max_w);
+        let row_h = 26.0;
+        let est_h = (open.options.len() as f32 * row_h + 12.0).min(252.0);
+        let pos_y = if open.anchor.bottom() + 4.0 + est_h <= screen.bottom() - 4.0 {
+            open.anchor.bottom() + 4.0
+        } else {
+            (open.anchor.top() - 4.0 - est_h).max(screen.top() + 4.0)
+        };
+        let pos_x = open.anchor.left().clamp(
+            screen.left() + 4.0,
+            (screen.right() - min_w - 4.0).max(screen.left() + 4.0),
+        );
+
+        let mut chosen: Option<(usize, String)> = None;
+        let area = egui::Area::new(Id::unique("ext-select-popup"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos2(pos_x, pos_y))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style())
+                    .fill(Color32::from_rgb(20, 22, 28))
+                    .stroke(Stroke::new(1.0, Color32::from_white_alpha(48)))
+                    .corner_radius(7.0)
+                    .inner_margin(egui::Margin::symmetric(4, 4))
+                    .show(ui, |ui| {
+                        ui.set_min_width(min_w);
+                        ui.set_max_width(max_w);
+                        egui::ScrollArea::vertical()
+                            .max_height(240.0)
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+                                for (idx, (val, label)) in open.options.iter().enumerate() {
+                                    let is_sel = idx == open.selected;
+                                    let font = ui_font(12.5);
+                                    let galley = ui.painter().layout(
+                                        label.clone(),
+                                        font,
+                                        if is_sel { Color32::WHITE } else { TEXT },
+                                        (max_w - 34.0).max(120.0),
+                                    );
+                                    let want_w = (galley.size().x + 30.0).max(min_w).min(max_w);
+                                    let want_h = (galley.size().y + 10.0).max(row_h);
+                                    let (rect, resp) = ui
+                                        .allocate_exact_size(vec2(want_w, want_h), Sense::click());
+                                    if resp.hovered() {
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    }
+                                    let fill = if resp.hovered() {
+                                        Color32::from_white_alpha(28)
+                                    } else if is_sel {
+                                        ACCENT.gamma_multiply(0.24)
+                                    } else {
+                                        Color32::TRANSPARENT
+                                    };
+                                    if fill != Color32::TRANSPARENT {
+                                        ui.painter().rect_filled(rect, 5.0, fill);
+                                    }
+                                    if is_sel {
+                                        ui.painter().circle_filled(
+                                            pos2(rect.left() + 11.0, rect.center().y),
+                                            3.0,
+                                            ACCENT,
+                                        );
+                                    }
+                                    ui.painter().galley(
+                                        pos2(
+                                            rect.left() + 22.0,
+                                            rect.center().y - galley.size().y * 0.5,
+                                        ),
+                                        galley,
+                                        TEXT,
+                                    );
+                                    if resp.clicked() {
+                                        chosen = Some((idx, val.clone()));
+                                    }
+                                }
+                            });
+                    });
+            });
+
+        let popup_rect = area.response.rect;
+        // Keep the open dropdown clickable even in click-through mode.
+        crate::interact::register_rect(ui.ctx(), popup_rect);
+
+        if let Some((idx, val)) = chosen {
+            send_select(&open.ext, &open.id, idx, &val);
+            host().open_select = None;
+            ui.ctx().request_repaint();
+        } else if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            host().open_select = None;
+        } else if !opened_now
+            && !pill_clicked
+            && ui.input(|i| i.pointer.any_pressed())
+            && ui.input(|i| {
+                i.pointer
+                    .press_origin()
+                    .or_else(|| i.pointer.interact_pos())
+                    .is_some_and(|pos| !popup_rect.contains(pos) && !open.anchor.contains(pos))
+            })
+        {
+            host().open_select = None;
         }
     }
 }
@@ -1983,6 +2229,27 @@ version = "1"
     }
 
     #[test]
+    fn select_rects_stacks_when_height_allows() {
+        let (stacked, used_h) = select_rects(2, 10.0, 240.0, 200.0, 24.0, 140.0, 30.0);
+        assert_eq!(stacked.len(), 2);
+        assert_eq!(used_h, 24.0 * 2.0 + 5.0);
+        assert_eq!(stacked[0].width(), 240.0);
+        assert_eq!(stacked[1].width(), 240.0);
+        assert!(stacked[0].bottom() < stacked[1].top());
+
+        let (packed, packed_h) = select_rects(2, 10.0, 240.0, 200.0, 24.0, 55.0, 30.0);
+        assert_eq!(packed.len(), 2);
+        assert_eq!(packed_h, 24.0);
+        assert_eq!(packed[0].top(), packed[1].top());
+        assert!(packed[0].right() < packed[1].left());
+
+        let (single, single_h) = select_rects(1, 10.0, 240.0, 200.0, 24.0, 140.0, 30.0);
+        assert_eq!(single.len(), 1);
+        assert_eq!(single_h, 24.0);
+        assert_eq!(single[0].width(), 240.0);
+    }
+
+    #[test]
     fn interact_registers_button_and_select_for_click_through() {
         let ctx = egui::Context::default();
         let btn_rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(80.0, 24.0));
@@ -1990,14 +2257,18 @@ version = "1"
         {
             let mut h = host();
             h.hits.clear();
+            h.open_select = None;
             h.hits
                 .push(("demo".into(), HitKind::Button("go".into()), btn_rect));
             h.hits.push((
                 "demo".into(),
                 HitKind::Select {
                     id: "mode".into(),
-                    next_idx: 1,
-                    next_val: "quiet".into(),
+                    selected: 0,
+                    options: vec![
+                        ("norm".into(), "Normal".into()),
+                        ("quiet".into(), "Quiet".into()),
+                    ],
                 },
                 sel_rect,
             ));
@@ -2011,5 +2282,64 @@ version = "1"
         assert_eq!(rects.len(), 2);
         assert_eq!(rects[0], [10, 20, 90, 44]);
         assert_eq!(rects[1], [10, 50, 130, 74]);
+    }
+
+    #[test]
+    fn open_select_popup_registers_click_through_and_closes_when_disabled() {
+        let ctx = egui::Context::default();
+        let sel_rect = Rect::from_min_size(pos2(10.0, 50.0), vec2(180.0, 24.0));
+        {
+            let mut h = host();
+            h.hits.clear();
+            h.open_select = Some(OpenSelect {
+                ext: "audio".into(),
+                id: "out".into(),
+                anchor: sel_rect,
+                selected: 0,
+                options: vec![
+                    (
+                        "{0.0.0.00000000}.{1111}".into(),
+                        "Out: Speakers (EDIFIER QR65)".into(),
+                    ),
+                    (
+                        "{0.0.0.00000000}.{2222}".into(),
+                        "Out: Headphones (USB Audio)".into(),
+                    ),
+                ],
+            });
+            h.hits.push((
+                "audio".into(),
+                HitKind::Select {
+                    id: "out".into(),
+                    selected: 0,
+                    options: vec![
+                        (
+                            "{0.0.0.00000000}.{1111}".into(),
+                            "Out: Speakers (EDIFIER QR65)".into(),
+                        ),
+                        (
+                            "{0.0.0.00000000}.{2222}".into(),
+                            "Out: Headphones (USB Audio)".into(),
+                        ),
+                    ],
+                },
+                sel_rect,
+            ));
+        }
+        crate::interact::begin_frame();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            interact(ui, true);
+        });
+        out.textures_delta.clear();
+        let rects = crate::interact::pending_rects();
+        assert_eq!(rects.len(), 2);
+        assert!(host().open_select.is_some());
+
+        crate::interact::begin_frame();
+        let mut out2 = ctx.run_ui(egui::RawInput::default(), |ui| {
+            interact(ui, false);
+        });
+        out2.textures_delta.clear();
+        assert!(host().open_select.is_none());
     }
 }
