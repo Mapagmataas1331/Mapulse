@@ -11,6 +11,7 @@ mod interact;
 mod layout;
 #[cfg(target_os = "linux")]
 mod linux;
+mod log;
 mod looks;
 mod render;
 mod saver;

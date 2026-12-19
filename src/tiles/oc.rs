@@ -414,6 +414,10 @@ pub(super) fn power(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         .sum();
     if c.anim.power.0 != s.tick {
         c.anim.power.0 = s.tick;
+        c.anim
+            .power
+            .1
+            .configure_window(c.cfg.behavior.history_secs, c.cfg.behavior.refresh_ms);
         c.anim.power.1.push(raw);
     }
 

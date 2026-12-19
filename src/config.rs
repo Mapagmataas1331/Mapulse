@@ -110,6 +110,8 @@ impl Appearance {
 #[serde(default)]
 pub struct Behavior {
     pub refresh_ms: u32,
+    /// time window shown in sparkline graphs, seconds (60 / 300 / 900 / 3600)
+    pub history_secs: u32,
     /// fan animation frame rate; 0 disables animation
     pub anim_fps: u32,
     /// how long bars/numbers take to glide to a new reading; 0 = jump
@@ -127,6 +129,7 @@ impl Default for Behavior {
     fn default() -> Self {
         Self {
             refresh_ms: 1000,
+            history_secs: 60,
             anim_fps: 30,
             smooth_ms: 350,
             close_to_tray: true,
@@ -221,6 +224,14 @@ pub struct Alerts {
     pub disk_free_pct: f32,
     /// memory use warning, percent
     pub ram_pct: f32,
+    /// send native OS notifications when a sensor crosses warning/critical thresholds
+    pub notify: bool,
+    /// play an alert sound with desktop notifications
+    pub notify_sound: bool,
+    /// minimum seconds between repeated notifications for the same sensor
+    pub notify_cooldown_s: u32,
+    /// only notify on critical alerts (skip warnings)
+    pub notify_critical_only: bool,
 }
 
 impl Default for Alerts {
@@ -235,6 +246,10 @@ impl Default for Alerts {
             pump_rpm_low: 800.0,
             disk_free_pct: 10.0,
             ram_pct: 85.0,
+            notify: false,
+            notify_sound: true,
+            notify_cooldown_s: 60,
+            notify_critical_only: false,
         }
     }
 }
@@ -436,6 +451,62 @@ pub struct Config {
     pub linux: LinuxCfg,
     /// installed extensions: on / off and their settings
     pub extensions: std::collections::BTreeMap<String, crate::ext::ExtCfg>,
+    /// opt-in CSV / JSON Lines sensor logging
+    pub logging: LoggingCfg,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum LogFormat {
+    #[default]
+    Csv,
+    Jsonl,
+}
+
+impl LogFormat {
+    pub fn label(self) -> &'static str {
+        match self {
+            LogFormat::Csv => "CSV",
+            LogFormat::Jsonl => "JSON Lines",
+        }
+    }
+    pub fn ext(self) -> &'static str {
+        match self {
+            LogFormat::Csv => "csv",
+            LogFormat::Jsonl => "jsonl",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct LoggingCfg {
+    pub enabled: bool,
+    pub format: LogFormat,
+    pub interval_s: u32,
+    pub max_mb: u32,
+    /// custom output folder (empty = default `<config_dir>/logs`)
+    pub dir: String,
+}
+
+impl Default for LoggingCfg {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            format: LogFormat::Csv,
+            interval_s: 5,
+            max_mb: 20,
+            dir: String::new(),
+        }
+    }
+}
+
+pub fn log_dir(cfg: &LoggingCfg) -> PathBuf {
+    let custom = cfg.dir.trim();
+    if !custom.is_empty() {
+        PathBuf::from(custom)
+    } else {
+        dir().join("logs")
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -548,6 +619,7 @@ impl Default for Config {
             saver: SaverCfg::default(),
             linux: LinuxCfg::default(),
             extensions: Default::default(),
+            logging: LoggingCfg::default(),
         }
     }
 }

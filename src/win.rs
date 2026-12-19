@@ -790,3 +790,98 @@ pub fn set_dark_titlebar(hwnd: isize) {
 pub fn bring_to_front(h: isize) {
     show(h);
 }
+
+// ------------------------------------------------------------ notifications
+
+const NOTIFY_UID: u32 = 0x4D50_4E54;
+static NOTIFY_GEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static NOTIFY_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+fn write_wide_trunc(dst: &mut [u16], s: &str) {
+    let mut i = 0;
+    let max = dst.len().saturating_sub(1);
+    for u in s.encode_utf16() {
+        if i >= max {
+            break;
+        }
+        dst[i] = u;
+        i += 1;
+    }
+    if i < dst.len() {
+        dst[i] = 0;
+    }
+}
+
+/// Show a native Windows toast/balloon notification via Shell_NotifyIconW and
+/// optionally play a system alert sound.
+pub fn send_notification(h: isize, title: &str, body: &str, critical: bool, sound: bool) {
+    use windows::Win32::System::Diagnostics::Debug::MessageBeep;
+    use windows::Win32::UI::Shell::{
+        NIF_ICON, NIF_INFO, NIF_TIP, NIIF_ERROR, NIIF_NOSOUND, NIIF_WARNING, NIM_ADD, NIM_MODIFY,
+        NOTIFY_ICON_INFOTIP_FLAGS, NOTIFYICONDATAW, Shell_NotifyIconW,
+    };
+
+    if sound {
+        unsafe {
+            let _ = MessageBeep(if critical {
+                MB_ICONHAND
+            } else {
+                MB_ICONEXCLAMATION
+            });
+        }
+    }
+    if h == 0 {
+        return;
+    }
+    unsafe {
+        let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hWnd = self::hwnd(h);
+        nid.uID = NOTIFY_UID;
+        nid.uFlags = NIF_INFO | NIF_TIP | NIF_ICON;
+        nid.hIcon = LoadIconW(None, IDI_APPLICATION).unwrap_or_default();
+        nid.dwInfoFlags = if critical { NIIF_ERROR } else { NIIF_WARNING };
+        if !sound {
+            nid.dwInfoFlags |= NIIF_NOSOUND;
+        } else {
+            // We already played MessageBeep above; suppress Shell's duplicate chime
+            nid.dwInfoFlags |= NOTIFY_ICON_INFOTIP_FLAGS(NIIF_NOSOUND.0);
+        }
+        write_wide_trunc(&mut nid.szTip, "Mapulse");
+        write_wide_trunc(&mut nid.szInfoTitle, title);
+        write_wide_trunc(&mut nid.szInfo, body);
+
+        let existed = NOTIFY_ACTIVE.swap(true, Ordering::SeqCst);
+        let ok = if existed {
+            Shell_NotifyIconW(NIM_MODIFY, &nid).as_bool()
+                || Shell_NotifyIconW(NIM_ADD, &nid).as_bool()
+        } else {
+            Shell_NotifyIconW(NIM_ADD, &nid).as_bool()
+        };
+        if ok {
+            let token = NOTIFY_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+            let _ = std::thread::Builder::new()
+                .name("mapulse-notify-gc".into())
+                .spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(15));
+                    if NOTIFY_GEN.load(Ordering::SeqCst) == token {
+                        cleanup_notification(h);
+                    }
+                });
+        }
+    }
+}
+
+pub fn cleanup_notification(h: isize) {
+    use windows::Win32::UI::Shell::{NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW};
+    if h == 0 || !NOTIFY_ACTIVE.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    unsafe {
+        let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hWnd = self::hwnd(h);
+        nid.uID = NOTIFY_UID;
+        let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+    }
+}

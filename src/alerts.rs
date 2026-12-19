@@ -222,6 +222,256 @@ pub fn of_tile(cfg: &Config, st: &Store, tile: &Tile) -> Alert {
     }
 }
 
+// ---- Native OS toast & sound notifications -------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum Severity {
+    #[default]
+    Calm,
+    Warning,
+    Critical,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AlertEvent {
+    pub key: String,
+    pub title: String,
+    pub body: String,
+    pub severity: Severity,
+}
+
+#[derive(Default)]
+struct SensorAlertState {
+    active: Severity,
+    last_sent: Option<std::time::Instant>,
+}
+
+/// Evaluates sensor thresholds once per sample tick and fires OS notifications
+/// with per-sensor hysteresis and cooldown. Zero overhead when disabled.
+#[derive(Default)]
+pub struct Notifier {
+    last_tick: u64,
+    states: std::collections::HashMap<String, SensorAlertState>,
+}
+
+impl Notifier {
+    pub fn poll(&mut self, hwnd: isize, cfg: &Config, store: &Store) {
+        if !cfg.alerts.notify || store.tick == 0 || store.tick == self.last_tick {
+            return;
+        }
+        self.last_tick = store.tick;
+        let events = self.check(cfg, store, std::time::Instant::now());
+        for ev in events.into_iter().take(2) {
+            crate::win::send_notification(
+                hwnd,
+                &ev.title,
+                &ev.body,
+                ev.severity == Severity::Critical,
+                cfg.alerts.notify_sound,
+            );
+        }
+    }
+
+    pub fn check(
+        &mut self,
+        cfg: &Config,
+        store: &Store,
+        now: std::time::Instant,
+    ) -> Vec<AlertEvent> {
+        if !cfg.alerts.notify {
+            return Vec::new();
+        }
+        let cooldown = std::time::Duration::from_secs(cfg.alerts.notify_cooldown_s.max(1) as u64);
+        let min_sev = if cfg.alerts.notify_critical_only {
+            Severity::Critical
+        } else {
+            Severity::Warning
+        };
+        let t = &cfg.thresholds;
+        let a = &cfg.alerts;
+        let mut out = Vec::new();
+
+        // Key temperatures
+        let temps: &[(&str, &str, Role, f32)] = &[
+            ("cpu.temp", "CPU temperature", Role::CpuTemp, 0.0),
+            ("gpu.temp", "GPU temperature", Role::GpuTemp, 0.0),
+            ("gpu.hotspot", "GPU hotspot", Role::GpuHotspot, 12.0),
+            ("mb.temp", "Motherboard temperature", Role::MbTemp, 0.0),
+        ];
+        for &(key, label, role, offset) in temps {
+            if let Some(s) = store.role(role)
+                && (-50.0..150.0).contains(&s.target)
+                && s.target != 0.0
+            {
+                let v = s.target - offset;
+                let prev = self.states.get(key).map_or(Severity::Calm, |x| x.active);
+                let next = eval_high(v, t.temp_warm, t.temp_hot, 3.0, prev);
+                let body = format!("{label} reached {}", fmt_temp(cfg, s.target));
+                self.transition(key, label, body, next, min_sev, cooldown, now, &mut out);
+            }
+        }
+
+        // CPU / GPU / RAM load
+        if let Some(s) = store.role(Role::CpuLoad) {
+            let key = "cpu.load";
+            let prev = self.states.get(key).map_or(Severity::Calm, |x| x.active);
+            let next = eval_high(s.target, t.load_warn, t.load_crit, 5.0, prev);
+            let body = format!("CPU load reached {:.0}%", s.target);
+            self.transition(
+                key, "CPU load", body, next, min_sev, cooldown, now, &mut out,
+            );
+        }
+        if let Some(s) = store.role(Role::GpuLoad) {
+            let key = "gpu.load";
+            let prev = self.states.get(key).map_or(Severity::Calm, |x| x.active);
+            let next = eval_high(s.target, t.load_warn.max(90.0), 100.0, 5.0, prev);
+            let body = format!("GPU load reached {:.0}%", s.target);
+            self.transition(
+                key, "GPU load", body, next, min_sev, cooldown, now, &mut out,
+            );
+        }
+        if let Some(s) = store.role(Role::RamLoad) {
+            let key = "ram.load";
+            let crit = a.ram_pct + (100.0 - a.ram_pct) * 0.7;
+            let prev = self.states.get(key).map_or(Severity::Calm, |x| x.active);
+            let next = eval_high(s.target, a.ram_pct, crit, 3.0, prev);
+            let body = format!("Memory usage reached {:.0}%", s.target);
+            self.transition(
+                key,
+                "Memory usage",
+                body,
+                next,
+                min_sev,
+                cooldown,
+                now,
+                &mut out,
+            );
+        }
+
+        // Low disk free space
+        for s in store
+            .fresh()
+            .filter(|x| x.id.starts_with("native/vol/") && x.id.ends_with("/load"))
+        {
+            let free = 100.0 - s.target;
+            let prev = self.states.get(&s.id).map_or(Severity::Calm, |x| x.active);
+            let next = eval_low(free, a.disk_free_pct, a.disk_free_pct * 0.5, 2.0, prev);
+            let title = format!("Low disk space ({})", s.name);
+            let body = format!("{} has {:.1}% free space remaining", s.name, free.max(0.0));
+            self.transition(&s.id, &title, body, next, min_sev, cooldown, now, &mut out);
+        }
+
+        // Fans & pumps
+        for s in fans::all(store) {
+            if fans::hidden(cfg, &s.id) {
+                continue;
+            }
+            let prev = self.states.get(&s.id).map_or(Severity::Calm, |x| x.active);
+            let role = fans::role(cfg, store, s);
+            let (next, body) = match role {
+                FanRole::Pump => {
+                    if s.target < 1.0 {
+                        (Severity::Critical, format!("{} stopped (0 rpm)", s.name))
+                    } else if s.target < a.pump_rpm_low
+                        || (prev >= Severity::Warning && s.target < a.pump_rpm_low + 50.0)
+                    {
+                        (
+                            Severity::Warning,
+                            format!("{} speed is low ({:.0} rpm)", s.name, s.target),
+                        )
+                    } else {
+                        (Severity::Calm, String::new())
+                    }
+                }
+                FanRole::Cpu if s.target < 1.0 && s.max > 300.0 => {
+                    (Severity::Critical, format!("{} stopped (0 rpm)", s.name))
+                }
+                _ => {
+                    if s.target > a.fan_rpm_high
+                        || (prev >= Severity::Warning && s.target > a.fan_rpm_high - 100.0)
+                    {
+                        (
+                            Severity::Warning,
+                            format!("{} speed is high ({:.0} rpm)", s.name, s.target),
+                        )
+                    } else {
+                        (Severity::Calm, String::new())
+                    }
+                }
+            };
+            self.transition(&s.id, &s.name, body, next, min_sev, cooldown, now, &mut out);
+        }
+
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn transition(
+        &mut self,
+        key: &str,
+        label: &str,
+        body: String,
+        next: Severity,
+        min_sev: Severity,
+        cooldown: std::time::Duration,
+        now: std::time::Instant,
+        out: &mut Vec<AlertEvent>,
+    ) {
+        let st = self.states.entry(key.to_owned()).or_default();
+        let prev = st.active;
+        st.active = next;
+        if next < min_sev || next <= prev {
+            return;
+        }
+        let escalated_to_crit = prev == Severity::Warning && next == Severity::Critical;
+        let cooled_down = st
+            .last_sent
+            .is_none_or(|t| now.duration_since(t) >= cooldown);
+        if escalated_to_crit || cooled_down {
+            st.last_sent = Some(now);
+            let prefix = if next == Severity::Critical {
+                "Critical"
+            } else {
+                "Warning"
+            };
+            out.push(AlertEvent {
+                key: key.to_owned(),
+                title: format!("Mapulse {prefix}: {label}"),
+                body,
+                severity: next,
+            });
+        }
+    }
+}
+
+fn eval_high(v: f32, warn: f32, crit: f32, hyst: f32, prev: Severity) -> Severity {
+    if v >= crit || (prev == Severity::Critical && v >= crit - hyst) {
+        Severity::Critical
+    } else if v >= warn || (prev >= Severity::Warning && v >= warn - hyst) {
+        Severity::Warning
+    } else {
+        Severity::Calm
+    }
+}
+
+fn eval_low(v: f32, warn: f32, crit: f32, hyst: f32, prev: Severity) -> Severity {
+    if v < crit || (prev == Severity::Critical && v < crit + hyst) {
+        Severity::Critical
+    } else if v < warn || (prev >= Severity::Warning && v < warn + hyst) {
+        Severity::Warning
+    } else {
+        Severity::Calm
+    }
+}
+
+fn fmt_temp(cfg: &Config, c: f32) -> String {
+    if cfg.fahrenheit {
+        format!("{:.0} °F", c * 9.0 / 5.0 + 32.0)
+    } else {
+        format!("{:.0} °C", c)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,5 +524,108 @@ mod tests {
         assert_eq!(fan(&cfg, &st, &p).level, 1.0);
         p.target = 2800.0;
         assert_eq!(fan(&cfg, &st, &p).level, 0.0);
+    }
+
+    #[test]
+    fn notifier_hysteresis_cooldown_and_escalation() {
+        let mut cfg = Config::fresh();
+        cfg.alerts.notify = true;
+        cfg.alerts.notify_cooldown_s = 60;
+        let mut notifier = Notifier::default();
+        let t0 = std::time::Instant::now();
+
+        let make_store = |temp_c: f32| {
+            let mut st = Store::default();
+            let mut b = crate::sensors::Batch::default();
+            b.push_role(
+                Role::CpuTemp,
+                "cpu/t",
+                "CPU",
+                "Temp",
+                Kind::Temperature,
+                temp_c,
+            );
+            st.apply_for_test(&b);
+            st
+        };
+
+        // Calm -> no alert
+        assert!(notifier.check(&cfg, &make_store(55.0), t0).is_empty());
+
+        // Crosses warm (70 C) -> fires warning once
+        let evs = notifier.check(
+            &cfg,
+            &make_store(72.0),
+            t0 + std::time::Duration::from_secs(1),
+        );
+        assert_eq!(evs.len(), 1);
+        assert_eq!(evs[0].severity, Severity::Warning);
+
+        // Stays warm or dips inside hysteresis band (68 C > 70 - 3) -> no spam
+        assert!(
+            notifier
+                .check(
+                    &cfg,
+                    &make_store(68.5),
+                    t0 + std::time::Duration::from_secs(5)
+                )
+                .is_empty()
+        );
+        assert!(
+            notifier
+                .check(
+                    &cfg,
+                    &make_store(73.0),
+                    t0 + std::time::Duration::from_secs(10)
+                )
+                .is_empty()
+        );
+
+        // Drops below hysteresis (65 C < 67 C), then re-crosses within cooldown -> suppressed
+        assert!(
+            notifier
+                .check(
+                    &cfg,
+                    &make_store(65.0),
+                    t0 + std::time::Duration::from_secs(15)
+                )
+                .is_empty()
+        );
+        assert!(
+            notifier
+                .check(
+                    &cfg,
+                    &make_store(72.0),
+                    t0 + std::time::Duration::from_secs(20)
+                )
+                .is_empty()
+        );
+
+        // Escalates to critical (85 C) -> fires immediately even inside cooldown
+        let evs = notifier.check(
+            &cfg,
+            &make_store(88.0),
+            t0 + std::time::Duration::from_secs(25),
+        );
+        assert_eq!(evs.len(), 1);
+        assert_eq!(evs[0].severity, Severity::Critical);
+
+        // Drops to calm, waits past cooldown -> fires again on next crossing
+        assert!(
+            notifier
+                .check(
+                    &cfg,
+                    &make_store(60.0),
+                    t0 + std::time::Duration::from_secs(90)
+                )
+                .is_empty()
+        );
+        let evs = notifier.check(
+            &cfg,
+            &make_store(72.0),
+            t0 + std::time::Duration::from_secs(95),
+        );
+        assert_eq!(evs.len(), 1);
+        assert_eq!(evs[0].severity, Severity::Warning);
     }
 }

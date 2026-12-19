@@ -71,7 +71,7 @@ pub fn sparkline(p: &Painter, rect: Rect, h: &History, max: f32, color: Color32)
     } else {
         h.max().max(1e-6) * 1.15
     };
-    let cap = crate::sensors::HIST;
+    let cap = h.cap().max(2);
     let dx = rect.width() / (cap - 1) as f32;
     let x0 = rect.right() - dx * (n - 1) as f32;
     let pts: Vec<Pos2> = h

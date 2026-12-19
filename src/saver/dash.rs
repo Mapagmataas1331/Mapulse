@@ -252,6 +252,7 @@ impl Dash {
                 logo: self.logo.as_ref().map(|t| t.id()),
                 k: 1.0,
                 labels: 1.0,
+                hovered: false,
             };
             tiles::paint(&tp, rect, t, &mut c);
         }

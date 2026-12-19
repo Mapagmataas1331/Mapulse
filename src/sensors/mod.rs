@@ -26,6 +26,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 pub const HIST: usize = 120;
+const RECENT: usize = 24;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
 pub enum Kind {
@@ -156,12 +157,22 @@ impl Role {
     }
 }
 
-/// Fixed-size ring buffer of recent values.
+/// Fixed-size bucketed ring buffer of recent values.
+/// Keeps at most `HIST` points regardless of window duration (1m..1h) by
+/// averaging `stride` raw samples per bucket, while `recent` keeps the last
+/// `RECENT` raw samples for fast-change detection (`ago`).
 #[derive(Clone)]
 pub struct History {
     buf: [f32; HIST],
     head: usize,
     len: usize,
+    cap: usize,
+    stride: u16,
+    acc_sum: f32,
+    acc_n: u16,
+    recent: [f32; RECENT],
+    rhead: usize,
+    rlen: usize,
 }
 
 impl Default for History {
@@ -170,30 +181,110 @@ impl Default for History {
             buf: [0.0; HIST],
             head: 0,
             len: 0,
+            cap: HIST,
+            stride: 1,
+            acc_sum: 0.0,
+            acc_n: 0,
+            recent: [0.0; RECENT],
+            rhead: 0,
+            rlen: 0,
         }
     }
 }
 
 impl History {
-    pub fn push(&mut self, v: f32) {
+    /// Compute `(stride, cap)` for a graph window in seconds at `refresh_ms`.
+    pub fn window_params(history_secs: u32, refresh_ms: u32) -> (u16, usize) {
+        let total = ((history_secs.max(10) as u64) * 1000 / (refresh_ms.max(250) as u64)).max(2);
+        let stride = total.div_ceil(HIST as u64).clamp(1, u16::MAX as u64) as u16;
+        let cap = total.div_ceil(stride as u64).clamp(2, HIST as u64) as usize;
+        (stride, cap)
+    }
+
+    pub fn configure(&mut self, stride: u16, cap: usize) {
+        let stride = stride.max(1);
+        let cap = cap.clamp(2, HIST);
+        if self.stride != stride {
+            self.head = 0;
+            self.len = 0;
+            self.acc_sum = 0.0;
+            self.acc_n = 0;
+            self.stride = stride;
+            self.cap = cap;
+        } else if self.cap != cap {
+            self.cap = cap;
+            if self.len > cap {
+                self.len = cap;
+            }
+        }
+    }
+
+    pub fn configure_window(&mut self, history_secs: u32, refresh_ms: u32) {
+        let (stride, cap) = Self::window_params(history_secs, refresh_ms);
+        self.configure(stride, cap);
+    }
+
+    fn push_bucket(&mut self, v: f32) {
         self.buf[self.head] = v;
         self.head = (self.head + 1) % HIST;
-        self.len = (self.len + 1).min(HIST);
+        self.len = (self.len + 1).min(self.cap);
     }
+
+    pub fn push(&mut self, v: f32) {
+        self.recent[self.rhead] = v;
+        self.rhead = (self.rhead + 1) % RECENT;
+        self.rlen = (self.rlen + 1).min(RECENT);
+
+        if self.stride <= 1 {
+            self.push_bucket(v);
+        } else {
+            self.acc_sum += v;
+            self.acc_n += 1;
+            if self.acc_n >= self.stride {
+                let avg = self.acc_sum / self.acc_n as f32;
+                self.push_bucket(avg);
+                self.acc_sum = 0.0;
+                self.acc_n = 0;
+            }
+        }
+    }
+
+    pub fn cap(&self) -> usize {
+        self.cap
+    }
+
     pub fn len(&self) -> usize {
-        self.len
+        (self.len + usize::from(self.acc_n > 0)).min(self.cap)
     }
-    /// Oldest to newest.
+
+    /// Oldest to newest (including the live in-progress bucket if any).
     pub fn iter(&self) -> impl Iterator<Item = f32> + '_ {
-        let start = (self.head + HIST - self.len) % HIST;
-        (0..self.len).map(move |i| self.buf[(start + i) % HIST])
+        let has_live = self.acc_n > 0;
+        let stored = if has_live {
+            self.len.min(self.cap.saturating_sub(1))
+        } else {
+            self.len
+        };
+        let start = (self.head + HIST - stored) % HIST;
+        let live = has_live.then(|| self.acc_sum / self.acc_n as f32);
+        (0..stored)
+            .map(move |i| self.buf[(start + i) % HIST])
+            .chain(live)
     }
+
     pub fn max(&self) -> f32 {
         self.iter().fold(0.0, f32::max)
     }
-    /// The sample `n` pushes before the newest one.
+
+    /// The raw sample `n` pushes before the newest one.
     pub fn ago(&self, n: usize) -> Option<f32> {
-        (n < self.len).then(|| self.buf[(self.head + HIST - 1 - n) % HIST])
+        if n < self.rlen {
+            Some(self.recent[(self.rhead + RECENT - 1 - n) % RECENT])
+        } else if self.stride <= 1 && n < self.len {
+            Some(self.buf[(self.head + HIST - 1 - n) % HIST])
+        } else {
+            None
+        }
     }
 }
 
@@ -212,8 +303,21 @@ pub struct Sensor {
     from: f32,
     pub min: f32,
     pub max: f32,
+    sum: f64,
+    count: u64,
     pub hist: History,
     pub fresh: bool,
+}
+
+impl Sensor {
+    /// O(1) running session average since start or last reset.
+    pub fn avg(&self) -> f32 {
+        if self.count == 0 {
+            self.target
+        } else {
+            (self.sum / self.count as f64) as f32
+        }
+    }
 }
 
 #[cfg(test)]
@@ -229,6 +333,8 @@ pub fn test_sensor(id: &str, group: &str, name: &str, kind: Kind) -> Sensor {
         from: 0.0,
         min: 0.0,
         max: 0.0,
+        sum: 0.0,
+        count: 0,
         hist: History::default(),
         fresh: true,
     }
@@ -274,6 +380,8 @@ pub struct Store {
     pub setup_needed: Option<&'static str>,
     /// progress 0..1 of the glide toward the latest sample
     glide: f32,
+    hist_stride: u16,
+    hist_cap: usize,
 }
 
 impl Default for Store {
@@ -289,6 +397,8 @@ impl Default for Store {
             map: Vec::new(),
             setup_needed: None,
             glide: 0.0,
+            hist_stride: 1,
+            hist_cap: HIST,
         }
     }
 }
@@ -323,13 +433,34 @@ impl Store {
     pub fn fresh(&self) -> impl Iterator<Item = &Sensor> {
         self.sensors.iter().filter(|s| s.fresh)
     }
-    /// Forget the recorded minimum/maximum of every sensor.
+    /// Forget the recorded session min/avg/max of every sensor.
     pub fn reset_minmax(&mut self) {
         // fans keep their max: it decides whether a stopped fan is listed
-        for s in self.sensors.iter_mut().filter(|s| s.kind != Kind::Fan) {
+        for s in &mut self.sensors {
             s.min = s.target;
-            s.max = s.target;
+            s.sum = s.target as f64;
+            s.count = 1;
+            if s.kind != Kind::Fan {
+                s.max = s.target;
+            }
         }
+    }
+
+    pub fn set_history_window(&mut self, history_secs: u32, refresh_ms: u32) {
+        let (stride, cap) = History::window_params(history_secs, refresh_ms);
+        if self.hist_stride == stride && self.hist_cap == cap {
+            return;
+        }
+        self.hist_stride = stride;
+        self.hist_cap = cap;
+        for s in &mut self.sensors {
+            s.hist.configure(stride, cap);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn apply_for_test(&mut self, b: &Batch) {
+        self.apply(b);
     }
     pub fn source(&self, name: &str) -> Option<&SourceStatus> {
         self.sources.iter().find(|s| s.name == name)
@@ -363,7 +494,13 @@ impl Store {
                         from: it.value,
                         min: it.value,
                         max: it.value,
-                        hist: History::default(),
+                        sum: 0.0,
+                        count: 0,
+                        hist: {
+                            let mut h = History::default();
+                            h.configure(self.hist_stride, self.hist_cap);
+                            h
+                        },
                         fresh: false,
                     });
                     let i = self.sensors.len() - 1;
@@ -377,6 +514,9 @@ impl Store {
                 s.target = it.value;
                 s.min = s.min.min(it.value);
                 s.max = s.max.max(it.value);
+                s.sum += it.value as f64;
+                s.count += 1;
+                s.hist.configure(self.hist_stride, self.hist_cap);
                 s.hist.push(it.value);
                 s.fresh = true;
             }
@@ -544,6 +684,7 @@ struct Ctl {
     active: bool,
     quit: bool,
     interval: Duration,
+    history_secs: u32,
     opts: SourceOpts,
     opts_dirty: bool,
 }
@@ -570,6 +711,7 @@ impl Sampler {
                 active: false,
                 quit: false,
                 interval,
+                history_secs: 60,
                 opts,
                 opts_dirty: true,
             }),
@@ -602,7 +744,24 @@ impl Sampler {
         let mut c = self.sh.ctl.lock().unwrap();
         if c.interval != d {
             c.interval = d;
+            let hs = c.history_secs;
+            drop(c);
+            self.sh
+                .store
+                .lock()
+                .unwrap()
+                .set_history_window(hs, d.as_millis() as u32);
             self.sh.cv.notify_all();
+        }
+    }
+
+    pub fn set_history_secs(&self, secs: u32) {
+        let mut c = self.sh.ctl.lock().unwrap();
+        if c.history_secs != secs {
+            c.history_secs = secs;
+            let ms = c.interval.as_millis() as u32;
+            drop(c);
+            self.sh.store.lock().unwrap().set_history_window(secs, ms);
         }
     }
 
@@ -798,4 +957,61 @@ fn run(sh: Arc<Shared>, ctx: egui::Context) {
         }
     }
     drop(backends);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_window_params_cover_1m_to_1h() {
+        assert_eq!(History::window_params(60, 1000), (1, 60));
+        assert_eq!(History::window_params(300, 1000), (3, 100));
+        assert_eq!(History::window_params(900, 1000), (8, 113));
+        assert_eq!(History::window_params(3600, 1000), (30, 120));
+    }
+
+    #[test]
+    fn history_bucketing_averages_and_keeps_live_tip() {
+        let mut h = History::default();
+        h.configure(4, 10);
+        h.push(10.0);
+        h.push(20.0);
+        assert_eq!(h.len(), 1);
+        let pts: Vec<f32> = h.iter().collect();
+        assert_eq!(pts, vec![15.0]);
+
+        h.push(30.0);
+        h.push(40.0);
+        assert_eq!(h.len(), 1);
+        assert_eq!(h.iter().collect::<Vec<_>>(), vec![25.0]);
+
+        h.push(50.0);
+        assert_eq!(h.len(), 2);
+        assert_eq!(h.iter().collect::<Vec<_>>(), vec![25.0, 50.0]);
+        // recent raw samples remain exact for fast-rise detection
+        assert_eq!(h.ago(0), Some(50.0));
+        assert_eq!(h.ago(1), Some(40.0));
+        assert_eq!(h.ago(4), Some(10.0));
+    }
+
+    #[test]
+    fn sensor_session_min_avg_max_and_reset() {
+        let mut st = Store::default();
+        for v in [40.0, 50.0, 90.0] {
+            let mut b = Batch::default();
+            b.push_role(Role::CpuTemp, "cpu/t", "CPU", "Temp", Kind::Temperature, v);
+            st.apply(&b);
+        }
+        let s = st.role(Role::CpuTemp).unwrap();
+        assert_eq!(s.min, 40.0);
+        assert_eq!(s.max, 90.0);
+        assert!((s.avg() - 60.0).abs() < 1e-4);
+
+        st.reset_minmax();
+        let s = st.role(Role::CpuTemp).unwrap();
+        assert_eq!(s.min, 90.0);
+        assert_eq!(s.max, 90.0);
+        assert_eq!(s.avg(), 90.0);
+    }
 }

@@ -2,7 +2,7 @@
 //! settings and tile editor windows.
 
 mod edit;
-mod settings;
+pub(crate) mod settings;
 
 use crate::alerts;
 use crate::config::{Config, Level, LhmMode};
@@ -112,6 +112,8 @@ pub struct MapulseApp {
     up: settings::UserPresetsUi,
     /// sample tick the tray tooltip was last built from
     tray_tick: u64,
+    logger: crate::log::Logger,
+    notifier: crate::alerts::Notifier,
     /// hidden at start: give back start-up memory once
     boot_trim: bool,
     settings_page: settings::Page,
@@ -251,6 +253,8 @@ impl MapulseApp {
             layout_msg: None,
             up: Default::default(),
             tray_tick: 0,
+            logger: crate::log::Logger::default(),
+            notifier: crate::alerts::Notifier::default(),
             boot_trim: true,
             settings_page: settings::Page::from_env().unwrap_or_default(),
             settings_search: String::new(),
@@ -335,6 +339,7 @@ impl MapulseApp {
         self.sampler.shutdown();
         crate::ups::shutdown();
         crate::ext::shutdown();
+        win::cleanup_notification(self.hwnd);
         self.tray = None; // removes the tray icon
         // give the sampler a moment to stop the helper process cleanly
         std::thread::sleep(Duration::from_millis(60));
@@ -712,6 +717,8 @@ impl MapulseApp {
         }
         self.sampler
             .set_interval(Duration::from_millis(self.cfg.behavior.refresh_ms as u64));
+        self.sampler
+            .set_history_secs(self.cfg.behavior.history_secs);
         #[cfg(windows)]
         self.poll_setup(ctx);
         self.sampler
@@ -1003,6 +1010,7 @@ impl MapulseApp {
                 logo: self.logo.as_ref().map(|t| t.id()),
                 k: 1.0,
                 labels: self.oled_labels,
+                hovered: resp.hovered(),
             };
             let hint = tiles::paint(&tp, rect, t, &mut c);
 
@@ -1144,7 +1152,7 @@ impl MapulseApp {
                     remove = Some(t.id);
                     ui.close();
                 }
-                if ui.button("Reset min / max").clicked() {
+                if ui.button("Reset min / avg / max").clicked() {
                     reset_minmax = true;
                     ui.close();
                 }
@@ -1174,6 +1182,8 @@ impl MapulseApp {
         if reset_minmax {
             store.reset_minmax();
         }
+        self.logger.maybe_log(&self.cfg.logging, &store);
+        self.notifier.poll(self.hwnd, &self.cfg, &store);
         // extension tile buttons (they also stay clickable in click-through)
         crate::ext::interact(ui, !self.edit);
         // tray tooltip with the key readings (only while visible: hidden

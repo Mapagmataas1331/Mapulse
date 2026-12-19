@@ -284,3 +284,62 @@ X-GNOME-Autostart-enabled=true
     }
     let _ = std::fs::write(p, text);
 }
+
+/// Send a native desktop notification via org.freedesktop.Notifications.
+/// Runs on a short-lived thread and degrades quietly if D-Bus or a notification
+/// daemon is unavailable.
+pub fn send_notification(_hwnd: isize, title: &str, body: &str, critical: bool, sound: bool) {
+    let title = title.to_owned();
+    let body = body.to_owned();
+    let _ = std::thread::Builder::new()
+        .name("mapulse-notify".into())
+        .spawn(move || {
+            use crate::linux::dbus::{Bus, Val};
+            let Ok(mut bus) = Bus::session() else {
+                return;
+            };
+            let mut hints = vec![(
+                "urgency".to_owned(),
+                Val::Variant(Box::new(Val::Byte(if critical { 2 } else { 1 }))),
+            )];
+            if sound {
+                hints.push((
+                    "sound-name".to_owned(),
+                    Val::Variant(Box::new(Val::Str(
+                        if critical {
+                            "dialog-error"
+                        } else {
+                            "dialog-warning"
+                        }
+                        .to_owned(),
+                    ))),
+                ));
+            } else {
+                hints.push((
+                    "suppress-sound".to_owned(),
+                    Val::Variant(Box::new(Val::Bool(true))),
+                ));
+            }
+            let _ = bus.call(
+                "org.freedesktop.Notifications",
+                "/org/freedesktop/Notifications",
+                "org.freedesktop.Notifications",
+                "Notify",
+                &[
+                    Val::Str("Mapulse".into()),
+                    Val::U32(0),
+                    Val::Str("mapulse".into()),
+                    Val::Str(title),
+                    Val::Str(body),
+                    Val::Array {
+                        elem: "s".into(),
+                        items: Vec::new(),
+                    },
+                    Val::Dict(hints),
+                    Val::I32(-1),
+                ],
+            );
+        });
+}
+
+pub fn cleanup_notification(_hwnd: isize) {}

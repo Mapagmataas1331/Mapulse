@@ -10,6 +10,7 @@ use std::os::unix::net::UnixStream;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Val {
+    Byte(u8),
     U32(u32),
     I32(i32),
     U64(u64),
@@ -106,6 +107,7 @@ fn align_of(t: u8) -> usize {
 
 pub fn sig_of_one(v: &Val) -> String {
     match v {
+        Val::Byte(_) => "y".into(),
         Val::U32(_) => "u".into(),
         Val::I32(_) => "i".into(),
         Val::U64(_) => "t".into(),
@@ -175,6 +177,7 @@ impl W {
     }
     fn val(&mut self, v: &Val) {
         match v {
+            Val::Byte(x) => self.u8(*x),
             Val::U32(x) => self.u32(*x),
             Val::I32(x) => self.i32(*x),
             Val::U64(x) => self.u64(*x),

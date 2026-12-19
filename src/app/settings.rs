@@ -76,10 +76,10 @@ impl Page {
             Page::Sensors => "Where readings come from, and every sensor found.",
             Page::Fans => "Names, roles and icons for fans and pumps.",
             Page::Ups => "Your UPS: readings, estimates, logging and before / after comparisons.",
-            Page::Alerts => "Fade calm tiles, bring problems forward.",
+            Page::Alerts => "Tile highlighting and native desktop notifications.",
             Page::Burnin => "Protect OLED screens from burn-in.",
             Page::Extensions => "Add tiles for other apps, such as a VPN client.",
-            Page::Behavior => "Updates, tray, startup and hotkey.",
+            Page::Behavior => "Updates, graph history, logging, tray, startup and hotkey.",
             Page::About => "Version, the author, updates, config file and reset.",
         }
     }
@@ -103,14 +103,14 @@ impl Page {
                 "ups battery mains power outage megatec nut load watts va runtime beeper self-test log csv marker compare before after change"
             }
             Page::Alerts => {
-                "alert highlight glow pulse calm unstable rise rpm pump disk memory ram threshold"
+                "alert highlight glow pulse calm unstable rise rpm pump disk memory ram threshold notify notification toast sound cooldown"
             }
             Page::Burnin => "oled burn pixel shift dim idle labels black screen saver",
             Page::Extensions => {
                 "extension extensions add-on plugin install update vpn openvpn connect disconnect"
             }
             Page::Behavior => {
-                "refresh update animation fps smooth tray close minimize start hidden windows autostart hotkey shortcut taskbar tray-only"
+                "refresh update animation fps smooth graph history window 1m 5m 15m 1h log logging csv json jsonl average tray close minimize start hidden windows autostart hotkey shortcut taskbar tray-only"
             }
             Page::About => {
                 "version update updates check download install config folder reset about keyboard shortcuts keys undo"
@@ -1525,7 +1525,7 @@ impl MapulseApp {
                         .hint_text("filter")
                         .desired_width(180.0),
                 );
-                reset_mm = ui.button("Reset min / max").clicked();
+                reset_mm = ui.button("Reset min / avg / max").clicked();
             });
             let store = self.sampler.store();
             let f = self.filter.to_lowercase();
@@ -1553,14 +1553,15 @@ impl MapulseApp {
                         ui.colored_label(sensor_color(&self.cfg, s), fmt_value(&self.cfg, s));
                         ui.label(
                             RichText::new(format!(
-                                "{} – {}",
+                                "{} / {} / {}",
                                 fmt_at(&self.cfg, s, s.min),
+                                fmt_at(&self.cfg, s, s.avg()),
                                 fmt_at(&self.cfg, s, s.max)
                             ))
                             .small()
                             .color(DIM),
                         )
-                        .on_hover_text("min – max since start");
+                        .on_hover_text("min / avg / max since start");
                         if ui.small_button("+ tile").clicked() {
                             add = Some(s.id.clone());
                         }
@@ -1801,6 +1802,7 @@ impl MapulseApp {
     }
 
     fn page_alerts(&mut self, ui: &mut Ui) {
+        let hwnd = self.hwnd;
         let al = &mut self.cfg.alerts;
         group(ui, "Mode", |ui| {
             toggle(
@@ -1823,8 +1825,50 @@ impl MapulseApp {
                 toggle(ui, &mut al.pulse, "Pulse while critical", "");
             });
         });
+        group(ui, "Notifications", |ui| {
+            toggle(
+                ui,
+                &mut al.notify,
+                "Desktop notifications",
+                "Send an OS notification when a sensor crosses a warning or critical threshold.",
+            );
+            ui.add_enabled_ui(al.notify, |ui| {
+                toggle(ui, &mut al.notify_sound, "Play alert sound", "");
+                toggle(
+                    ui,
+                    &mut al.notify_critical_only,
+                    "Critical alerts only",
+                    "Skip warnings and notify only on critical readings.",
+                );
+                slider(
+                    ui,
+                    "Cooldown per sensor",
+                    &mut al.notify_cooldown_s,
+                    10..=600,
+                    D.alerts.notify_cooldown_s,
+                    10.0,
+                    " s",
+                );
+            });
+            ui.horizontal(|ui| {
+                if ui.button("Send test notification").clicked() {
+                    crate::win::send_notification(
+                        hwnd,
+                        "Mapulse",
+                        "Test alert notification.",
+                        false,
+                        al.notify_sound,
+                    );
+                }
+            });
+            note(
+                ui,
+                "Uses hysteresis and per-sensor cooldown to avoid repeated alerts while readings fluctuate near a threshold.",
+            );
+        });
+        let triggers_on = al.enabled || al.notify;
         group(ui, "Triggers", |ui| {
-            ui.add_enabled_ui(al.enabled, |ui| {
+            ui.add_enabled_ui(triggers_on, |ui| {
                 slider(ui, "Unstable: rise within 5 s", &mut al.temp_rise_c, 2.0..=20.0, D.alerts.temp_rise_c, 0.5, " °C");
                 slider(ui, "Fan high above", &mut al.fan_rpm_high, 800.0..=5000.0, D.alerts.fan_rpm_high, 100.0, " rpm");
                 slider(ui, "Pump low below", &mut al.pump_rpm_low, 100.0..=3000.0, D.alerts.pump_rpm_low, 50.0, " rpm");
@@ -1895,11 +1939,83 @@ impl MapulseApp {
                 50.0,
                 " ms",
             );
+            row(ui, "Graph history", |ui| {
+                for &(secs, label) in &[
+                    (60u32, "1 min"),
+                    (300, "5 min"),
+                    (900, "15 min"),
+                    (3600, "1 hour"),
+                ] {
+                    ui.selectable_value(&mut b.history_secs, secs, label);
+                }
+            });
             note(
                 ui,
-                "0 fps = fans don't spin. While hidden or minimized Mapulse reads no sensors and draws nothing.",
+                "0 fps = fans don't spin. Longer graph windows downsample into fixed buckets so memory and CPU stay constant. While hidden or minimized Mapulse reads no sensors and draws nothing.",
             );
         });
+        let log = &mut self.cfg.logging;
+        let mut reset_stats = false;
+        group(ui, "Sensor logging", |ui| {
+            toggle(
+                ui,
+                &mut log.enabled,
+                "Log sensor readings to file",
+                "Off by default (zero overhead). Writes daily files with automatic size rotation.",
+            );
+            ui.add_enabled_ui(log.enabled, |ui| {
+                row(ui, "Format", |ui| {
+                    ui.selectable_value(
+                        &mut log.format,
+                        crate::config::LogFormat::Csv,
+                        crate::config::LogFormat::Csv.label(),
+                    );
+                    ui.selectable_value(
+                        &mut log.format,
+                        crate::config::LogFormat::Jsonl,
+                        crate::config::LogFormat::Jsonl.label(),
+                    );
+                });
+                slider(
+                    ui,
+                    "Log interval",
+                    &mut log.interval_s,
+                    1..=300,
+                    D.logging.interval_s,
+                    1.0,
+                    " s",
+                );
+                slider(
+                    ui,
+                    "Max file size",
+                    &mut log.max_mb,
+                    1..=200,
+                    D.logging.max_mb,
+                    1.0,
+                    " MB",
+                );
+            });
+            let dir = crate::config::log_dir(log);
+            ui.horizontal(|ui| {
+                if ui.button("Open log folder").clicked() {
+                    let _ = std::fs::create_dir_all(&dir);
+                    crate::win::open_dir(&dir);
+                }
+                if ui.button("Reset session min / avg / max").clicked() {
+                    reset_stats = true;
+                }
+            });
+            note(
+                ui,
+                &format!(
+                    "Folder: {} — CSV logs key sensors; JSON Lines also includes session min, avg and max.",
+                    dir.display()
+                ),
+            );
+        });
+        if reset_stats {
+            self.sampler.store().reset_minmax();
+        }
         group(ui, "Tray & startup", |ui| {
             toggle(
                 ui,
@@ -2119,7 +2235,7 @@ impl MapulseApp {
     }
 }
 
-fn fmt_at(cfg: &Config, s: &crate::sensors::Sensor, v: f32) -> String {
+pub(crate) fn fmt_at(cfg: &Config, s: &crate::sensors::Sensor, v: f32) -> String {
     let mut x = s.clone();
     x.value = v;
     fmt_value(cfg, &x)

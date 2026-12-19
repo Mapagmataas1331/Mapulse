@@ -100,6 +100,8 @@ pub struct Ctx<'a> {
     pub k: f32,
     /// opacity of tile titles and row labels (OLED idle fade), 0..1
     pub labels: f32,
+    /// true only when the pointer is over this tile (avoids tooltip allocations during normal painting)
+    pub hovered: bool,
 }
 
 struct Row {
@@ -167,7 +169,7 @@ pub fn paint(p: &Painter, rect: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
     } else {
         inner
     };
-    match t.kind {
+    let hint = match t.kind {
         TileKind::Cpu => cpu(p, body, c),
         TileKind::Gpu => gpu(p, body, c),
         TileKind::Memory => memory(p, body, c),
@@ -184,7 +186,63 @@ pub fn paint(p: &Painter, rect: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
         TileKind::Power => oc::power(p, body, c),
         TileKind::Ups => ups::ups(p, body, c),
         TileKind::Extension => crate::ext::paint(p, body, t, c),
+    };
+    if hint.is_some() || !c.hovered {
+        hint
+    } else {
+        session_tip(c.cfg, c.store, t)
     }
+}
+
+fn session_tip(cfg: &Config, st: &Store, t: &Tile) -> Option<String> {
+    let mut lines = Vec::new();
+    let mut add = |label: &str, s: Option<&Sensor>| {
+        if let Some(s) = s {
+            lines.push(format!(
+                "{label}: {} / {} / {}",
+                crate::app::settings::fmt_at(cfg, s, s.min),
+                crate::app::settings::fmt_at(cfg, s, s.avg()),
+                crate::app::settings::fmt_at(cfg, s, s.max),
+            ));
+        }
+    };
+    match t.kind {
+        TileKind::Cpu | TileKind::CpuDetail => {
+            add("Load", st.role(Role::CpuLoad));
+            add("Temp", st.role(Role::CpuTemp));
+            add("Power", st.role(Role::CpuPower));
+            add("Clock", st.role(Role::CpuClock));
+        }
+        TileKind::Gpu | TileKind::GpuDetail => {
+            add("Load", st.role(Role::GpuLoad));
+            add("Temp", st.role(Role::GpuTemp));
+            add("Hotspot", st.role(Role::GpuHotspot));
+            add("Power", st.role(Role::GpuPower));
+        }
+        TileKind::Memory => {
+            add("RAM", st.role(Role::RamLoad));
+            add("Used", st.role(Role::RamUsed));
+        }
+        TileKind::Network => {
+            add("Down", st.role(Role::NetDown));
+            add("Up", st.role(Role::NetUp));
+        }
+        TileKind::Disk => {
+            add("Read", st.role(Role::DiskRead));
+            add("Write", st.role(Role::DiskWrite));
+            add("Active", st.role(Role::DiskActive));
+        }
+        TileKind::Sensor => {
+            if let Some(s) = t.sensors.first().and_then(|k| st.get(k)) {
+                add(&s.name, Some(s));
+            }
+        }
+        _ => return None,
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    Some(format!("Session min / avg / max\n{}", lines.join("\n")))
 }
 
 fn title_text(p: &Painter, inner: Rect, title: &str, right: &str, k: f32, alpha: f32) {
