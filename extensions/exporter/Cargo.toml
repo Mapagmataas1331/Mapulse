@@ -1,0 +1,11 @@
+[package]
+name = "mapulse-ext-exporter"
+version = "0.1.0"
+edition = "2024"
+description = "Telemetry exporter extension for Mapulse: Prometheus /metrics and MQTT / Home Assistant Discovery"
+license-file = "../../LICENSE"
+publish = false
+
+[[bin]]
+name = "mapulse-ext-exporter"
+path = "src/main.rs"

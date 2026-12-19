@@ -52,7 +52,7 @@ jobs:
           mkdir -p out
           for a in x86_64 aarch64; do
             cargo zigbuild --release --target $a-unknown-linux-gnu.2.28
-            cargo zigbuild --release -p mapulse-ext-cooling -p mapulse-ext-wireguard-tailscale -p mapulse-ext-audio -p mapulse-ext-containers --target $a-unknown-linux-gnu.2.28
+            cargo zigbuild --release -p mapulse-ext-cooling -p mapulse-ext-wireguard-tailscale -p mapulse-ext-audio -p mapulse-ext-containers -p mapulse-ext-exporter --target $a-unknown-linux-gnu.2.28
             d=mapulse-linux-$a
             mkdir -p $d
             cp target/$a-unknown-linux-gnu/release/mapulse LICENSE THIRD_PARTY.md $d/
@@ -62,6 +62,7 @@ jobs:
             cp target/$a-unknown-linux-gnu/release/mapulse-ext-wireguard-tailscale out/mapulse-ext-wireguard-tailscale-linux-$a
             cp target/$a-unknown-linux-gnu/release/mapulse-ext-audio out/mapulse-ext-audio-linux-$a
             cp target/$a-unknown-linux-gnu/release/mapulse-ext-containers out/mapulse-ext-containers-linux-$a
+            cp target/$a-unknown-linux-gnu/release/mapulse-ext-exporter out/mapulse-ext-exporter-linux-$a
           done
           ls -la out
       - uses: actions/upload-artifact@v4
@@ -128,7 +129,7 @@ jobs:
 
       - name: Build extensions
         if: steps.v.outputs.skip != 'true'
-        run: cargo build --release -p mapulse-ext-openvpn -p mapulse-ext-cooling -p mapulse-ext-wireguard-tailscale -p mapulse-ext-audio -p mapulse-ext-containers
+        run: cargo build --release -p mapulse-ext-openvpn -p mapulse-ext-cooling -p mapulse-ext-wireguard-tailscale -p mapulse-ext-audio -p mapulse-ext-containers -p mapulse-ext-exporter
 
       - uses: actions/download-artifact@v4
         if: steps.v.outputs.skip != 'true'
@@ -229,8 +230,25 @@ jobs:
               "sha256 = `"$((Get-FileHash $ctp -Algorithm SHA256).Hash.ToLower())`"",
               "size = $((Get-Item $ctp).Length)", ""
           }
+          Copy-Item target\release\mapulse-ext-exporter.exe $out
+          Copy-Item linux\mapulse-ext-exporter-linux-* $out
+          $exv = (Select-String -Path extensions\exporter\Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $ext += "[[extension]]", "id = `"exporter`"", "name = `"Telemetry Exporter`"",
+            "description = `"Prometheus /metrics endpoint and MQTT / Home Assistant sensor discovery exporter.`"",
+            "version = `"$exv`"", ""
+          foreach ($entry in @(
+            @{ target = "windows-x86_64"; file = "mapulse-ext-exporter.exe" },
+            @{ target = "linux-x86_64";   file = "mapulse-ext-exporter-linux-x86_64" },
+            @{ target = "linux-aarch64";  file = "mapulse-ext-exporter-linux-aarch64" }
+          )) {
+            $exp = "$out\$($entry.file)"
+            $ext += "[[extension.files]]", "target = `"$($entry.target)`"",
+              "url = `"https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($entry.file)`"",
+              "sha256 = `"$((Get-FileHash $exp -Algorithm SHA256).Hash.ToLower())`"",
+              "size = $((Get-Item $exp).Length)", ""
+          }
           [IO.File]::WriteAllText("$PWD\$out\extensions.toml", ($ext -join "`n"))
-          $files = @("mapulse.exe", "mapulse-sensord.exe", "Mapulse-windows-x64.zip", "mapulse-ext-openvpn.exe", "mapulse-ext-cooling.exe", "mapulse-ext-wireguard-tailscale.exe", "mapulse-ext-audio.exe", "mapulse-ext-containers.exe", "extensions.toml") + (Get-ChildItem linux\* | ForEach-Object { $_.Name })
+          $files = @("mapulse.exe", "mapulse-sensord.exe", "Mapulse-windows-x64.zip", "mapulse-ext-openvpn.exe", "mapulse-ext-cooling.exe", "mapulse-ext-wireguard-tailscale.exe", "mapulse-ext-audio.exe", "mapulse-ext-containers.exe", "mapulse-ext-exporter.exe", "extensions.toml") + (Get-ChildItem linux\* | ForEach-Object { $_.Name })
           $sums = foreach ($f in $files) { "$((Get-FileHash "$out\$f" -Algorithm SHA256).Hash.ToLower())  $f" }
           [IO.File]::WriteAllText("$PWD\$out\SHA256SUMS", (($sums -join "`n") + "`n"))
           $base = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag"

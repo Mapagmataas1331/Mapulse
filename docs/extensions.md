@@ -236,3 +236,26 @@ dependencies.
 - **Settings:** `Runtime` (`Auto`, `Docker`, `Podman`), `Refresh interval`
   (`2 s`, `5 s`, `10 s`, `30 s`; default `5 s`), and `Alert on exit or
   unhealthy` (default on).
+
+## Telemetry Exporter extension
+
+`extensions/exporter`, Windows and Linux. Subscribes to Mapulse's live core
+sensors via Protocol v2 (`sub`) and exports them continuously in the background
+even while the Mapulse window is hidden:
+
+- **Prometheus `/metrics` (enabled by default):** built-in HTTP server
+  (default `127.0.0.1:9192`) serving standard Prometheus text exposition format
+  on `GET /metrics` (`mapulse_sensor{id="...",unit="..."}`,
+  `mapulse_sensors_total`, `mapulse_scrapes_total`, `mapulse_up`) and
+  `GET /health`.
+- **MQTT 3.1.1 & Home Assistant Discovery (optional):** publishes readings to
+  `<prefix>/<device>/<sensor>` on a configurable interval and, when Home
+  Assistant Discovery is enabled, publishes retained discovery payloads to
+  `homeassistant/sensor/<device>_<sensor>/config` with inferred device classes
+  and units. Set the `MAPULSE_MQTT_PASS` environment variable when connecting
+  to a broker that requires a password.
+- **Settings:** `Prometheus /metrics`, `Prometheus bind`,
+  `MQTT / Home Assistant`, `MQTT broker`, `MQTT topic prefix`,
+  `Device name`, `MQTT username`, `MQTT interval (s)`,
+  `HA MQTT Discovery`, and `Sensor filter` (glob or comma-separated
+  patterns, default `*`).
