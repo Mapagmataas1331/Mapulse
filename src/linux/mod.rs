@@ -5,7 +5,7 @@
 //! built from the sensors this machine actually has, idle detection and the
 //! systemd user service.
 
-mod dbus;
+pub(crate) mod dbus;
 mod idle;
 pub mod tray;
 
