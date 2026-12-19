@@ -10,6 +10,7 @@ use crate::widgets;
 use egui::{Align2, Color32, Painter, Pos2, Rect, Vec2, pos2, vec2};
 use std::collections::HashMap;
 
+pub mod audio;
 mod oc;
 mod ups;
 
@@ -192,6 +193,7 @@ pub fn paint(p: &Painter, rect: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
         TileKind::Power => oc::power(p, body, c),
         TileKind::Ups => ups::ups(p, body, c),
         TileKind::Processes => processes(p, body, t, c),
+        TileKind::Audio => audio::audio(p, body, t, c),
         TileKind::Extension => crate::ext::paint(p, body, t, c),
     };
     if hint.is_some() || !c.hovered {

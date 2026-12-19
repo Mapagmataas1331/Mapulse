@@ -941,6 +941,32 @@ fn look_preview(p: &Painter, r: Rect, l: &LookCfg) {
                     );
                 }
             }
+            TileKind::Audio => {
+                let y_bar = tr.top() + tr.height() * 0.30;
+                pp.line_segment(
+                    [
+                        pos2(tr.left() + tr.width() * 0.1, y_bar),
+                        pos2(tr.right() - tr.width() * 0.1, y_bar),
+                    ],
+                    Stroke::new(2.0, Color32::from_white_alpha((35.0 * k) as u8)),
+                );
+                pp.line_segment(
+                    [
+                        pos2(tr.left() + tr.width() * 0.1, y_bar),
+                        pos2(tr.left() + tr.width() * 0.58, y_bar),
+                    ],
+                    Stroke::new(2.5, GOOD.gamma_multiply(k)),
+                );
+                let y_wave = tr.top() + tr.height() * 0.58;
+                for j in 0..7 {
+                    let bx = tr.left() + tr.width() * (0.15 + j as f32 * 0.115);
+                    let hh = tr.height() * (0.04 + ((j * 3 + 1) % 4) as f32 * 0.03);
+                    pp.line_segment(
+                        [pos2(bx, y_wave - hh), pos2(bx, y_wave + hh)],
+                        Stroke::new(1.5, GOOD.gamma_multiply(k * 0.85)),
+                    );
+                }
+            }
             TileKind::System | TileKind::Extension => {
                 for j in 0..3 {
                     let y = tr.top() + tr.height() * (0.3 + j as f32 * 0.2);

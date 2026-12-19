@@ -1360,14 +1360,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mapulse-ext-audio"
-version = "0.1.0"
-dependencies = [
- "windows",
- "windows-core",
-]
-
-[[package]]
 name = "mapulse-ext-containers"
 version = "0.1.0"
 

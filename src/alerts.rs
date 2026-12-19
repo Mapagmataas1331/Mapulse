@@ -215,7 +215,8 @@ pub fn of_tile(cfg: &Config, st: &Store, tile: &Tile) -> Alert {
         | TileKind::Clock
         | TileKind::System
         | TileKind::Power
-        | TileKind::Processes => Alert::CALM,
+        | TileKind::Processes
+        | TileKind::Audio => Alert::CALM,
         TileKind::Ups => match crate::ups::alert(&cfg.ups) {
             (l, _) if l <= 0.0 => Alert::CALM,
             (l, c) => Alert {

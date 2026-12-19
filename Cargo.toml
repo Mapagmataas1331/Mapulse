@@ -8,7 +8,7 @@ build = "build.rs"
 
 [workspace]
 # official extensions (docs/extensions.md), built and released with the app
-members = ["extensions/openvpn", "extensions/cooling", "extensions/wireguard-tailscale", "extensions/audio", "extensions/containers", "extensions/exporter", "extensions/osd", "extensions/storage-health", "extensions/usb-lcd"]
+members = ["extensions/openvpn", "extensions/cooling", "extensions/wireguard-tailscale", "extensions/containers", "extensions/exporter", "extensions/osd", "extensions/storage-health", "extensions/usb-lcd"]
 
 [dependencies]
 egui = "0.37"
@@ -32,8 +32,11 @@ egui-winit = { version = "0.37", default-features = false, features = ["clipboar
 tray-icon = "0.27"
 windows = { version = "0.62", features = [
     "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_FunctionDiscovery",
     "Win32_Devices_HumanInterfaceDevice",
     "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
@@ -49,17 +52,20 @@ windows = { version = "0.62", features = [
     "Win32_System_Power",
     "Win32_System_Services",
     "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_System_Variant",
     "Win32_System_WindowsProgramming",
     "Win32_UI_Controls",
     "Win32_UI_Controls_Dialogs",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

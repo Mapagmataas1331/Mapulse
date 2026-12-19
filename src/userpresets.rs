@@ -175,6 +175,7 @@ pub fn parse(text: &str) -> Option<(String, LookCfg)> {
     if cfg.tiles.is_empty() || cfg.tiles.len() > MAX_TILES {
         return None;
     }
+    crate::config::migrate_audio_tiles(&mut cfg.tiles);
     clean(&mut cfg);
     Some((clean_name(&f.name), cfg))
 }

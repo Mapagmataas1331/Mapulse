@@ -201,21 +201,6 @@ throughput bars and history graphs (`ext.wireguard-tailscale.down`,
 Tailscale exit nodes, and WireGuard tunnels, connect / disconnect actions, and
 optional warning alerts on unexpected disconnects.
 
-## Audio extension
-
-`extensions/audio`, Windows and Linux. Controls master output volume and mute
-directly from a tile (with a live volume bar, `-` / `Mute` / `+` buttons, and
-a `volume` sensor reading in `%`), plus optional inline selectors for switching
-the default output device (enabled by default) and input device (disabled by
-default).
-
-- **Windows:** uses Core Audio (`IMMDeviceEnumerator`, `IAudioEndpointVolume`,
-  and `IPolicyConfig`) natively with no external tools.
-- **Linux:** uses PipeWire `wpctl` when available, falling back to PulseAudio
-  `pactl`.
-- **Settings:** `Volume step` (`1%`, `2%`, `5%`, `10%`; default `5%`),
-  `Switch output device` (default on), and `Switch input device` (default off).
-
 ## Containers extension
 
 `extensions/containers`, Windows and Linux (Protocol v2). Monitors and controls

@@ -375,6 +375,7 @@ impl MapulseApp {
         self.procs.shutdown();
         self.sampler.shutdown();
         crate::ups::shutdown();
+        crate::audio::shutdown();
         crate::ext::shutdown();
         win::cleanup_notification(self.hwnd);
         self.tray = None; // removes the tray icon
@@ -1075,6 +1076,10 @@ impl MapulseApp {
                 None
             };
             crate::ups::sync(self.active, want, &self.cfg.ups, amb);
+
+            let want_audio =
+                !self.cfg.strip.enabled && self.cfg.tiles.iter().any(|t| t.kind == TileKind::Audio);
+            crate::audio::sync(ctx, self.active, want_audio, &self.cfg.audio);
         }
         // update check: only while visible, at most once a day (src/update.rs)
         crate::update::tick(ctx, self.active);
@@ -1584,6 +1589,8 @@ impl MapulseApp {
         }
         self.logger.maybe_log(&self.cfg.logging, &store);
         self.notifier.poll(self.hwnd, &self.cfg, &store);
+        // built-in Audio tile slider, device selectors & buttons (click-through safe)
+        crate::tiles::audio::interact(ui, !self.edit, &self.cfg.audio);
         // extension tile buttons (they also stay clickable in click-through)
         crate::ext::interact(ui, !self.edit);
         // tray tooltip with the key readings (only while visible: hidden
@@ -1843,6 +1850,23 @@ impl MapulseApp {
                                     ui.selectable_value(&mut t.proc_sort, s, s.label());
                                 }
                             });
+                        ui.end_row();
+                    }
+                    if t.kind == TileKind::Audio {
+                        ui.label("Selectors");
+                        ui.vertical(|ui| {
+                            ui.checkbox(
+                                &mut self.cfg.audio.show_output,
+                                "Show output device selector",
+                            );
+                            ui.checkbox(
+                                &mut self.cfg.audio.show_input,
+                                "Show input device selector",
+                            );
+                        });
+                        ui.end_row();
+                        ui.label("Volume step");
+                        ui.add(egui::Slider::new(&mut self.cfg.audio.step, 1..=25).suffix("%"));
                         ui.end_row();
                     }
                     if t.kind == TileKind::Sensor {

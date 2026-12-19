@@ -4,6 +4,7 @@
 
 mod alerts;
 mod app;
+mod audio;
 mod autopreset;
 mod config;
 mod ext;

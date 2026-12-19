@@ -28,6 +28,8 @@ pub enum TileKind {
     Ups,
     /// Top processes ranked by CPU or memory usage
     Processes,
+    /// Master volume slider, live audio waves, mute, and device switching
+    Audio,
     /// a tile drawn by an extension (Settings > Extensions adds it)
     Extension,
 }
@@ -49,6 +51,7 @@ pub const ALL_KINDS: &[TileKind] = &[
     TileKind::Power,
     TileKind::Ups,
     TileKind::Processes,
+    TileKind::Audio,
 ];
 
 impl TileKind {
@@ -70,6 +73,7 @@ impl TileKind {
             TileKind::Power => "Power",
             TileKind::Ups => "UPS",
             TileKind::Processes => "Top Processes",
+            TileKind::Audio => "Audio",
             TileKind::Extension => "Extension",
         }
     }
@@ -86,6 +90,7 @@ impl TileKind {
             TileKind::Power => (8, 7),
             TileKind::Ups => (14, 9),
             TileKind::Processes => (12, 8),
+            TileKind::Audio => (10, 8),
             TileKind::Extension => (10, 9),
         }
     }

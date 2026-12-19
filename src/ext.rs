@@ -855,6 +855,9 @@ pub fn sync(ctx: &egui::Context, visible: bool, cfg: &BTreeMap<String, ExtCfg>) 
         }
     }
     for id in &installed {
+        if id.eq_ignore_ascii_case("audio") {
+            continue;
+        }
         let Some(c) = cfg.get(id).filter(|c| c.enabled) else {
             h.crashed.remove(id);
             continue;

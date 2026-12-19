@@ -535,6 +535,9 @@ pub struct Config {
     pub settings_window: WindowCfg,
     /// UPS monitoring (its own profile: source, logging, estimates, alerts)
     pub ups: crate::ups::UpsCfg,
+    /// Built-in Audio tile settings (output/input selectors, volume step)
+    #[serde(default)]
+    pub audio: crate::audio::AudioCfg,
     /// the full-screen stats screen shown when the PC is idle (Linux)
     pub saver: SaverCfg,
     /// Linux-only sensor extras
@@ -972,6 +975,7 @@ impl Default for Config {
             custom: None,
             settings_window: settings_window_default(),
             ups: crate::ups::UpsCfg::default(),
+            audio: crate::audio::AudioCfg::default(),
             saver: SaverCfg::default(),
             linux: LinuxCfg::default(),
             extensions: Default::default(),
@@ -991,6 +995,16 @@ impl Default for Config {
 pub struct TempName {
     pub id: String,
     pub name: String,
+}
+
+/// Migrate any legacy `Extension("audio")` tiles to the built-in `TileKind::Audio`.
+pub fn migrate_audio_tiles(tiles: &mut [Tile]) {
+    for t in tiles {
+        if t.kind == crate::layout::TileKind::Extension && t.ext.eq_ignore_ascii_case("audio") {
+            t.kind = crate::layout::TileKind::Audio;
+            t.ext.clear();
+        }
+    }
 }
 
 impl Config {
@@ -1113,6 +1127,29 @@ impl Config {
         }
         self.settings_window.w = self.settings_window.w.clamp(560.0, 4000.0);
         self.settings_window.h = self.settings_window.h.clamp(400.0, 3000.0);
+        // Seamless migration from the retired extensions/audio crate to built-in Audio tile.
+        if let Some(old) = self.extensions.remove("audio") {
+            if let Some(v) = old.settings.get("show_output") {
+                self.audio.show_output = v == "1" || v.eq_ignore_ascii_case("true");
+            }
+            if let Some(v) = old.settings.get("show_input") {
+                self.audio.show_input = v == "1" || v.eq_ignore_ascii_case("true");
+            }
+            if let Some(v) = old.settings.get("step")
+                && let Ok(parsed) = v.trim_end_matches('%').trim().parse::<u8>()
+            {
+                self.audio.step = parsed;
+            }
+        }
+        self.audio.step = crate::audio::clamp_step(self.audio.step);
+        migrate_audio_tiles(&mut self.tiles);
+        for p in &mut self.presets {
+            migrate_audio_tiles(&mut p.tiles);
+        }
+        migrate_audio_tiles(&mut self.saver.tiles);
+        if let Some(custom) = &mut self.custom {
+            migrate_audio_tiles(&mut custom.tiles);
+        }
         for t in &mut self.tiles {
             t.w = t.w.max(2);
             t.h = t.h.max(2);
@@ -1365,5 +1402,67 @@ enabled = false
         let serialized = toml::to_string_pretty(&c).unwrap();
         let back: Config = toml::from_str(&serialized).unwrap();
         assert_eq!(back.virtual_sensors, c.virtual_sensors);
+    }
+
+    #[test]
+    fn audio_tile_config_defaults_and_legacy_migration() {
+        let mut legacy: Config = toml::from_str(
+            r#"
+[[tiles]]
+id = 42
+kind = "Extension"
+ext = "audio"
+x = 12
+y = 4
+w = 10
+h = 9
+
+[[tiles]]
+id = 43
+kind = "Extension"
+ext = "openvpn"
+x = 0
+y = 0
+w = 10
+h = 8
+
+[extensions.audio]
+enabled = true
+[extensions.audio.settings]
+show_output = "true"
+show_input = "true"
+step = "10"
+"#,
+        )
+        .unwrap();
+        legacy.sanitize();
+
+        assert_eq!(legacy.tiles[0].kind, crate::layout::TileKind::Audio);
+        assert!(legacy.tiles[0].ext.is_empty());
+        assert_eq!(legacy.tiles[0].x, 12);
+        assert_eq!(legacy.tiles[0].y, 4);
+        assert_eq!(legacy.tiles[1].kind, crate::layout::TileKind::Extension);
+        assert_eq!(legacy.tiles[1].ext, "openvpn");
+        assert!(!legacy.extensions.contains_key("audio"));
+        assert!(legacy.audio.show_output);
+        assert!(legacy.audio.show_input);
+        assert_eq!(legacy.audio.step, 10);
+
+        let serialized = toml::to_string_pretty(&legacy).unwrap();
+        let mut roundtrip: Config = toml::from_str(&serialized).unwrap();
+        roundtrip.sanitize();
+        assert_eq!(roundtrip.tiles[0].kind, crate::layout::TileKind::Audio);
+        assert_eq!(roundtrip.audio, legacy.audio);
+
+        let mut clamped: Config = toml::from_str(
+            "[audio]
+step = 99
+",
+        )
+        .unwrap();
+        clamped.sanitize();
+        assert_eq!(clamped.audio.step, 25);
+        assert!(clamped.audio.show_output);
+        assert!(!clamped.audio.show_input);
     }
 }
