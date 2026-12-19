@@ -7,7 +7,8 @@
   <script>(function(){try{var d=document.documentElement,c=('; '+document.cookie).split('; ma.theme='),s={};if(c.length>1)try{s=JSON.parse(decodeURIComponent(c[1].split(';')[0]))||{}}catch(e){}if(!s.mode)try{s=JSON.parse(localStorage.getItem('ma.theme')||'{}')||{}}catch(e){}var m=s.mode;d.classList.toggle('dark',m==='dark'||(m!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches));if(typeof s.accentH==='number')d.style.setProperty('--accent-h',String(s.accentH));d.classList.add('js')}catch(e){}})()</script>
   <title>Mapulse — a tiny hardware monitor for Windows and Linux</title>
   <meta name="description" content="Mapulse is a lightweight Rust hardware monitor for Windows and Linux: temperatures, fans that spin at their real speed, CPU, GPU, RAM, network, disks and UPS in tiles you can move and resize. A screensaver, a tray mode, and zero work while hidden.">
-  <meta name="keywords" content="hardware monitor, system monitor, temperature, fan speed, UPS, NUT, screensaver, Windows, Linux, Wayland, Rust, tray, sensors">
+  <meta name="keywords" content="Mapulse, Timofey Anashin, Mapagmataas, hardware monitor, system monitor, CPU temperature, GPU temperature, fan speed, power monitor, load, UPS, NUT, screensaver, Windows, Linux, Wayland, Rust, tray, sensors">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
   <link rel="canonical" href="https://pulse.ma.cyou/">
   <link rel="icon" href="/favicon.ico" sizes="48x48">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -18,7 +19,7 @@
   <meta name="theme-color" content="#12141c" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#f7f6fb" media="(prefers-color-scheme: light)">
   <meta name="color-scheme" content="dark light">
-  <meta name="author" content="Timofey - Mapagmataas">
+  <meta name="author" content="Timofey Anashin (Mapagmataas)">
 
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Mapulse">
@@ -35,6 +36,7 @@
   <meta name="twitter:title" content="Mapulse — a tiny hardware monitor for Windows and Linux">
   <meta name="twitter:description" content="Temps, fans, usage, disks and UPS on Windows and Linux. A screensaver, and zero work while hidden.">
   <meta name="twitter:image" content="https://pulse.ma.cyou/images/og.png">
+  <meta name="twitter:image:alt" content="Mapulse: a tiny hardware monitor for Windows and Linux. The Mapulse window with CPU, GPU, memory, fans, network, disks and temperature tiles.">
 
   <script type="application/ld+json">
   {
@@ -43,7 +45,7 @@
     "@id": "https://pulse.ma.cyou/#app",
     "name": "Mapulse",
     "operatingSystem": "Windows, Linux",
-    "softwareVersion": "0.11.4",
+    "softwareVersion": "0.12.3",
     "applicationCategory": "UtilitiesApplication",
     "description": "A lightweight hardware monitor for Windows and Linux written in Rust: temperatures, fan speeds with animated fans, CPU, GPU, RAM, network, disk and UPS usage in movable, resizable tiles. A screensaver, and no work while hidden in the tray.",
     "url": "https://pulse.ma.cyou/",
@@ -67,7 +69,54 @@
       "Screensaver: a Windows .scr with live preview, or Linux idle detection"
     ],
     "sameAs": ["https://github.com/Mapagmataas1331/Mapulse", "https://projects.ma.cyou/p/mapulse"],
-    "author": { "@type": "Person", "name": "Timofey - Mapagmataas", "url": "https://ma.cyou/" }
+    "author": { "@id": "https://ma.cyou/#person" }
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    "name": "Mapulse",
+    "url": "https://pulse.ma.cyou/",
+    "inLanguage": "en",
+    "about": { "@id": "https://pulse.ma.cyou/#app" },
+    "author": { "@id": "https://ma.cyou/#person" }
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Person",
+    "@id": "https://ma.cyou/#person",
+    "name": "Timofey Anashin",
+    "givenName": "Timofey",
+    "familyName": "Anashin",
+    "alternateName": ["Mapagmataas", "Timofey"],
+    "jobTitle": "Software & Systems Developer",
+    "description": "Software and systems developer working on BINP particle-accelerator data systems, the Mavox Vulkan voxel engine in Rust, Mapulse, PocketCam, and ESP32 embedded hardware.",
+    "url": "https://ma.cyou/",
+    "sameAs": [
+      "https://me.ma.cyou/",
+      "https://projects.ma.cyou/",
+      "https://pulse.ma.cyou/",
+      "https://pocketcam.ma.cyou/",
+      "https://github.com/Mapagmataas1331"
+    ],
+    "knowsAbout": [
+      "Software Development",
+      "Systems Programming",
+      "Rust",
+      "Vulkan",
+      "Mavox Voxel Engine",
+      "Mapulse",
+      "PocketCam",
+      "BINP Particle-Accelerator Data Systems",
+      "ESP32 Embedded Hardware",
+      "Linux",
+      "PostgreSQL",
+      "Redis",
+      "Grafana"
+    ]
   }
   </script>
 </head>
