@@ -116,6 +116,7 @@ pub struct MapulseApp {
     tray_tick: u64,
     logger: crate::log::Logger,
     notifier: crate::alerts::Notifier,
+    web: crate::web::WebServer,
     /// hidden at start: give back start-up memory once
     boot_trim: bool,
     settings_page: settings::Page,
@@ -186,6 +187,11 @@ impl MapulseApp {
             opts_of(&cfg, 0),
         );
         crate::ups::spawn(ctx.clone(), cfg.ups.clone(), false);
+        let mut web = crate::web::WebServer::default();
+        web.sync(&cfg.web, &sampler.store_arc(), cfg.fahrenheit);
+        if cfg.web.enabled {
+            sampler.set_active(true);
+        }
         let logo = {
             static WHITE: &[u8] = include_bytes!("../assets/logo_white_64.rgba");
             let img = egui::ColorImage::from_rgba_unmultiplied([64, 64], WHITE);
@@ -276,6 +282,7 @@ impl MapulseApp {
             tray_tick: 0,
             logger: crate::log::Logger::default(),
             notifier: crate::alerts::Notifier::default(),
+            web,
             boot_trim: true,
             settings_page: settings::Page::from_env().unwrap_or_default(),
             settings_search: String::new(),
@@ -361,6 +368,7 @@ impl MapulseApp {
         if !self.no_save {
             self.auto_preset.config_for_save(&self.cfg).save();
         }
+        self.web.stop();
         self.procs.shutdown();
         self.sampler.shutdown();
         crate::ups::shutdown();
@@ -985,7 +993,6 @@ impl MapulseApp {
         let shown = win::is_shown(self.hwnd) && self.pending_hide == 0;
         if shown != self.active {
             self.active = shown;
-            self.sampler.set_active(shown);
             if shown {
                 self.last_frame = Instant::now();
                 self.shown_at = Instant::now();
@@ -1002,16 +1009,26 @@ impl MapulseApp {
         }
         if !shown && let Some(t) = &mut self.tray {
             // UPS summary on hover (the tray's hover event wakes this pass)
-            let mut tip = String::from("Mapulse (hidden, sensors paused)");
+            let mut tip = String::from(if self.cfg.web.enabled {
+                "Mapulse (hidden, web dashboard active)"
+            } else {
+                "Mapulse (hidden, sensors paused)"
+            });
             if let Some(u) = crate::ups::summary() {
                 tip += &format!("\n{u}");
             }
             t.set_tooltip(tip);
         }
+        self.sampler.set_active(shown || self.cfg.web.enabled);
         self.sampler
             .set_interval(Duration::from_millis(self.cfg.behavior.refresh_ms as u64));
         self.sampler
             .set_history_secs(self.cfg.behavior.history_secs);
+        self.web.sync(
+            &self.cfg.web,
+            &self.sampler.store_arc(),
+            self.cfg.fahrenheit,
+        );
         #[cfg(windows)]
         self.poll_setup(ctx);
         self.sampler

@@ -82,7 +82,9 @@ impl Page {
             Page::Alerts => "Tile highlighting and native desktop notifications.",
             Page::Burnin => "Protect OLED screens from burn-in.",
             Page::Extensions => "Add tiles for other apps, such as a VPN client.",
-            Page::Behavior => "Updates, graph history, logging, tray, startup and hotkey.",
+            Page::Behavior => {
+                "Updates, graph history, logging, local web dashboard, tray, startup and hotkey."
+            }
             Page::About => "Version, the author, updates, config file and reset.",
         }
     }
@@ -113,7 +115,7 @@ impl Page {
                 "extension extensions add-on plugin install update vpn openvpn connect disconnect"
             }
             Page::Behavior => {
-                "refresh update animation fps smooth graph history window 1m 5m 15m 1h log logging csv json jsonl average tray close minimize start hidden windows autostart hotkey shortcut taskbar tray-only"
+                "refresh update animation fps smooth graph history window 1m 5m 15m 1h log logging csv json jsonl average web lan http dashboard browser phone tablet port sse tray close minimize start hidden windows autostart hotkey shortcut taskbar tray-only"
             }
             Page::About => {
                 "version update updates check download install config folder reset about keyboard shortcuts keys undo"
@@ -2502,6 +2504,103 @@ impl MapulseApp {
         });
         if reset_stats {
             self.sampler.store().reset_minmax();
+        }
+        let mut web_retry = false;
+        let web_status = self.web.status().clone();
+        let web_local_url = self.web.local_url();
+        let web_lan_url = self.web.lan_url();
+        let web_cfg = &mut self.cfg.web;
+        group(ui, "Local web dashboard", |ui| {
+            toggle(
+                ui,
+                &mut web_cfg.enabled,
+                "Local web dashboard",
+                "Read-only live telemetry page for a phone, tablet or second screen. Off = zero threads and zero sockets.",
+            );
+            ui.add_enabled_ui(web_cfg.enabled, |ui| {
+                row(ui, "Bind address", |ui| {
+                    let is_local = web_cfg.normalized_bind() == "127.0.0.1";
+                    let is_lan = web_cfg.normalized_bind() == "0.0.0.0";
+                    if ui
+                        .selectable_label(is_local, "Local only (127.0.0.1)")
+                        .clicked()
+                    {
+                        web_cfg.bind = "127.0.0.1".into();
+                    }
+                    if ui.selectable_label(is_lan, "LAN (0.0.0.0)").clicked() {
+                        web_cfg.bind = "0.0.0.0".into();
+                    }
+                });
+                row(ui, "Port", |ui| {
+                    let mut port = web_cfg.clamped_port();
+                    if ui
+                        .add(egui::DragValue::new(&mut port).range(1024..=65535).speed(1))
+                        .changed()
+                    {
+                        web_cfg.port = port;
+                    }
+                    if web_cfg.port != D.web.port && ui.small_button("Default").clicked() {
+                        web_cfg.port = D.web.port;
+                    }
+                });
+                slider(
+                    ui,
+                    "Push interval",
+                    &mut web_cfg.refresh_ms,
+                    250..=10_000,
+                    D.web.refresh_ms,
+                    250.0,
+                    " ms",
+                );
+            });
+            match &web_status {
+                crate::web::WebStatus::Listening { .. } => {
+                    ui.horizontal_wrapped(|ui| {
+                        if let Some(url) = &web_local_url {
+                            ui.label(
+                                RichText::new(format!("Listening: {url}"))
+                                    .small()
+                                    .color(Color32::from_rgb(74, 222, 128)),
+                            );
+                            if ui.button("Open in browser").clicked() {
+                                crate::win::open_url(url);
+                            }
+                        }
+                    });
+                    if let Some(lan) = &web_lan_url {
+                        note(
+                            ui,
+                            &format!("LAN URL (open on another device on your network): {lan}"),
+                        );
+                    } else if web_cfg.normalized_bind() == "0.0.0.0" {
+                        note(
+                            ui,
+                            "Bound to 0.0.0.0 - open this computer's LAN IP with the port above from another device.",
+                        );
+                    }
+                }
+                crate::web::WebStatus::Error(err) => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(err)
+                                .small()
+                                .color(Color32::from_rgb(248, 113, 113)),
+                        );
+                        if ui.button("Retry").clicked() {
+                            web_retry = true;
+                        }
+                    });
+                }
+                crate::web::WebStatus::Stopped => {
+                    note(
+                        ui,
+                        "Stopped. Exposes read-only endpoints only (/, /api/sensors, /api/events, /health).",
+                    );
+                }
+            }
+        });
+        if web_retry {
+            self.web.retry();
         }
         group(ui, "Tray & startup", |ui| {
             toggle(

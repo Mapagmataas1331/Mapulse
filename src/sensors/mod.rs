@@ -692,7 +692,7 @@ struct Ctl {
 struct Shared {
     ctl: Mutex<Ctl>,
     cv: Condvar,
-    store: Mutex<Store>,
+    store: Arc<Mutex<Store>>,
     /// extra wake-up after each sample, for loops without a running egui
     /// context (the idle stats screen): egui dedupes repaint requests until
     /// its next pass, which a context that never draws never has
@@ -716,7 +716,7 @@ impl Sampler {
                 opts_dirty: true,
             }),
             cv: Condvar::new(),
-            store: Mutex::new(Store::default()),
+            store: Arc::new(Mutex::new(Store::default())),
             notify: Mutex::new(None),
         });
         let s2 = sh.clone();
@@ -782,6 +782,10 @@ impl Sampler {
 
     pub fn store(&self) -> std::sync::MutexGuard<'_, Store> {
         self.sh.store.lock().unwrap()
+    }
+
+    pub fn store_arc(&self) -> Arc<Mutex<Store>> {
+        self.sh.store.clone()
     }
 }
 

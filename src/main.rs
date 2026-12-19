@@ -29,6 +29,7 @@ mod tray;
 mod update;
 mod ups;
 mod userpresets;
+mod web;
 mod widgets;
 #[cfg(windows)]
 mod win;

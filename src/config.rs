@@ -545,6 +545,8 @@ pub struct Config {
     pub strip: StripCfg,
     /// automatic preset / strip switching rules (off by default)
     pub auto_preset: AutoPresetCfg,
+    /// opt-in local LAN web dashboard (HTTP/1.1 + SSE)
+    pub web: WebCfg,
 }
 
 /// Trigger condition for an automatic preset switching rule.
@@ -778,6 +780,45 @@ impl Default for LoggingCfg {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[serde(default)]
+pub struct WebCfg {
+    /// opt-in local HTTP/1.1 + SSE dashboard (off = zero threads, zero sockets)
+    pub enabled: bool,
+    /// bind address ("127.0.0.1" for local only, "0.0.0.0" for LAN)
+    pub bind: String,
+    /// listening TCP port (1024..=65535)
+    pub port: u16,
+    /// SSE push interval in milliseconds (250..=10000)
+    pub refresh_ms: u32,
+}
+
+impl Default for WebCfg {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            bind: "127.0.0.1".into(),
+            port: 9191,
+            refresh_ms: 1000,
+        }
+    }
+}
+
+impl WebCfg {
+    pub fn normalized_bind(&self) -> &str {
+        let b = self.bind.trim();
+        if b.is_empty() { "127.0.0.1" } else { b }
+    }
+
+    pub fn clamped_port(&self) -> u16 {
+        self.port.clamp(1024, 65535)
+    }
+
+    pub fn clamped_refresh_ms(&self) -> u32 {
+        self.refresh_ms.clamp(250, 10_000)
+    }
+}
+
 pub fn log_dir(cfg: &LoggingCfg) -> PathBuf {
     let custom = cfg.dir.trim();
     if !custom.is_empty() {
@@ -900,6 +941,7 @@ impl Default for Config {
             logging: LoggingCfg::default(),
             strip: StripCfg::default(),
             auto_preset: AutoPresetCfg::default(),
+            web: WebCfg::default(),
         }
     }
 }
@@ -1017,6 +1059,9 @@ impl Config {
         self.window.w = self.window.w.max(160.0);
         self.window.h = self.window.h.max(100.0);
         self.strip.height = self.strip.clamped_height();
+        self.web.bind = self.web.normalized_bind().to_string();
+        self.web.port = self.web.clamped_port();
+        self.web.refresh_ms = self.web.clamped_refresh_ms();
         self.settings_window.w = self.settings_window.w.clamp(560.0, 4000.0);
         self.settings_window.h = self.settings_window.h.clamp(400.0, 3000.0);
         for t in &mut self.tiles {
@@ -1196,5 +1241,46 @@ kind = "ups_battery"
         let serialized = toml::to_string_pretty(&parsed).unwrap();
         let back: Config = toml::from_str(&serialized).unwrap();
         assert_eq!(back.auto_preset, parsed.auto_preset);
+    }
+
+    #[test]
+    fn web_config_defaults_backwards_compat_and_sanitize() {
+        // Legacy config without [web] section defaults to disabled localhost:9191.
+        let legacy: Config = toml::from_str("fahrenheit = true\n").unwrap();
+        assert!(!legacy.web.enabled);
+        assert_eq!(legacy.web.bind, "127.0.0.1");
+        assert_eq!(legacy.web.port, 9191);
+        assert_eq!(legacy.web.refresh_ms, 1000);
+
+        let mut c: Config = toml::from_str(
+            r#"
+[web]
+enabled = true
+bind = "  "
+port = 80
+refresh_ms = 50
+"#,
+        )
+        .unwrap();
+        c.sanitize();
+        assert!(c.web.enabled);
+        assert_eq!(c.web.bind, "127.0.0.1");
+        assert_eq!(c.web.port, 1024);
+        assert_eq!(c.web.refresh_ms, 250);
+
+        let mut c2: Config = toml::from_str(
+            r#"
+[web]
+enabled = true
+bind = "0.0.0.0"
+port = 9200
+refresh_ms = 99999
+"#,
+        )
+        .unwrap();
+        c2.sanitize();
+        assert_eq!(c2.web.bind, "0.0.0.0");
+        assert_eq!(c2.web.port, 9200);
+        assert_eq!(c2.web.refresh_ms, 10_000);
     }
 }

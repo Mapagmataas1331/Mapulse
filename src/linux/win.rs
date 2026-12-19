@@ -194,7 +194,9 @@ pub fn open_dir(path: &std::path::Path) {
 }
 
 pub fn open_url(url: &str) {
-    if url.starts_with("https://") {
+    if (url.starts_with("https://") || url.starts_with("http://"))
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
         let _ = std::process::Command::new("xdg-open").arg(url).spawn();
     }
 }
