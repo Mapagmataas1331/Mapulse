@@ -1,0 +1,11 @@
+[package]
+name = "mapulse-ext-storage-health"
+version = "0.1.0"
+edition = "2024"
+description = "NVMe/SATA SMART and ZFS pool storage health monitoring extension for Mapulse"
+license-file = "../../LICENSE"
+publish = false
+
+[[bin]]
+name = "mapulse-ext-storage-health"
+path = "src/main.rs"

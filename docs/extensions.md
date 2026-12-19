@@ -284,3 +284,32 @@ overlay even while the Mapulse window is hidden:
 - **Settings:** `Enable OSD`, `Layout preset`, `Refresh interval`
   (`250 ms`, `500 ms`, `1000 ms`, `2000 ms`; default `1000 ms`),
   `RTSS slot owner`, `Custom template`, and `RTSS color tags`.
+
+## Storage Health extension
+
+`extensions/storage-health`, Windows and Linux (Protocol v2). Monitors
+NVMe/SATA drive SMART health and OpenZFS pool status with zero external crate
+dependencies:
+
+- **SMART monitoring (`smartctl`):** auto-detects `smartctl` on `PATH` (and
+  standard install folders on Windows/Linux), discovers drives with
+  `smartctl --scan-open --json=c`, and reads read-only health, temperature,
+  wear/endurance, spare, error counters, and power-on hours.
+- **Linux sysfs fallback:** when `smartctl` is not installed or lacks device
+  privileges on Linux, falls back to `/sys/class/nvme`, `/sys/block`, and
+  `/sys/class/hwmon` (`drivetemp` / `nvme`) for drive names and
+  temperatures.
+- **ZFS pool health (`zpool`):** when `zpool` is installed and enabled,
+  monitors every pool's capacity, fragmentation, allocated/free space, and
+  health state (`ONLINE`, `DEGRADED`, `FAULTED`, `OFFLINE`, `UNAVAIL`).
+- **Tile UI, exports & alerts:** provides an inline drive/pool selector, live
+  temperature and wear/capacity bars, a manual `Refresh now` button, exported
+  sensor readings (`ext.storage-health.drives_total`, `drives_unhealthy`,
+  `max_temp_c`, `max_wear_pct`, `selected_temp_c`, `selected_wear_pct`,
+  `zpool_unhealthy`), and auto-clearing warning/critical alerts on SMART
+  failure, media/sector errors, high temperature, high wear, or degraded/faulted
+  ZFS pools.
+- **Settings:** `Refresh interval` (`30 s`, `60 s`, `5 min`, `10 min`;
+  default `60 s`), `Temp warning (C)` (default `60`), `Wear warning (%)`
+  (default `85`), `Monitor ZFS pools` (default on), and `Alert on
+  media/sector errors` (default on).
