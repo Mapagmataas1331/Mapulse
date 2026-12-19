@@ -1636,15 +1636,14 @@ pub fn paint(
             let cx = x + (i as f32 + 0.5) * cw;
             let cy = y + rad + thick * 0.5;
             let col = parse_color(&ring.tone, ACCENT);
-            crate::widgets::ring_styled(
+            crate::widgets::ring_for(
                 p,
                 pos2(cx, cy),
                 rad,
                 thick * c.design.ring_thick_scale,
                 ring.frac,
                 col,
-                c.design.track,
-                c.design.ring_round_caps,
+                &c.design,
             );
             let val_txt = if ring.value.is_empty() {
                 format!("{:.0}%", (ring.frac * 100.0).round())
@@ -1712,13 +1711,12 @@ pub fn paint(
                 }
             }
             let br = Rect::from_min_size(pos2(x, y + hdr_h + 1.0), vec2(w, bar_h));
-            crate::widgets::bar_styled(
+            crate::widgets::bar_for(
                 p,
                 br,
                 b.frac,
-                parse_color(&b.tone, ACCENT),
-                c.design.track,
-                c.design.bar_radius_frac,
+                parse_color(&b.tone, c.design.accent),
+                &c.design,
             );
             y += row_h;
         }
@@ -1738,15 +1736,7 @@ pub fn paint(
             egui::Stroke::new(1.0, FAINT),
         );
         for (s, col) in sensors.iter().zip(colors) {
-            crate::widgets::sparkline_styled(
-                p,
-                gr,
-                &s.hist,
-                max,
-                col,
-                c.design.spark_fill_alpha,
-                c.design.spark_stroke_w,
-            );
+            crate::widgets::sparkline_for(p, gr, &s.hist, max, col, &c.design);
         }
     }
     None

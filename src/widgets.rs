@@ -152,6 +152,431 @@ pub fn sparkline_styled(
     p.add(PathShape::line(pts, Stroke::new(stroke_w.max(0.5), color)));
 }
 
+/// Style-aware 270° ring gauge driven by DesignTokens::bar_style.
+pub fn ring_for(
+    p: &Painter,
+    c: Pos2,
+    r: f32,
+    thick: f32,
+    frac: f32,
+    color: Color32,
+    d: &crate::theme::DesignTokens,
+) {
+    use crate::theme::BarStyle;
+    let f = frac.clamp(0.0, 1.0);
+    let start = 0.75 * PI;
+    let sweep = 1.5 * PI;
+    match d.bar_style {
+        BarStyle::Smooth => {
+            ring_styled(p, c, r, thick, f, color, d.track, d.ring_round_caps);
+        }
+        BarStyle::Hairline => {
+            let tw = (thick * 0.55).clamp(1.5, 2.6);
+            p.add(PathShape::line(
+                arc(c, r, start, start + sweep),
+                Stroke::new(tw, d.track),
+            ));
+            if f > 0.003 {
+                let end = start + sweep * f;
+                p.add(PathShape::line(
+                    arc(c, r, start, end),
+                    Stroke::new(tw + 0.4, color),
+                ));
+                p.circle_filled(
+                    c + Vec2::angled(end) * r,
+                    (tw * 1.35).clamp(2.2, 4.0),
+                    color,
+                );
+            }
+        }
+        BarStyle::Segmented => {
+            let segs: usize = if r >= 28.0 { 18 } else { 12 };
+            let gap = 0.045;
+            let seg_sweep = (sweep - gap * (segs.saturating_sub(1)) as f32) / segs as f32;
+            let lit = (f * segs as f32).round() as usize;
+            let tw = thick.clamp(2.5, 10.0);
+            for i in 0..segs {
+                let a0 = start + i as f32 * (seg_sweep + gap);
+                let a1 = a0 + seg_sweep;
+                let col = if i < lit && f > 0.003 { color } else { d.track };
+                p.add(PathShape::line(arc(c, r, a0, a1), Stroke::new(tw, col)));
+            }
+            if r >= 18.0 {
+                let tick_col = d.accent.gamma_multiply(0.45);
+                let r_in = r + tw * 0.55;
+                let r_out = r_in + (r * 0.1).clamp(2.0, 4.5);
+                for ang in [0.75 * PI, 1.5 * PI, 2.25 * PI] {
+                    let dir = Vec2::angled(ang);
+                    p.line_segment(
+                        [c + dir * r_in, c + dir * r_out],
+                        Stroke::new(1.0, tick_col),
+                    );
+                }
+            }
+        }
+        BarStyle::ThickPill => {
+            let tw = (thick * 1.18).clamp(3.0, 14.0);
+            p.add(PathShape::line(
+                arc(c, r, start, start + sweep),
+                Stroke::new(tw, d.track),
+            ));
+            if f > 0.003 {
+                let end = start + sweep * f;
+                p.add(PathShape::line(
+                    arc(c, r, start, end),
+                    Stroke::new(tw * 1.75, color.gamma_multiply(0.16)),
+                ));
+                p.add(PathShape::line(
+                    arc(c, r, start, end),
+                    Stroke::new(tw, color),
+                ));
+                p.circle_filled(c + Vec2::angled(start) * r, tw * 0.5, color);
+                p.circle_filled(c + Vec2::angled(end) * r, tw * 0.5, color);
+            }
+        }
+        BarStyle::Outlined => {
+            let tw = (thick * 1.15).clamp(3.0, 14.0);
+            p.add(PathShape::line(
+                arc(c, r, start, start + sweep),
+                Stroke::new(tw + 2.0, d.dim.gamma_multiply(0.65)),
+            ));
+            p.add(PathShape::line(
+                arc(c, r, start, start + sweep),
+                Stroke::new(tw, d.track),
+            ));
+            if f > 0.003 {
+                let end = start + sweep * f;
+                p.add(PathShape::line(
+                    arc(c, r, start, end),
+                    Stroke::new(tw, color),
+                ));
+            }
+        }
+    }
+}
+
+/// Style-aware horizontal progress bar driven by DesignTokens::bar_style.
+pub fn bar_for(p: &Painter, rect: Rect, frac: f32, color: Color32, d: &crate::theme::DesignTokens) {
+    use crate::theme::BarStyle;
+    let f = frac.clamp(0.0, 1.0);
+    if rect.width() < 2.0 || rect.height() < 1.0 {
+        return;
+    }
+    match d.bar_style {
+        BarStyle::Smooth => {
+            bar_styled(p, rect, f, color, d.track, d.bar_radius_frac);
+        }
+        BarStyle::Hairline => {
+            let cy = rect.center().y;
+            let h = 2.0_f32.min(rect.height().max(1.5));
+            let track_r = Rect::from_center_size(pos2(rect.center().x, cy), vec2(rect.width(), h));
+            p.rect_filled(track_r, 1, d.track);
+            if f > 0.0 {
+                let w = (rect.width() * f).max(2.0).min(rect.width());
+                let fill_r = Rect::from_min_size(track_r.min, vec2(w, h));
+                p.rect_filled(fill_r, 1, color);
+                p.circle_filled(pos2(fill_r.right(), cy), (h * 1.4).clamp(2.2, 3.2), color);
+            }
+        }
+        BarStyle::Segmented => {
+            let seg_w = (rect.height() * 1.1).clamp(4.0, 8.0);
+            let gap = 2.0_f32;
+            let count = ((rect.width() + gap) / (seg_w + gap)).floor().max(2.0) as usize;
+            let actual_w = ((rect.width() - gap * (count - 1) as f32) / count as f32).max(1.5);
+            let lit = if f > 0.005 {
+                ((f * count as f32).ceil() as usize).clamp(1, count)
+            } else {
+                0
+            };
+            for i in 0..count {
+                let x = rect.left() + i as f32 * (actual_w + gap);
+                let sr = Rect::from_min_size(pos2(x, rect.top()), vec2(actual_w, rect.height()));
+                let col = if i < lit { color } else { d.track };
+                p.rect_filled(sr, 0, col);
+            }
+        }
+        BarStyle::ThickPill => {
+            let h = (rect.height() + 3.0).clamp(rect.height(), 10.0);
+            let pr = Rect::from_center_size(rect.center(), vec2(rect.width(), h));
+            let r = (h * 0.5).round() as u8;
+            p.rect_filled(pr, r, d.track);
+            if f > 0.0 {
+                let mut fill = pr;
+                fill.set_width((pr.width() * f).max(h.min(pr.width())));
+                p.rect_filled(fill, r, color);
+                if fill.width() > h * 1.4 {
+                    let sheen = Rect::from_min_size(
+                        pos2(fill.left() + h * 0.35, fill.top() + 1.0),
+                        vec2((fill.width() - h * 0.7).max(0.0), (h * 0.25).max(1.0)),
+                    );
+                    p.rect_filled(sheen, 1, Color32::from_white_alpha(48));
+                }
+            }
+        }
+        BarStyle::Outlined => {
+            let h = rect.height().max(5.0);
+            let or = Rect::from_center_size(rect.center(), vec2(rect.width(), h));
+            p.rect_filled(or, 0, d.track);
+            if f > 0.0 {
+                let inner = or.shrink(1.0);
+                let mut fill = inner;
+                fill.set_width((inner.width() * f).max(2.0_f32.min(inner.width())));
+                p.rect_filled(fill, 0, color);
+            }
+            p.rect_stroke(
+                or,
+                0,
+                Stroke::new(1.2, d.dim.gamma_multiply(0.9)),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+}
+
+/// Style-aware vertical mini bar (per-core loads).
+pub fn vbar_for(
+    p: &Painter,
+    rect: Rect,
+    frac: f32,
+    color: Color32,
+    d: &crate::theme::DesignTokens,
+) {
+    use crate::theme::BarStyle;
+    let f = frac.clamp(0.0, 1.0);
+    match d.bar_style {
+        BarStyle::Smooth => {
+            vbar_styled(p, rect, f, color, d.track, d.bar_radius_frac);
+        }
+        BarStyle::Hairline => {
+            let cx = rect.center().x;
+            let w = 2.0_f32.min(rect.width().max(1.5));
+            let tr = Rect::from_center_size(pos2(cx, rect.center().y), vec2(w, rect.height()));
+            p.rect_filled(tr, 1, d.track);
+            if f > 0.01 {
+                let h = (rect.height() * f).max(2.0);
+                let fr = Rect::from_min_max(pos2(tr.left(), tr.bottom() - h), tr.max);
+                p.rect_filled(fr, 1, color);
+                p.circle_filled(pos2(cx, fr.top()), 1.8, color);
+            }
+        }
+        BarStyle::Segmented => {
+            let seg_h = 3.0_f32;
+            let gap = 1.5_f32;
+            let count = ((rect.height() + gap) / (seg_h + gap)).floor().max(2.0) as usize;
+            let actual_h = ((rect.height() - gap * (count - 1) as f32) / count as f32).max(1.5);
+            let lit = if f > 0.01 {
+                ((f * count as f32).ceil() as usize).clamp(1, count)
+            } else {
+                0
+            };
+            for i in 0..count {
+                let y_bot = rect.bottom() - i as f32 * (actual_h + gap);
+                let sr = Rect::from_min_max(
+                    pos2(rect.left(), y_bot - actual_h),
+                    pos2(rect.right(), y_bot),
+                );
+                p.rect_filled(sr, 0, if i < lit { color } else { d.track });
+            }
+        }
+        BarStyle::ThickPill => {
+            let r = (rect.width() * 0.5).min(4.0) as u8;
+            p.rect_filled(rect, r, d.track);
+            if f > 0.01 {
+                let h = (rect.height() * f).max(rect.width().min(4.0));
+                let fill = Rect::from_min_max(pos2(rect.left(), rect.bottom() - h), rect.max);
+                p.rect_filled(fill, r, color);
+            }
+        }
+        BarStyle::Outlined => {
+            p.rect_filled(rect, 0, d.track);
+            if f > 0.01 {
+                let inner = rect.shrink(1.0);
+                let h = (inner.height() * f).max(2.0_f32.min(inner.height()));
+                let fill = Rect::from_min_max(pos2(inner.left(), inner.bottom() - h), inner.max);
+                p.rect_filled(fill, 0, color);
+            }
+            p.rect_stroke(
+                rect,
+                0,
+                Stroke::new(1.0, d.dim.gamma_multiply(0.75)),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+}
+
+/// Style-aware sparkline driven by DesignTokens::graph_style.
+pub fn sparkline_for(
+    p: &Painter,
+    rect: Rect,
+    h: &History,
+    max: f32,
+    color: Color32,
+    d: &crate::theme::DesignTokens,
+) {
+    let n = h.len();
+    if n < 2 || rect.width() < 4.0 {
+        return;
+    }
+    let max = if max > 0.0 {
+        max
+    } else {
+        h.max().max(1e-6) * 1.15
+    };
+    let cap = h.cap().max(2);
+    let dx = rect.width() / (cap - 1) as f32;
+    let x0 = rect.right() - dx * (n - 1) as f32;
+    let pts: Vec<Pos2> = h
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            pos2(
+                x0 + dx * i as f32,
+                rect.bottom() - (v / max).clamp(0.0, 1.0) * rect.height(),
+            )
+        })
+        .collect();
+    paint_sparkline_pts(p, rect, pts, color, d);
+}
+
+/// Style-aware sparkline from a normalized 0..1 sample slice (used in design previews).
+pub fn sparkline_slice_for(
+    p: &Painter,
+    rect: Rect,
+    samples: &[f32],
+    color: Color32,
+    d: &crate::theme::DesignTokens,
+) {
+    if samples.len() < 2 || rect.width() < 4.0 {
+        return;
+    }
+    let pts: Vec<Pos2> = samples
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            pos2(
+                rect.left() + rect.width() * i as f32 / (samples.len() - 1) as f32,
+                rect.bottom() - v.clamp(0.0, 1.0) * rect.height(),
+            )
+        })
+        .collect();
+    paint_sparkline_pts(p, rect, pts, color, d);
+}
+
+fn fill_under_pts(p: &Painter, rect: Rect, pts: &[Pos2], color: Color32, fill_alpha: f32) {
+    if fill_alpha <= 0.005 || pts.len() < 2 {
+        return;
+    }
+    let mut mesh = Mesh::default();
+    let top = color.gamma_multiply(fill_alpha.clamp(0.0, 1.0));
+    let bot = color.gamma_multiply(0.0);
+    for (i, pt) in pts.iter().enumerate() {
+        mesh.vertices.push(Vertex {
+            pos: *pt,
+            uv: WHITE_UV,
+            color: top,
+        });
+        mesh.vertices.push(Vertex {
+            pos: pos2(pt.x, rect.bottom()),
+            uv: WHITE_UV,
+            color: bot,
+        });
+        if i > 0 {
+            let b = (i as u32 - 1) * 2;
+            mesh.add_triangle(b, b + 1, b + 2);
+            mesh.add_triangle(b + 1, b + 3, b + 2);
+        }
+    }
+    p.add(Shape::mesh(mesh));
+}
+
+fn paint_sparkline_pts(
+    p: &Painter,
+    rect: Rect,
+    pts: Vec<Pos2>,
+    color: Color32,
+    d: &crate::theme::DesignTokens,
+) {
+    use crate::theme::GraphStyle;
+    match d.graph_style {
+        GraphStyle::Area => {
+            fill_under_pts(p, rect, &pts, color, d.spark_fill_alpha);
+            p.add(PathShape::line(
+                pts,
+                Stroke::new(d.spark_stroke_w.max(0.5), color),
+            ));
+        }
+        GraphStyle::CrispLine => {
+            p.line_segment(
+                [rect.left_bottom(), rect.right_bottom()],
+                Stroke::new(1.0, d.faint.gamma_multiply(0.45)),
+            );
+            p.add(PathShape::line(
+                pts,
+                Stroke::new(d.spark_stroke_w.clamp(1.0, 1.5), color),
+            ));
+        }
+        GraphStyle::SteppedGrid => {
+            let grid_col = d.accent.gamma_multiply(0.14);
+            for frac in [0.33_f32, 0.66, 1.0] {
+                let y = rect.bottom() - rect.height() * frac;
+                p.line_segment(
+                    [pos2(rect.left(), y), pos2(rect.right(), y)],
+                    Stroke::new(1.0, grid_col),
+                );
+            }
+            for frac in [0.25_f32, 0.5, 0.75] {
+                let x = rect.left() + rect.width() * frac;
+                p.line_segment(
+                    [pos2(x, rect.top()), pos2(x, rect.bottom())],
+                    Stroke::new(1.0, grid_col),
+                );
+            }
+            let mut stepped = Vec::with_capacity(pts.len() * 2);
+            for (i, pt) in pts.iter().enumerate() {
+                if i > 0 {
+                    stepped.push(pos2(pt.x, pts[i - 1].y));
+                }
+                stepped.push(*pt);
+            }
+            fill_under_pts(p, rect, &stepped, color, d.spark_fill_alpha);
+            p.add(PathShape::line(
+                stepped,
+                Stroke::new(d.spark_stroke_w.max(1.2), color),
+            ));
+        }
+        GraphStyle::ThickGlow => {
+            fill_under_pts(p, rect, &pts, color, d.spark_fill_alpha);
+            p.add(PathShape::line(
+                pts.clone(),
+                Stroke::new(
+                    (d.spark_stroke_w * 2.2).max(4.0),
+                    color.gamma_multiply(0.18),
+                ),
+            ));
+            p.add(PathShape::line(
+                pts,
+                Stroke::new(d.spark_stroke_w.max(2.0), color),
+            ));
+        }
+        GraphStyle::HighVis => {
+            p.line_segment(
+                [rect.left_bottom(), rect.right_bottom()],
+                Stroke::new(1.2, d.dim.gamma_multiply(0.7)),
+            );
+            fill_under_pts(p, rect, &pts, color, d.spark_fill_alpha);
+            let last = pts.last().copied();
+            p.add(PathShape::line(
+                pts,
+                Stroke::new(d.spark_stroke_w.max(2.2), color),
+            ));
+            if let Some(pt) = last {
+                p.circle_filled(pt, 3.0, d.accent);
+            }
+        }
+    }
+}
+
 /// Fan icon: `angle` is the current rotation (radians).
 pub fn fan(p: &Painter, c: Pos2, r: f32, angle: f32, color: Color32, ring_color: Color32) {
     if ring_color != Color32::TRANSPARENT {

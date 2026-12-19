@@ -77,12 +77,14 @@ impl Design {
 
     pub fn desc(self) -> &'static str {
         match self {
-            Design::Classic => "Balanced dark cards with soft borders and rounded gauges.",
-            Design::Minimal => "Clean flat surfaces, hairline header rules, low visual chrome.",
-            Design::Hud => "Sharp technical frames, corner ticks, crisp gauges.",
-            Design::Soft => "Generous rounded corners, airy cards, plush gauges.",
-            Design::Dense => "Tighter spacing and row dividers for maximum telemetry.",
-            Design::HighContrast => "Solid dark cards, strong borders, high legibility.",
+            Design::Classic => "Balanced dark slate cards, smooth bars, and ring gauges.",
+            Design::Minimal => "Borderless matte gallery, value-first layout, hairline bars.",
+            Design::Hud => "Obsidian-emerald console, corner reticles, segmented LED bars.",
+            Design::Soft => "Midnight indigo widgets, pill headers, thick capsule bars.",
+            Design::Dense => "Gunmetal cockpit with inline hero headers and tight rows.",
+            Design::HighContrast => {
+                "Pure black canvas, 2px crisp borders, vivid yellow-gold accents."
+            }
         }
     }
 

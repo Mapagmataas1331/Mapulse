@@ -347,7 +347,69 @@ pub fn apply_visuals(ctx: &egui::Context) {
     ctx.set_visuals(v);
 }
 
-/// Zero-allocation style tokens derived from a `Design` variation.
+/// Structural card chrome painted around each tile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardChrome {
+    /// Subtle or crisp rounded/square outer border (Classic, Dense).
+    Bordered,
+    /// Borderless gallery card with subtle top/bottom hairline dividers (Minimal).
+    BorderlessDivider,
+    /// Sharp tactical frame with painted L-shaped corner bracket reticles (HUD).
+    CornerBrackets,
+    /// Elevated rounded widget with luminous top-edge highlight (Soft).
+    ElevatedSoft,
+    /// Bold 2px high-visibility crisp outline (High Contrast).
+    BoldOutline,
+}
+
+/// Header and hero-value placement strategy inside tiles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeaderStyle {
+    /// Standard uppercase title top-left with balanced ring-left + rows-right body (Classic).
+    Standard,
+    /// Editorial value-first placement: understated label, big hero readout top-left (Minimal).
+    ValueFirst,
+    /// Monospace bracketed [TITLE] header with phosphor pip and dashed scan rule (HUD).
+    BracketedMono,
+    /// Tile name inside an accent-tinted pill badge with centered plush hero (Soft).
+    PillBadge,
+    /// Compact cockpit: tile label + primary hero readout inline on the same top row (Dense).
+    InlineWithHero,
+    /// Bold high-contrast accent bar + heavy underline rule (High Contrast).
+    BoldBar,
+}
+
+/// Progress bar & gauge stroke geometry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarStyle {
+    /// Classic continuous smooth bar.
+    Smooth,
+    /// Ultra-thin 2px hairline bar with a bright circular end dot (Minimal).
+    Hairline,
+    /// Discrete segmented LED-block bar (HUD).
+    Segmented,
+    /// Thick plush capsule pill bar (Soft).
+    ThickPill,
+    /// Outlined high-visibility bar with crisp track border and bright fill (High Contrast).
+    Outlined,
+}
+
+/// Sparkline & time-series graph rendering mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GraphStyle {
+    /// Classic smooth line with vertical gradient area fill.
+    Area,
+    /// Clean un-filled thin sparkline (Minimal).
+    CrispLine,
+    /// Stepped telemetry trace over subtle horizontal and vertical gridlines (HUD).
+    SteppedGrid,
+    /// Thick luminous stroke with rich soft area glow (Soft).
+    ThickGlow,
+    /// High-visibility thick line with crisp baseline and bright end marker (High Contrast).
+    HighVis,
+}
+
+/// Zero-allocation style tokens derived from a Design variation.
 /// Passed by value across painting hot paths.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DesignTokens {
@@ -356,39 +418,48 @@ pub struct DesignTokens {
     pub window_bg: Color32,
     /// Base RGB for tile surfaces.
     pub tile_rgb: Color32,
-    /// Minimum tile alpha applied when `tile_opacity > 0.01` (0.0 = no floor).
+    /// Primary design accent color (headers, brackets, pills, highlights).
+    pub accent: Color32,
+    /// Secondary design accent color (subtitles, secondary traces).
+    pub accent_alt: Color32,
+    /// Structural chrome, header, bar, and graph modes.
+    pub card_chrome: CardChrome,
+    pub header_style: HeaderStyle,
+    pub bar_style: BarStyle,
+    pub graph_style: GraphStyle,
+    /// Minimum tile alpha applied when tile_opacity > 0.01 (0.0 = no floor).
     pub tile_alpha_min: f32,
-    /// Minimum window background alpha applied when `bg_opacity > 0.01`.
+    /// Minimum window background alpha applied when bg_opacity > 0.01.
     pub bg_alpha_min: f32,
     /// Tile border stroke width in logical pixels.
     pub border_width: f32,
-    /// Multiplier on `Appearance::border_alpha`; 0.0 suppresses outer borders.
+    /// Multiplier on Appearance::border_alpha; 0.0 suppresses outer borders.
     pub border_alpha_scale: f32,
     /// Minimum border alpha when borders are enabled and not pure-black.
     pub border_alpha_min: u8,
     /// Base RGB tint of tile borders.
     pub border_tint: Color32,
-    /// Draw 4 short L-shaped technical corner ticks on tiles (HUD).
+    /// Draw 4 L-shaped technical corner ticks on tiles (HUD).
     pub corner_ticks: bool,
     /// Color of technical corner ticks.
     pub corner_tick_color: Color32,
     /// Subtle luminous top highlight inside rounded cards (Soft), 0 = off.
     pub top_highlight: u8,
-    /// Draw a 1px horizontal rule below the tile title band.
+    /// Draw a horizontal rule below the tile title band.
     pub title_rule: bool,
-    /// Alpha of the title rule (white-tinted).
+    /// Alpha of the title rule.
     pub title_rule_alpha: u8,
-    /// Draw a small accent bar before the tile title (HUD).
+    /// Draw a small accent bar before the tile title.
     pub title_pip: bool,
     /// Draw subtle hairline dividers between label/value rows (Dense, HighContrast).
     pub row_dividers: bool,
     /// Alpha of row dividers.
     pub row_divider_alpha: u8,
-    /// Multiplier on user `radius`, clamped to `[radius_min, radius_max]`.
+    /// Multiplier on user radius, clamped to [radius_min, radius_max].
     pub radius_scale: f32,
     pub radius_min: f32,
     pub radius_max: f32,
-    /// Multiplier on user `gap`.
+    /// Multiplier on user gap.
     pub gap_scale: f32,
     /// Multipliers on inner tile padding and row/title heights.
     pub pad_x_scale: f32,
@@ -402,8 +473,10 @@ pub struct DesignTokens {
     pub title_color: Color32,
     /// Slight numeric emphasis multiplier.
     pub num_scale: f32,
-    /// Use the crisp tabular `num_font` for tile titles (HUD).
+    /// Use the crisp tabular num_font for tile titles (HUD).
     pub title_mono: bool,
+    /// Use monospace/tabular font for row labels as well (HUD).
+    pub value_mono: bool,
     /// Gauge & graph tokens.
     pub track: Color32,
     pub ring_thick_scale: f32,
@@ -416,16 +489,25 @@ pub struct DesignTokens {
     pub strip_pill_fill_alpha: u8,
     pub strip_square_dots: bool,
     pub strip_pad_scale: f32,
-    /// Optional corner radius override for strip frame (`None` = dock default).
+    /// Optional corner radius override for strip frame (None = dock default).
     pub strip_radius_override: Option<f32>,
 }
 
+/// Resolve the active Design into zero-allocation painting tokens.
+/// When pure_black (OLED) is enabled, backgrounds stay pure black and
+/// borders/highlights remain suppressed so OLED burn-in safeguards stay intact.
 pub fn design_tokens(design: Design, pure_black: bool) -> DesignTokens {
     let mut t = match design {
         Design::Classic => DesignTokens {
             design,
             window_bg: Color32::from_rgb(8, 8, 10),
             tile_rgb: Color32::from_rgb(22, 22, 28),
+            accent: ACCENT,
+            accent_alt: COOL,
+            card_chrome: CardChrome::Bordered,
+            header_style: HeaderStyle::Standard,
+            bar_style: BarStyle::Smooth,
+            graph_style: GraphStyle::Area,
             tile_alpha_min: 0.0,
             bg_alpha_min: 0.0,
             border_width: 1.0,
@@ -433,7 +515,7 @@ pub fn design_tokens(design: Design, pure_black: bool) -> DesignTokens {
             border_alpha_min: 0,
             border_tint: Color32::WHITE,
             corner_ticks: false,
-            corner_tick_color: Color32::TRANSPARENT,
+            corner_tick_color: ACCENT,
             top_highlight: 0,
             title_rule: false,
             title_rule_alpha: 0,
@@ -442,7 +524,7 @@ pub fn design_tokens(design: Design, pure_black: bool) -> DesignTokens {
             row_divider_alpha: 0,
             radius_scale: 1.0,
             radius_min: 0.0,
-            radius_max: 40.0,
+            radius_max: 24.0,
             gap_scale: 1.0,
             pad_x_scale: 1.0,
             pad_y_scale: 1.0,
@@ -454,11 +536,12 @@ pub fn design_tokens(design: Design, pure_black: bool) -> DesignTokens {
             title_color: DIM,
             num_scale: 1.0,
             title_mono: false,
+            value_mono: false,
             track: TRACK,
             ring_thick_scale: 1.0,
             ring_round_caps: true,
             bar_radius_frac: 0.5,
-            spark_fill_alpha: 0.38,
+            spark_fill_alpha: 0.25,
             spark_stroke_w: 1.5,
             strip_pill_fill_alpha: 0,
             strip_square_dots: false,
@@ -467,225 +550,262 @@ pub fn design_tokens(design: Design, pure_black: bool) -> DesignTokens {
         },
         Design::Minimal => DesignTokens {
             design,
-            window_bg: Color32::from_rgb(9, 10, 13),
-            tile_rgb: Color32::from_rgb(18, 19, 24),
+            window_bg: Color32::from_rgb(17, 18, 20), // #111214 warm-charcoal matte
+            tile_rgb: Color32::from_rgb(22, 23, 26),  // #16171A subtle gallery shift
+            accent: Color32::from_rgb(216, 222, 233), // #D8DEE9 cool silver-ice
+            accent_alt: Color32::from_rgb(148, 163, 184),
+            card_chrome: CardChrome::BorderlessDivider,
+            header_style: HeaderStyle::ValueFirst,
+            bar_style: BarStyle::Hairline,
+            graph_style: GraphStyle::CrispLine,
             tile_alpha_min: 0.0,
             bg_alpha_min: 0.0,
             border_width: 1.0,
-            border_alpha_scale: 0.0,
+            border_alpha_scale: 0.0, // borderless
             border_alpha_min: 0,
-            border_tint: Color32::WHITE,
+            border_tint: Color32::from_rgb(216, 222, 233),
             corner_ticks: false,
-            corner_tick_color: Color32::TRANSPARENT,
+            corner_tick_color: Color32::from_rgb(216, 222, 233),
             top_highlight: 0,
             title_rule: true,
-            title_rule_alpha: 20,
+            title_rule_alpha: 24,
             title_pip: false,
             row_dividers: false,
             row_divider_alpha: 0,
-            radius_scale: 0.6,
+            radius_scale: 0.25,
             radius_min: 0.0,
-            radius_max: 6.0,
-            gap_scale: 1.0,
-            pad_x_scale: 0.96,
-            pad_y_scale: 0.96,
-            title_h_scale: 0.96,
-            row_h_scale: 0.96,
-            text: TEXT,
-            dim: Color32::from_rgb(148, 151, 160),
-            faint: Color32::from_rgb(82, 85, 95),
-            title_color: Color32::from_rgb(154, 157, 166),
-            num_scale: 1.0,
+            radius_max: 4.0,
+            gap_scale: 1.15,
+            pad_x_scale: 1.08,
+            pad_y_scale: 1.05,
+            title_h_scale: 0.88,
+            row_h_scale: 0.98,
+            text: Color32::from_rgb(236, 239, 244),
+            dim: Color32::from_rgb(139, 146, 158),
+            faint: Color32::from_rgb(80, 86, 98),
+            title_color: Color32::from_rgb(154, 162, 176),
+            num_scale: 1.06,
             title_mono: false,
-            track: Color32::from_rgba_premultiplied(28, 30, 36, 26),
-            ring_thick_scale: 0.78,
+            value_mono: false,
+            track: Color32::from_rgba_premultiplied(44, 48, 56, 72),
+            ring_thick_scale: 0.55,
             ring_round_caps: true,
-            bar_radius_frac: 0.25,
-            spark_fill_alpha: 0.20,
-            spark_stroke_w: 1.4,
+            bar_radius_frac: 0.5,
+            spark_fill_alpha: 0.0,
+            spark_stroke_w: 1.3,
             strip_pill_fill_alpha: 0,
             strip_square_dots: false,
-            strip_pad_scale: 0.94,
-            strip_radius_override: Some(4.0),
+            strip_pad_scale: 0.96,
+            strip_radius_override: Some(2.0),
         },
         Design::Hud => DesignTokens {
             design,
-            window_bg: Color32::from_rgb(6, 9, 12),
-            tile_rgb: Color32::from_rgb(12, 16, 22),
+            window_bg: Color32::from_rgb(6, 13, 11), // #060D0B obsidian-emerald
+            tile_rgb: Color32::from_rgb(10, 23, 20), // #0A1714 telemetry panel
+            accent: Color32::from_rgb(44, 245, 155), // #2CF59B phosphor mint-green
+            accent_alt: Color32::from_rgb(56, 217, 245), // #38D9F5 tactical cyan
+            card_chrome: CardChrome::CornerBrackets,
+            header_style: HeaderStyle::BracketedMono,
+            bar_style: BarStyle::Segmented,
+            graph_style: GraphStyle::SteppedGrid,
             tile_alpha_min: 0.0,
             bg_alpha_min: 0.0,
             border_width: 1.0,
-            border_alpha_scale: 1.9,
-            border_alpha_min: 44,
-            border_tint: Color32::from_rgb(175, 220, 240),
+            border_alpha_scale: 1.6,
+            border_alpha_min: 40,
+            border_tint: Color32::from_rgb(44, 245, 155),
             corner_ticks: true,
-            corner_tick_color: Color32::from_rgb(56, 189, 248),
+            corner_tick_color: Color32::from_rgb(44, 245, 155),
             top_highlight: 0,
             title_rule: true,
-            title_rule_alpha: 34,
+            title_rule_alpha: 56,
             title_pip: true,
             row_dividers: false,
             row_divider_alpha: 0,
             radius_scale: 0.0,
             radius_min: 0.0,
             radius_max: 0.0,
-            gap_scale: 0.95,
-            pad_x_scale: 0.92,
+            gap_scale: 0.92,
+            pad_x_scale: 0.94,
             pad_y_scale: 0.90,
-            title_h_scale: 0.95,
+            title_h_scale: 0.96,
             row_h_scale: 0.94,
-            text: Color32::from_rgb(236, 244, 250),
-            dim: Color32::from_rgb(142, 162, 178),
-            faint: Color32::from_rgb(86, 104, 120),
-            title_color: Color32::from_rgb(160, 206, 228),
+            text: Color32::from_rgb(221, 251, 240),
+            dim: Color32::from_rgb(104, 168, 147),
+            faint: Color32::from_rgb(52, 102, 88),
+            title_color: Color32::from_rgb(44, 245, 155),
             num_scale: 1.02,
             title_mono: true,
-            track: Color32::from_rgba_premultiplied(32, 46, 58, 42),
-            ring_thick_scale: 0.82,
+            value_mono: true,
+            track: Color32::from_rgba_premultiplied(16, 48, 38, 115),
+            ring_thick_scale: 0.88,
             ring_round_caps: false,
             bar_radius_frac: 0.0,
-            spark_fill_alpha: 0.18,
-            spark_stroke_w: 1.3,
-            strip_pill_fill_alpha: 14,
+            spark_fill_alpha: 0.14,
+            spark_stroke_w: 1.5,
+            strip_pill_fill_alpha: 18,
             strip_square_dots: true,
-            strip_pad_scale: 0.90,
+            strip_pad_scale: 0.92,
             strip_radius_override: Some(0.0),
         },
         Design::Soft => DesignTokens {
             design,
-            window_bg: Color32::from_rgb(11, 12, 17),
-            tile_rgb: Color32::from_rgb(29, 31, 41),
+            window_bg: Color32::from_rgb(19, 21, 36), // #131524 midnight indigo
+            tile_rgb: Color32::from_rgb(30, 34, 56),  // #1E2238 warm-indigo card
+            accent: Color32::from_rgb(139, 124, 255), // #8B7CFF vibrant violet
+            accent_alt: Color32::from_rgb(255, 126, 182), // #FF7EB6 coral-pink
+            card_chrome: CardChrome::ElevatedSoft,
+            header_style: HeaderStyle::PillBadge,
+            bar_style: BarStyle::ThickPill,
+            graph_style: GraphStyle::ThickGlow,
             tile_alpha_min: 0.0,
             bg_alpha_min: 0.0,
             border_width: 1.0,
-            border_alpha_scale: 0.9,
-            border_alpha_min: 0,
-            border_tint: Color32::from_rgb(235, 238, 255),
+            border_alpha_scale: 1.25,
+            border_alpha_min: 30,
+            border_tint: Color32::from_rgb(156, 146, 255),
             corner_ticks: false,
-            corner_tick_color: Color32::TRANSPARENT,
-            top_highlight: 18,
+            corner_tick_color: Color32::from_rgb(139, 124, 255),
+            top_highlight: 44,
             title_rule: false,
             title_rule_alpha: 0,
             title_pip: false,
             row_dividers: false,
             row_divider_alpha: 0,
-            radius_scale: 1.65,
+            radius_scale: 1.6,
             radius_min: 14.0,
-            radius_max: 26.0,
-            gap_scale: 1.2,
-            pad_x_scale: 1.16,
-            pad_y_scale: 1.14,
-            title_h_scale: 1.06,
-            row_h_scale: 1.06,
-            text: Color32::from_rgb(245, 245, 250),
-            dim: Color32::from_rgb(154, 157, 170),
-            faint: Color32::from_rgb(84, 88, 102),
-            title_color: Color32::from_rgb(162, 165, 178),
-            num_scale: 1.0,
+            radius_max: 24.0,
+            gap_scale: 1.22,
+            pad_x_scale: 1.18,
+            pad_y_scale: 1.15,
+            title_h_scale: 1.22,
+            row_h_scale: 1.08,
+            text: Color32::from_rgb(244, 243, 255),
+            dim: Color32::from_rgb(165, 168, 204),
+            faint: Color32::from_rgb(99, 104, 142),
+            title_color: Color32::from_rgb(212, 206, 255),
+            num_scale: 1.08,
             title_mono: false,
-            track: Color32::from_rgba_premultiplied(36, 38, 48, 36),
-            ring_thick_scale: 1.18,
+            value_mono: false,
+            track: Color32::from_rgba_premultiplied(46, 52, 84, 118),
+            ring_thick_scale: 1.22,
             ring_round_caps: true,
             bar_radius_frac: 0.5,
-            spark_fill_alpha: 0.46,
-            spark_stroke_w: 1.75,
-            strip_pill_fill_alpha: 18,
+            spark_fill_alpha: 0.34,
+            spark_stroke_w: 2.3,
+            strip_pill_fill_alpha: 24,
             strip_square_dots: false,
-            strip_pad_scale: 1.16,
-            strip_radius_override: Some(99.0),
+            strip_pad_scale: 1.14,
+            strip_radius_override: Some(16.0),
         },
         Design::Dense => DesignTokens {
             design,
-            window_bg: Color32::from_rgb(8, 8, 10),
-            tile_rgb: Color32::from_rgb(20, 21, 26),
+            window_bg: Color32::from_rgb(14, 17, 22), // #0E1116 cool gunmetal
+            tile_rgb: Color32::from_rgb(22, 27, 34),  // #161B22 engineering card
+            accent: Color32::from_rgb(245, 166, 35),  // #F5A623 amber-gold
+            accent_alt: Color32::from_rgb(88, 166, 255), // #58A6FF sky
+            card_chrome: CardChrome::Bordered,
+            header_style: HeaderStyle::InlineWithHero,
+            bar_style: BarStyle::Smooth,
+            graph_style: GraphStyle::Area,
             tile_alpha_min: 0.0,
             bg_alpha_min: 0.0,
             border_width: 1.0,
-            border_alpha_scale: 1.2,
-            border_alpha_min: 0,
-            border_tint: Color32::WHITE,
+            border_alpha_scale: 2.4,
+            border_alpha_min: 145,
+            border_tint: Color32::from_rgb(43, 51, 64), // #2B3340 steel border
             corner_ticks: false,
-            corner_tick_color: Color32::TRANSPARENT,
+            corner_tick_color: Color32::from_rgb(245, 166, 35),
             top_highlight: 0,
-            title_rule: false,
-            title_rule_alpha: 0,
-            title_pip: false,
+            title_rule: true,
+            title_rule_alpha: 42,
+            title_pip: true,
             row_dividers: true,
-            row_divider_alpha: 16,
-            radius_scale: 0.5,
-            radius_min: 0.0,
-            radius_max: 5.0,
+            row_divider_alpha: 26,
+            radius_scale: 0.3,
+            radius_min: 3.0,
+            radius_max: 4.0,
             gap_scale: 0.65,
             pad_x_scale: 0.72,
-            pad_y_scale: 0.70,
-            title_h_scale: 0.82,
-            row_h_scale: 0.82,
-            text: TEXT,
-            dim: DIM,
-            faint: FAINT,
-            title_color: DIM,
+            pad_y_scale: 0.68,
+            title_h_scale: 0.86,
+            row_h_scale: 0.80,
+            text: Color32::from_rgb(230, 237, 243),
+            dim: Color32::from_rgb(139, 148, 158),
+            faint: Color32::from_rgb(78, 88, 102),
+            title_color: Color32::from_rgb(245, 166, 35),
             num_scale: 0.96,
             title_mono: false,
-            track: TRACK,
-            ring_thick_scale: 0.88,
-            ring_round_caps: true,
-            bar_radius_frac: 0.2,
-            spark_fill_alpha: 0.28,
-            spark_stroke_w: 1.4,
-            strip_pill_fill_alpha: 0,
-            strip_square_dots: false,
-            strip_pad_scale: 0.72,
-            strip_radius_override: Some(4.0),
+            value_mono: false,
+            track: Color32::from_rgba_premultiplied(36, 44, 56, 130),
+            ring_thick_scale: 0.85,
+            ring_round_caps: false,
+            bar_radius_frac: 0.15,
+            spark_fill_alpha: 0.18,
+            spark_stroke_w: 1.35,
+            strip_pill_fill_alpha: 10,
+            strip_square_dots: true,
+            strip_pad_scale: 0.76,
+            strip_radius_override: Some(3.0),
         },
         Design::HighContrast => DesignTokens {
             design,
-            window_bg: Color32::from_rgb(4, 4, 6),
-            tile_rgb: Color32::from_rgb(10, 10, 14),
-            tile_alpha_min: 0.90,
-            bg_alpha_min: 0.92,
-            border_width: 1.5,
-            border_alpha_scale: 3.5,
-            border_alpha_min: 115,
-            border_tint: Color32::from_rgb(235, 238, 246),
+            window_bg: Color32::BLACK, // #000000 pure black canvas
+            tile_rgb: Color32::from_rgb(10, 10, 10), // #0A0A0A solid card
+            accent: Color32::from_rgb(255, 224, 66), // #FFE042 vivid yellow-gold
+            accent_alt: Color32::WHITE, // #FFFFFF crisp white
+            card_chrome: CardChrome::BoldOutline,
+            header_style: HeaderStyle::BoldBar,
+            bar_style: BarStyle::Outlined,
+            graph_style: GraphStyle::HighVis,
+            tile_alpha_min: 0.94,
+            bg_alpha_min: 0.96,
+            border_width: 2.0,
+            border_alpha_scale: 4.5,
+            border_alpha_min: 220,
+            border_tint: Color32::WHITE,
             corner_ticks: false,
-            corner_tick_color: Color32::TRANSPARENT,
+            corner_tick_color: Color32::from_rgb(255, 224, 66),
             top_highlight: 0,
             title_rule: true,
-            title_rule_alpha: 64,
-            title_pip: false,
+            title_rule_alpha: 210,
+            title_pip: true,
             row_dividers: true,
-            row_divider_alpha: 34,
-            radius_scale: 0.5,
-            radius_min: 0.0,
+            row_divider_alpha: 68,
+            radius_scale: 0.55,
+            radius_min: 2.0,
             radius_max: 6.0,
             gap_scale: 1.0,
-            pad_x_scale: 1.0,
+            pad_x_scale: 1.02,
             pad_y_scale: 1.0,
-            title_h_scale: 1.0,
-            row_h_scale: 1.0,
+            title_h_scale: 1.06,
+            row_h_scale: 1.04,
             text: Color32::WHITE,
-            dim: Color32::from_rgb(200, 204, 214),
-            faint: Color32::from_rgb(148, 154, 168),
-            title_color: Color32::from_rgb(228, 232, 240),
-            num_scale: 1.06,
+            dim: Color32::from_rgb(214, 214, 214),
+            faint: Color32::from_rgb(160, 160, 160),
+            title_color: Color32::from_rgb(255, 224, 66),
+            num_scale: 1.12,
             title_mono: false,
-            track: Color32::from_rgba_premultiplied(54, 58, 68, 86),
-            ring_thick_scale: 1.25,
-            ring_round_caps: true,
-            bar_radius_frac: 0.15,
-            spark_fill_alpha: 0.26,
-            spark_stroke_w: 2.1,
-            strip_pill_fill_alpha: 24,
-            strip_square_dots: false,
-            strip_pad_scale: 1.0,
-            strip_radius_override: Some(4.0),
+            value_mono: false,
+            track: Color32::from_rgba_premultiplied(32, 32, 32, 235),
+            ring_thick_scale: 1.24,
+            ring_round_caps: false,
+            bar_radius_frac: 0.0,
+            spark_fill_alpha: 0.14,
+            spark_stroke_w: 2.5,
+            strip_pill_fill_alpha: 32,
+            strip_square_dots: true,
+            strip_pad_scale: 1.02,
+            strip_radius_override: Some(3.0),
         },
     };
     if pure_black {
         t.window_bg = Color32::BLACK;
         t.tile_rgb = Color32::BLACK;
-        t.top_highlight = 0;
+        t.border_alpha_scale = 0.0;
+        t.border_alpha_min = 0;
         t.corner_ticks = false;
+        t.top_highlight = 0;
     }
     t
 }
@@ -741,8 +861,8 @@ impl DesignTokens {
         }
     }
 
-    /// Paint the tile's non-alert border, optional top highlight, and optional
-    /// HUD corner ticks. Zero allocations.
+    /// Paint the tile's non-alert chrome: outer border, borderless dividers,
+    /// soft top highlight, or HUD corner bracket reticles. Zero allocations.
     pub fn paint_tile_chrome(
         &self,
         painter: &Painter,
@@ -752,52 +872,127 @@ impl DesignTokens {
         op: f32,
         alert_active: bool,
     ) {
-        if !alert_active && border.a() > 0 {
-            painter.rect_stroke(
-                rect,
-                radius,
-                Stroke::new(self.border_width, border.gamma_multiply(op)),
-                StrokeKind::Inside,
-            );
-        }
-        if self.top_highlight > 0 && rect.width() > 24.0 {
-            let inset = (radius as f32 * 0.75).max(8.0).min(rect.width() * 0.35);
-            let y = rect.top() + 1.0;
-            painter.line_segment(
-                [pos2(rect.left() + inset, y), pos2(rect.right() - inset, y)],
-                Stroke::new(
-                    1.0,
-                    Color32::from_white_alpha((self.top_highlight as f32 * op) as u8),
-                ),
-            );
-        }
-        if self.corner_ticks && !alert_active && rect.width() >= 20.0 && rect.height() >= 20.0 {
-            let len = (rect.width().min(rect.height()) * 0.12).clamp(4.0, 9.0);
-            let col = Color32::from_rgba_unmultiplied(
-                self.corner_tick_color.r(),
-                self.corner_tick_color.g(),
-                self.corner_tick_color.b(),
-                (170.0 * op).round() as u8,
-            );
-            let st = Stroke::new(1.25, col);
-            let (l, r, t, b) = (
-                rect.left() + 0.5,
-                rect.right() - 0.5,
-                rect.top() + 0.5,
-                rect.bottom() - 0.5,
-            );
-            // top-left
-            painter.line_segment([pos2(l, t), pos2(l + len, t)], st);
-            painter.line_segment([pos2(l, t), pos2(l, t + len)], st);
-            // top-right
-            painter.line_segment([pos2(r - len, t), pos2(r, t)], st);
-            painter.line_segment([pos2(r, t), pos2(r, t + len)], st);
-            // bottom-left
-            painter.line_segment([pos2(l, b), pos2(l + len, b)], st);
-            painter.line_segment([pos2(l, b - len), pos2(l, b)], st);
-            // bottom-right
-            painter.line_segment([pos2(r - len, b), pos2(r, b)], st);
-            painter.line_segment([pos2(r, b - len), pos2(r, b)], st);
+        match self.card_chrome {
+            CardChrome::Bordered => {
+                if !alert_active && border.a() > 0 {
+                    painter.rect_stroke(
+                        rect,
+                        radius,
+                        Stroke::new(self.border_width, border.gamma_multiply(op)),
+                        StrokeKind::Inside,
+                    );
+                }
+            }
+            CardChrome::BorderlessDivider => {
+                // No outer box border; subtle top & bottom editorial hairline dividers.
+                if !alert_active && rect.width() > 20.0 && op > 0.05 {
+                    let inset = (rect.width() * 0.04).clamp(4.0, 12.0);
+                    let top_col = Color32::from_rgba_unmultiplied(
+                        self.accent.r(),
+                        self.accent.g(),
+                        self.accent.b(),
+                        (34.0 * op).round() as u8,
+                    );
+                    let bot_col = Color32::from_rgba_unmultiplied(
+                        self.accent.r(),
+                        self.accent.g(),
+                        self.accent.b(),
+                        (16.0 * op).round() as u8,
+                    );
+                    painter.line_segment(
+                        [
+                            pos2(rect.left() + inset, rect.top() + 0.5),
+                            pos2(rect.right() - inset, rect.top() + 0.5),
+                        ],
+                        Stroke::new(1.0, top_col),
+                    );
+                    painter.line_segment(
+                        [
+                            pos2(rect.left() + inset, rect.bottom() - 0.5),
+                            pos2(rect.right() - inset, rect.bottom() - 0.5),
+                        ],
+                        Stroke::new(1.0, bot_col),
+                    );
+                }
+            }
+            CardChrome::CornerBrackets => {
+                if !alert_active && border.a() > 0 {
+                    painter.rect_stroke(
+                        rect,
+                        0,
+                        Stroke::new(1.0, border.gamma_multiply(op * 0.55)),
+                        StrokeKind::Inside,
+                    );
+                }
+                if self.corner_ticks
+                    && !alert_active
+                    && rect.width() >= 18.0
+                    && rect.height() >= 18.0
+                {
+                    let len = (rect.width().min(rect.height()) * 0.16).clamp(6.0, 13.0);
+                    let col = Color32::from_rgba_unmultiplied(
+                        self.corner_tick_color.r(),
+                        self.corner_tick_color.g(),
+                        self.corner_tick_color.b(),
+                        (230.0 * op).round() as u8,
+                    );
+                    let st = Stroke::new(1.75, col);
+                    let (l, r, t, b) = (
+                        rect.left() + 0.75,
+                        rect.right() - 0.75,
+                        rect.top() + 0.75,
+                        rect.bottom() - 0.75,
+                    );
+                    // top-left
+                    painter.line_segment([pos2(l, t), pos2(l + len, t)], st);
+                    painter.line_segment([pos2(l, t), pos2(l, t + len)], st);
+                    // top-right
+                    painter.line_segment([pos2(r - len, t), pos2(r, t)], st);
+                    painter.line_segment([pos2(r, t), pos2(r, t + len)], st);
+                    // bottom-left
+                    painter.line_segment([pos2(l, b), pos2(l + len, b)], st);
+                    painter.line_segment([pos2(l, b - len), pos2(l, b)], st);
+                    // bottom-right
+                    painter.line_segment([pos2(r - len, b), pos2(r, b)], st);
+                    painter.line_segment([pos2(r, b - len), pos2(r, b)], st);
+                }
+            }
+            CardChrome::ElevatedSoft => {
+                if !alert_active && border.a() > 0 {
+                    painter.rect_stroke(
+                        rect,
+                        radius,
+                        Stroke::new(self.border_width, border.gamma_multiply(op)),
+                        StrokeKind::Inside,
+                    );
+                }
+                if self.top_highlight > 0 && rect.width() > 24.0 {
+                    let inset = (radius as f32 * 0.75).max(10.0).min(rect.width() * 0.35);
+                    let y = rect.top() + 1.0;
+                    painter.line_segment(
+                        [pos2(rect.left() + inset, y), pos2(rect.right() - inset, y)],
+                        Stroke::new(
+                            1.5,
+                            Color32::from_rgba_unmultiplied(
+                                215,
+                                210,
+                                255,
+                                (self.top_highlight as f32 * op).round() as u8,
+                            ),
+                        ),
+                    );
+                }
+            }
+            CardChrome::BoldOutline => {
+                if !alert_active && border.a() > 0 {
+                    painter.rect_stroke(
+                        rect,
+                        radius,
+                        Stroke::new(self.border_width, border.gamma_multiply(op)),
+                        StrokeKind::Inside,
+                    );
+                }
+            }
         }
     }
 }
@@ -844,25 +1039,65 @@ mod tests {
         let dense = design_tokens(Design::Dense, false);
         let hc = design_tokens(Design::HighContrast, false);
 
-        assert_eq!(minimal.tile_border_color(&a, false), Color32::TRANSPARENT);
-        assert!(minimal.title_rule);
+        // Distinct palettes and header styles across all 6 designs
+        let all = [classic, minimal, hud, soft, dense, hc];
+        for i in 0..all.len() {
+            for j in (i + 1)..all.len() {
+                assert_ne!(
+                    all[i].accent, all[j].accent,
+                    "designs {:?} and {:?} must have distinct accent colors",
+                    all[i].design, all[j].design
+                );
+                assert_ne!(
+                    all[i].window_bg, all[j].window_bg,
+                    "designs {:?} and {:?} must have distinct window_bg colors",
+                    all[i].design, all[j].design
+                );
+                assert_ne!(
+                    all[i].header_style, all[j].header_style,
+                    "designs {:?} and {:?} must have distinct header styles",
+                    all[i].design, all[j].design
+                );
+            }
+        }
 
+        // Minimal: borderless gallery, value-first, hairline bars, crisp line graph
+        assert_eq!(minimal.tile_border_color(&a, false), Color32::TRANSPARENT);
+        assert_eq!(minimal.card_chrome, CardChrome::BorderlessDivider);
+        assert_eq!(minimal.header_style, HeaderStyle::ValueFirst);
+        assert_eq!(minimal.bar_style, BarStyle::Hairline);
+        assert_eq!(minimal.graph_style, GraphStyle::CrispLine);
+
+        // HUD: 0px corners, corner brackets, bracketed mono, segmented bars, stepped grid
         assert_eq!(hud.effective_radius(a.radius), 0.0);
         assert!(hud.corner_ticks);
-        assert!(!hud.ring_round_caps);
-        assert_eq!(hud.bar_radius_frac, 0.0);
+        assert!(hud.title_mono && hud.value_mono);
+        assert_eq!(hud.card_chrome, CardChrome::CornerBrackets);
+        assert_eq!(hud.bar_style, BarStyle::Segmented);
+        assert_eq!(hud.graph_style, GraphStyle::SteppedGrid);
 
-        assert!(soft.effective_radius(a.radius) > classic.effective_radius(a.radius));
-        assert!(soft.pad_x_scale > classic.pad_x_scale);
+        // Soft: elevated indigo, generous rounding, pill badge, thick pill bars, thick glow
+        assert!(soft.effective_radius(a.radius) >= 14.0);
         assert!(soft.top_highlight > 0);
+        assert_eq!(soft.card_chrome, CardChrome::ElevatedSoft);
+        assert_eq!(soft.header_style, HeaderStyle::PillBadge);
+        assert_eq!(soft.bar_style, BarStyle::ThickPill);
+        assert_eq!(soft.graph_style, GraphStyle::ThickGlow);
 
+        // Dense: compact gunmetal cockpit, inline hero, row dividers
         assert!(dense.pad_x_scale < classic.pad_x_scale);
         assert!(dense.effective_gap(a.gap) < classic.effective_gap(a.gap));
         assert!(dense.row_dividers);
+        assert_eq!(dense.header_style, HeaderStyle::InlineWithHero);
 
-        assert!(hc.border_width > classic.border_width);
+        // HighContrast: pure black canvas, 2px crisp border, bold bar, outlined bars, high-vis graph
+        assert_eq!(hc.window_bg, Color32::BLACK);
+        assert!(hc.border_width >= 2.0);
         assert!(hc.tile_border_color(&a, false).a() > classic.tile_border_color(&a, false).a());
         assert!(hc.effective_tile_alpha(0.3) >= 0.9);
         assert_eq!(hc.effective_tile_alpha(0.0), 0.0);
+        assert_eq!(hc.card_chrome, CardChrome::BoldOutline);
+        assert_eq!(hc.bar_style, BarStyle::Outlined);
+        assert_eq!(hc.graph_style, GraphStyle::HighVis);
     }
 }

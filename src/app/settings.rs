@@ -383,6 +383,7 @@ fn nav_item(ui: &mut Ui, label: &str, selected: bool, width: f32) -> bool {
 
 /// Painted mini preview swatch for a Design variation (pure Painter + ASCII).
 fn design_preview(p: &Painter, r: Rect, design: Design) {
+    use crate::theme::HeaderStyle;
     let a = crate::config::Appearance {
         design,
         ..crate::config::Appearance::default()
@@ -398,153 +399,279 @@ fn design_preview(p: &Painter, r: Rect, design: Design) {
 
     let rad = (d.effective_radius(a.radius) * 0.55).clamp(0.0, 12.0);
     let rad_u8 = rad.round() as u8;
-    let fill_a = (d.effective_tile_alpha(a.tile_opacity.max(0.62)) * 255.0).round() as u8;
+    let fill_a = (d.effective_tile_alpha(a.tile_opacity.max(0.72)) * 255.0).round() as u8;
     let tile_fill =
         Color32::from_rgba_unmultiplied(d.tile_rgb.r(), d.tile_rgb.g(), d.tile_rgb.b(), fill_a);
     let border = d.tile_border_color(&a, false);
 
-    // Left mini tile: title + ring gauge + 2 rows
+    let paint_mini_header =
+        |pp: &Painter, tile_r: Rect, label: &str, pad_x: f32, pad_y: f32| -> f32 {
+            let mut tx = tile_r.left() + pad_x;
+            let ty = tile_r.top() + pad_y;
+            match d.header_style {
+                HeaderStyle::Standard => {
+                    pp.text(
+                        pos2(tx, ty),
+                        Align2::LEFT_TOP,
+                        label,
+                        ui_font(7.5),
+                        d.title_color,
+                    );
+                    ty + 10.0 * d.title_h_scale
+                }
+                HeaderStyle::ValueFirst => {
+                    pp.text(pos2(tx, ty), Align2::LEFT_TOP, label, ui_font(6.8), d.dim);
+                    let bot = ty + 8.5;
+                    pp.line_segment(
+                        [
+                            pos2(tile_r.left() + pad_x, bot - 1.0),
+                            pos2(tile_r.right() - pad_x, bot - 1.0),
+                        ],
+                        Stroke::new(1.0, d.accent.gamma_multiply(0.18)),
+                    );
+                    bot
+                }
+                HeaderStyle::BracketedMono => {
+                    pp.rect_filled(
+                        Rect::from_min_size(pos2(tx, ty + 1.0), vec2(2.0, 6.0)),
+                        0,
+                        d.accent,
+                    );
+                    tx += 4.0;
+                    pp.text(
+                        pos2(tx, ty),
+                        Align2::LEFT_TOP,
+                        format!("[{label}]"),
+                        num_font(7.2),
+                        d.title_color,
+                    );
+                    let bot = ty + 10.0;
+                    let mut dx = tile_r.left() + pad_x;
+                    while dx < tile_r.right() - pad_x {
+                        pp.line_segment(
+                            [
+                                pos2(dx, bot - 1.5),
+                                pos2((dx + 3.5).min(tile_r.right() - pad_x), bot - 1.5),
+                            ],
+                            Stroke::new(1.0, d.accent.gamma_multiply(0.35)),
+                        );
+                        dx += 6.0;
+                    }
+                    bot
+                }
+                HeaderStyle::PillBadge => {
+                    let pill = Rect::from_min_size(pos2(tx, ty), vec2(26.0, 10.5));
+                    pp.rect_filled(pill, 5, d.accent.gamma_multiply(0.22));
+                    pp.rect_stroke(
+                        pill,
+                        5,
+                        Stroke::new(0.8, d.accent.gamma_multiply(0.5)),
+                        egui::StrokeKind::Inside,
+                    );
+                    pp.text(
+                        pill.center(),
+                        Align2::CENTER_CENTER,
+                        label,
+                        ui_font(6.8),
+                        d.title_color,
+                    );
+                    pill.bottom() + 2.0
+                }
+                HeaderStyle::InlineWithHero => {
+                    pp.rect_filled(
+                        Rect::from_min_size(pos2(tx, ty + 1.0), vec2(2.0, 6.0)),
+                        0,
+                        d.accent,
+                    );
+                    tx += 4.0;
+                    pp.text(
+                        pos2(tx, ty),
+                        Align2::LEFT_TOP,
+                        label,
+                        ui_font(7.0),
+                        d.title_color,
+                    );
+                    pp.text(
+                        pos2(tile_r.right() - pad_x, ty),
+                        Align2::RIGHT_TOP,
+                        if label == "CPU" { "64%" } else { "72%" },
+                        num_font(7.5),
+                        d.accent,
+                    );
+                    let bot = ty + 9.5;
+                    pp.line_segment(
+                        [
+                            pos2(tile_r.left() + pad_x, bot - 1.0),
+                            pos2(tile_r.right() - pad_x, bot - 1.0),
+                        ],
+                        Stroke::new(1.0, d.border_tint),
+                    );
+                    bot
+                }
+                HeaderStyle::BoldBar => {
+                    pp.rect_filled(
+                        Rect::from_min_size(pos2(tx, ty), vec2(3.0, 7.5)),
+                        0,
+                        d.accent,
+                    );
+                    tx += 5.5;
+                    pp.text(
+                        pos2(tx, ty),
+                        Align2::LEFT_TOP,
+                        label,
+                        ui_font(7.5),
+                        d.title_color,
+                    );
+                    let bot = ty + 10.5;
+                    pp.line_segment(
+                        [
+                            pos2(tile_r.left() + pad_x, bot - 1.5),
+                            pos2(tile_r.right() - pad_x, bot - 1.5),
+                        ],
+                        Stroke::new(1.5, d.accent),
+                    );
+                    bot
+                }
+            }
+        };
+
+    // Left mini tile: CPU hero + rows matching each design's placement
     p.rect_filled(left, rad, tile_fill);
     d.paint_tile_chrome(p, left, rad_u8, border, 1.0, false);
     {
         let pp = p.with_clip_rect(left);
         let pad_x = (6.0 * d.pad_x_scale).clamp(3.5, 8.0);
         let pad_y = (5.0 * d.pad_y_scale).clamp(3.0, 7.0);
-        let mut tx = left.left() + pad_x;
-        let ty = left.top() + pad_y;
-        if d.title_pip {
-            pp.rect_filled(
-                Rect::from_min_size(pos2(tx, ty + 1.0), vec2(2.0, 6.0)),
-                0,
-                d.corner_tick_color,
-            );
-            tx += 4.5;
-        }
-        pp.text(
-            pos2(tx, ty),
-            Align2::LEFT_TOP,
-            "CPU",
-            if d.title_mono {
-                num_font(7.5)
-            } else {
-                ui_font(7.5)
-            },
-            d.title_color,
-        );
-        let title_bot = ty + 10.0 * d.title_h_scale;
-        if d.title_rule && d.title_rule_alpha > 0 {
-            pp.line_segment(
-                [
-                    pos2(left.left() + pad_x, title_bot - 1.5),
-                    pos2(left.right() - pad_x, title_bot - 1.5),
-                ],
-                Stroke::new(1.0, Color32::from_white_alpha(d.title_rule_alpha)),
-            );
-        }
+        let title_bot = paint_mini_header(&pp, left, "CPU", pad_x, pad_y);
         let body = Rect::from_min_max(
             pos2(left.left() + pad_x, title_bot + 2.0),
             pos2(left.right() - pad_x, left.bottom() - pad_y),
         );
-        let rr = (body.height() * 0.42)
-            .min(body.width() * 0.24)
-            .clamp(6.0, 14.0);
-        let rc = pos2(body.left() + rr + 2.0, body.center().y);
-        widgets::ring_styled(
-            &pp,
-            rc,
-            rr,
-            (rr * 0.24 * d.ring_thick_scale).clamp(1.6, 4.0),
-            0.64,
-            GOOD,
-            d.track,
-            d.ring_round_caps,
-        );
-        let rx0 = rc.x + rr + 6.0;
-        let rx1 = body.right();
-        if rx1 - rx0 > 12.0 {
-            for j in 0..3 {
-                let y = body.top() + body.height() * (0.22 + j as f32 * 0.28);
-                if j > 0 && d.row_dividers && d.row_divider_alpha > 0 {
-                    let dy = y - body.height() * 0.14;
+        match d.header_style {
+            HeaderStyle::ValueFirst => {
+                // Big editorial value top-left + hairline bar + 2 subtle rows
+                pp.text(
+                    body.left_top(),
+                    Align2::LEFT_TOP,
+                    "64%",
+                    num_font(13.0),
+                    d.text,
+                );
+                let br = Rect::from_min_size(
+                    pos2(body.left(), body.top() + 16.0),
+                    vec2(body.width(), 3.0),
+                );
+                widgets::bar_for(&pp, br, 0.64, d.accent, &d);
+                for j in 0..2 {
+                    let y = br.bottom() + 6.0 + j as f32 * 7.0;
+                    if y < body.bottom() - 1.0 {
+                        pp.line_segment(
+                            [
+                                pos2(body.left(), y),
+                                pos2(body.left() + body.width() * 0.42, y),
+                            ],
+                            Stroke::new(1.5, d.dim.gamma_multiply(0.7)),
+                        );
+                        pp.line_segment(
+                            [
+                                pos2(body.left() + body.width() * 0.65, y),
+                                pos2(body.right(), y),
+                            ],
+                            Stroke::new(1.5, d.text.gamma_multiply(0.85)),
+                        );
+                    }
+                }
+            }
+            HeaderStyle::InlineWithHero => {
+                // Inline cockpit: bar + 3 dense divided rows
+                let br = Rect::from_min_size(body.min, vec2(body.width(), 4.0));
+                widgets::bar_for(&pp, br, 0.64, d.accent, &d);
+                let rem = Rect::from_min_max(pos2(body.left(), br.bottom() + 3.0), body.max);
+                for j in 0..3 {
+                    let y = rem.top() + rem.height() * (0.2 + j as f32 * 0.32);
+                    if j > 0 {
+                        let dy = y - rem.height() * 0.16;
+                        pp.line_segment(
+                            [pos2(rem.left(), dy), pos2(rem.right(), dy)],
+                            Stroke::new(0.8, Color32::from_white_alpha(28)),
+                        );
+                    }
                     pp.line_segment(
-                        [pos2(rx0, dy), pos2(rx1, dy)],
-                        Stroke::new(1.0, Color32::from_white_alpha(d.row_divider_alpha)),
+                        [
+                            pos2(rem.left(), y),
+                            pos2(rem.left() + rem.width() * 0.45, y),
+                        ],
+                        Stroke::new(1.8, d.dim.gamma_multiply(0.75)),
+                    );
+                    pp.line_segment(
+                        [
+                            pos2(rem.left() + rem.width() * 0.66, y),
+                            pos2(rem.right(), y),
+                        ],
+                        Stroke::new(1.8, if j == 1 { d.accent } else { d.accent_alt }),
                     );
                 }
-                pp.line_segment(
-                    [pos2(rx0, y), pos2(rx0 + (rx1 - rx0) * 0.42, y)],
-                    Stroke::new(2.0, d.dim.gamma_multiply(0.7)),
+            }
+            _ => {
+                // Ring + rows (Classic, HUD segmented ring, Soft glowing pill ring, HC bold ring)
+                let rr = (body.height() * 0.40)
+                    .min(body.width() * 0.24)
+                    .clamp(6.0, 13.5);
+                let rc = pos2(body.left() + rr + 2.0, body.center().y);
+                widgets::ring_for(
+                    &pp,
+                    rc,
+                    rr,
+                    (rr * 0.24 * d.ring_thick_scale).clamp(1.6, 4.0),
+                    0.64,
+                    d.accent,
+                    &d,
                 );
-                pp.line_segment(
-                    [pos2(rx0 + (rx1 - rx0) * 0.62, y), pos2(rx1, y)],
-                    Stroke::new(2.0, if j == 1 { WARM } else { COOL }),
-                );
+                let rx0 = rc.x + rr + 6.0;
+                let rx1 = body.right();
+                if rx1 - rx0 > 12.0 {
+                    for j in 0..3 {
+                        let y = body.top() + body.height() * (0.22 + j as f32 * 0.28);
+                        if j > 0 && d.row_dividers && d.row_divider_alpha > 0 {
+                            let dy = y - body.height() * 0.14;
+                            pp.line_segment(
+                                [pos2(rx0, dy), pos2(rx1, dy)],
+                                Stroke::new(1.0, Color32::from_white_alpha(d.row_divider_alpha)),
+                            );
+                        }
+                        pp.line_segment(
+                            [pos2(rx0, y), pos2(rx0 + (rx1 - rx0) * 0.42, y)],
+                            Stroke::new(2.0, d.dim.gamma_multiply(0.75)),
+                        );
+                        pp.line_segment(
+                            [pos2(rx0 + (rx1 - rx0) * 0.62, y), pos2(rx1, y)],
+                            Stroke::new(2.0, if j == 1 { d.accent } else { d.accent_alt }),
+                        );
+                    }
+                }
             }
         }
     }
 
-    // Right mini tile: title + bar + mini sparkline
+    // Right mini tile: GPU header + style-aware bar + style-aware sparkline
     p.rect_filled(right, rad, tile_fill);
     d.paint_tile_chrome(p, right, rad_u8, border, 1.0, false);
     {
         let pp = p.with_clip_rect(right);
         let pad_x = (6.0 * d.pad_x_scale).clamp(3.5, 8.0);
         let pad_y = (5.0 * d.pad_y_scale).clamp(3.0, 7.0);
-        let mut tx = right.left() + pad_x;
-        let ty = right.top() + pad_y;
-        if d.title_pip {
-            pp.rect_filled(
-                Rect::from_min_size(pos2(tx, ty + 1.0), vec2(2.0, 6.0)),
-                0,
-                d.corner_tick_color,
-            );
-            tx += 4.5;
-        }
-        pp.text(
-            pos2(tx, ty),
-            Align2::LEFT_TOP,
-            "GPU",
-            if d.title_mono {
-                num_font(7.5)
-            } else {
-                ui_font(7.5)
-            },
-            d.title_color,
-        );
-        let title_bot = ty + 10.0 * d.title_h_scale;
-        if d.title_rule && d.title_rule_alpha > 0 {
-            pp.line_segment(
-                [
-                    pos2(right.left() + pad_x, title_bot - 1.5),
-                    pos2(right.right() - pad_x, title_bot - 1.5),
-                ],
-                Stroke::new(1.0, Color32::from_white_alpha(d.title_rule_alpha)),
-            );
-        }
+        let title_bot = paint_mini_header(&pp, right, "GPU", pad_x, pad_y);
         let body = Rect::from_min_max(
             pos2(right.left() + pad_x, title_bot + 3.0),
             pos2(right.right() - pad_x, right.bottom() - pad_y),
         );
         let bar_r = Rect::from_min_size(body.min, vec2(body.width(), 5.0));
-        widgets::bar_styled(&pp, bar_r, 0.72, COOL, d.track, d.bar_radius_frac);
+        widgets::bar_for(&pp, bar_r, 0.72, d.accent, &d);
 
         let sp = Rect::from_min_max(pos2(body.left(), bar_r.bottom() + 6.0), body.max);
         if sp.height() > 6.0 && sp.width() > 10.0 {
             let samples = [0.25_f32, 0.42, 0.36, 0.58, 0.52, 0.76, 0.68, 0.82];
-            let pts: Vec<Pos2> = samples
-                .iter()
-                .enumerate()
-                .map(|(i, v)| {
-                    pos2(
-                        sp.left() + sp.width() * i as f32 / (samples.len() - 1) as f32,
-                        sp.bottom() - v * sp.height(),
-                    )
-                })
-                .collect();
-            pp.add(egui::epaint::PathShape::line(
-                pts,
-                Stroke::new(d.spark_stroke_w.min(1.8), ACCENT),
-            ));
+            widgets::sparkline_slice_for(&pp, sp, &samples, d.accent_alt, &d);
         }
     }
 }

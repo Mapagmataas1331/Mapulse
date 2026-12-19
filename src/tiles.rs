@@ -263,46 +263,235 @@ fn title_text(
     alpha: f32,
     d: &DesignTokens,
 ) {
-    let font = if d.title_mono {
-        num_font(11.0 * k)
-    } else {
-        ui_font(11.0 * k)
-    };
-    let mut x = inner.left();
-    if d.title_pip {
-        let pip = Rect::from_min_size(pos2(x, inner.top() + 2.0 * k), vec2(2.5, 9.5 * k));
-        p.rect_filled(pip, 0, d.corner_tick_color.gamma_multiply(alpha * 0.9));
-        x += 6.0;
-    }
-    widgets::text_fit(
-        p,
-        pos2(x, inner.top()),
-        Align2::LEFT_TOP,
-        &title.to_uppercase(),
-        font.clone(),
-        d.title_color.gamma_multiply(alpha),
-        (inner.width() * 0.52 - (x - inner.left())).max(20.0),
-    );
-    if !right.is_empty() {
-        widgets::text_fit(
-            p,
-            inner.right_top(),
-            Align2::RIGHT_TOP,
-            right,
-            font,
-            d.faint.gamma_multiply(alpha),
-            inner.width() * 0.46,
-        );
-    }
-    if d.title_rule && d.title_rule_alpha > 0 {
-        let y = inner.top() + title_h - 4.0 * k;
-        p.line_segment(
-            [pos2(inner.left(), y), pos2(inner.right(), y)],
-            egui::Stroke::new(
-                1.0,
-                Color32::from_white_alpha((d.title_rule_alpha as f32 * alpha).round() as u8),
-            ),
-        );
+    let up = title.to_uppercase();
+    match d.header_style {
+        HeaderStyle::Standard => {
+            let font = ui_font(11.0 * k);
+            widgets::text_fit(
+                p,
+                inner.left_top(),
+                Align2::LEFT_TOP,
+                &up,
+                font.clone(),
+                d.title_color.gamma_multiply(alpha),
+                (inner.width() * 0.54).max(20.0),
+            );
+            if !right.is_empty() {
+                widgets::text_fit(
+                    p,
+                    inner.right_top(),
+                    Align2::RIGHT_TOP,
+                    right,
+                    font,
+                    d.faint.gamma_multiply(alpha),
+                    inner.width() * 0.44,
+                );
+            }
+        }
+        HeaderStyle::ValueFirst => {
+            let font = ui_font(10.0 * k);
+            widgets::text_fit(
+                p,
+                inner.left_top(),
+                Align2::LEFT_TOP,
+                &up,
+                font.clone(),
+                d.title_color.gamma_multiply(alpha * 0.85),
+                (inner.width() * 0.56).max(20.0),
+            );
+            if !right.is_empty() {
+                widgets::text_fit(
+                    p,
+                    inner.right_top(),
+                    Align2::RIGHT_TOP,
+                    right,
+                    font,
+                    d.faint.gamma_multiply(alpha),
+                    inner.width() * 0.42,
+                );
+            }
+            let y = inner.top() + title_h - 4.0 * k;
+            p.line_segment(
+                [pos2(inner.left(), y), pos2(inner.right(), y)],
+                egui::Stroke::new(
+                    1.0,
+                    Color32::from_rgba_unmultiplied(
+                        d.accent.r(),
+                        d.accent.g(),
+                        d.accent.b(),
+                        (24.0 * alpha).round() as u8,
+                    ),
+                ),
+            );
+        }
+        HeaderStyle::BracketedMono => {
+            let font = num_font(11.0 * k);
+            let mut x = inner.left();
+            let pip = Rect::from_min_size(pos2(x, inner.top() + 2.0 * k), vec2(3.0, 9.0 * k));
+            p.rect_filled(pip, 0, d.accent.gamma_multiply(alpha));
+            x += 7.0;
+            let bracketed = format!("[{up}]");
+            widgets::text_fit(
+                p,
+                pos2(x, inner.top()),
+                Align2::LEFT_TOP,
+                &bracketed,
+                font.clone(),
+                d.title_color.gamma_multiply(alpha),
+                (inner.width() * 0.56 - (x - inner.left())).max(20.0),
+            );
+            if !right.is_empty() {
+                widgets::text_fit(
+                    p,
+                    inner.right_top(),
+                    Align2::RIGHT_TOP,
+                    right,
+                    font,
+                    d.accent_alt.gamma_multiply(alpha * 0.8),
+                    inner.width() * 0.42,
+                );
+            }
+            // Dashed scan rule underneath
+            let y = inner.top() + title_h - 4.0 * k;
+            let col = Color32::from_rgba_unmultiplied(
+                d.accent.r(),
+                d.accent.g(),
+                d.accent.b(),
+                (70.0 * alpha).round() as u8,
+            );
+            let st = egui::Stroke::new(1.0, col);
+            let mut dx = inner.left();
+            while dx < inner.right() {
+                let x2 = (dx + 6.0).min(inner.right());
+                p.line_segment([pos2(dx, y), pos2(x2, y)], st);
+                dx += 10.0;
+            }
+        }
+        HeaderStyle::PillBadge => {
+            let font = ui_font(10.5 * k);
+            let g = p.layout_no_wrap(up, font.clone(), d.title_color);
+            let max_w = (inner.width() * 0.58).max(28.0);
+            let pill_w = (g.size().x + 14.0 * k).min(max_w);
+            let pill_h = (g.size().y + 5.0 * k).min(title_h - 3.0 * k).max(14.0);
+            let pill = Rect::from_min_size(inner.left_top(), vec2(pill_w, pill_h));
+            let rad = (pill_h * 0.5).round() as u8;
+            p.rect_filled(
+                pill,
+                rad,
+                Color32::from_rgba_unmultiplied(
+                    d.accent.r(),
+                    d.accent.g(),
+                    d.accent.b(),
+                    (40.0 * alpha).round() as u8,
+                ),
+            );
+            p.rect_stroke(
+                pill,
+                rad,
+                egui::Stroke::new(
+                    1.0,
+                    Color32::from_rgba_unmultiplied(
+                        d.accent.r(),
+                        d.accent.g(),
+                        d.accent.b(),
+                        (95.0 * alpha).round() as u8,
+                    ),
+                ),
+                egui::StrokeKind::Inside,
+            );
+            widgets::text_fit(
+                p,
+                pos2(pill.left() + 7.0 * k, pill.center().y),
+                Align2::LEFT_CENTER,
+                &title.to_uppercase(),
+                font.clone(),
+                d.title_color.gamma_multiply(alpha),
+                (pill_w - 12.0 * k).max(10.0),
+            );
+            if !right.is_empty() {
+                widgets::text_fit(
+                    p,
+                    pos2(inner.right(), pill.center().y),
+                    Align2::RIGHT_CENTER,
+                    right,
+                    font,
+                    d.dim.gamma_multiply(alpha * 0.85),
+                    (inner.width() - pill_w - 8.0).max(10.0),
+                );
+            }
+        }
+        HeaderStyle::InlineWithHero => {
+            let font = ui_font(10.5 * k);
+            let mut x = inner.left();
+            let pip = Rect::from_min_size(pos2(x, inner.top() + 1.5 * k), vec2(2.5, 9.0 * k));
+            p.rect_filled(pip, 1, d.accent.gamma_multiply(alpha));
+            x += 6.0;
+            widgets::text_fit(
+                p,
+                pos2(x, inner.top()),
+                Align2::LEFT_TOP,
+                &up,
+                font.clone(),
+                d.title_color.gamma_multiply(alpha),
+                (inner.width() * 0.52 - (x - inner.left())).max(20.0),
+            );
+            if !right.is_empty() {
+                widgets::text_fit(
+                    p,
+                    inner.right_top(),
+                    Align2::RIGHT_TOP,
+                    right,
+                    font,
+                    d.dim.gamma_multiply(alpha),
+                    inner.width() * 0.44,
+                );
+            }
+            let y = inner.top() + title_h - 3.0 * k;
+            p.line_segment(
+                [pos2(inner.left(), y), pos2(inner.right(), y)],
+                egui::Stroke::new(
+                    1.0,
+                    Color32::from_rgba_unmultiplied(
+                        d.border_tint.r(),
+                        d.border_tint.g(),
+                        d.border_tint.b(),
+                        (150.0 * alpha).round() as u8,
+                    ),
+                ),
+            );
+        }
+        HeaderStyle::BoldBar => {
+            let font = ui_font(11.5 * k);
+            let mut x = inner.left();
+            let bar = Rect::from_min_size(pos2(x, inner.top() + 1.0), vec2(4.0, 11.0 * k));
+            p.rect_filled(bar, 0, d.accent.gamma_multiply(alpha));
+            x += 8.0;
+            widgets::text_fit(
+                p,
+                pos2(x, inner.top()),
+                Align2::LEFT_TOP,
+                &up,
+                font.clone(),
+                d.title_color.gamma_multiply(alpha),
+                (inner.width() * 0.54 - (x - inner.left())).max(20.0),
+            );
+            if !right.is_empty() {
+                widgets::text_fit(
+                    p,
+                    inner.right_top(),
+                    Align2::RIGHT_TOP,
+                    right,
+                    font,
+                    d.dim.gamma_multiply(alpha),
+                    inner.width() * 0.44,
+                );
+            }
+            let y = inner.top() + title_h - 3.5 * k;
+            p.line_segment(
+                [pos2(inner.left(), y), pos2(inner.right(), y)],
+                egui::Stroke::new(2.0, d.accent.gamma_multiply(alpha * 0.85)),
+            );
+        }
     }
 }
 
@@ -385,79 +574,184 @@ fn gauge_layout(
     // footer
     let has_footer = !matches!(footer, Footer::None);
     if has_footer && body.height() > 110.0 {
-        let fh = (body.height() * 0.2).clamp(16.0, 40.0);
+        let fh = (body.height() * 0.22).clamp(16.0, 44.0);
         let fr = Rect::from_min_max(pos2(body.left(), body.bottom() - fh), body.max);
-        main.set_bottom(fr.top() - 10.0);
+        main.set_bottom(fr.top() - 8.0);
         match footer {
             Footer::Cores(v) => cores(p, fr, &v, c.cfg, &c.design),
-            Footer::Spark(h, max, col) => widgets::sparkline_styled(
-                p,
-                fr,
-                h,
-                max,
-                col,
-                c.design.spark_fill_alpha,
-                c.design.spark_stroke_w,
-            ),
+            Footer::Spark(h, max, col) => widgets::sparkline_for(p, fr, h, max, col, &c.design),
             Footer::None => {}
         }
     }
     let mut rows_rect = main;
     if let Some(b) = big {
-        // Ring left of the rows when the rows still get >= 120px, the pair
-        // centred in the tile; otherwise ring on top, rows underneath.
-        const GAP: f32 = 12.0;
-        // the rows get the width their longest label + value needs (full
-        // labels if possible, short ones otherwise); the ring takes the rest,
-        // but stays compact so the pair reads as one block
-        let fs = ROW_FONT * c.k;
-        let full = rows_need(p, rows, fs, false);
-        let short = rows_need(p, rows, fs, true);
-        let fits = |need: f32| main.width() - need - GAP >= 64.0f32.min(main.height());
-        let rows_min = if rows.is_empty() {
-            0.0
-        } else if fits(full) {
-            full
-        } else {
-            short.min(full)
-        };
-        let d_wide = main
-            .height()
-            .min(main.width() * 0.4)
-            .min(main.width() - rows_min - GAP)
-            .min(130.0 * c.k);
-        let wide = !rows.is_empty() && d_wide >= 40.0;
-        if wide {
-            let d = d_wide;
-            let rows_w = (main.width() - d - GAP).min(rows_min + 16.0 * c.k);
-            let x0 = main.left() + (main.width() - (d + GAP + rows_w)) * 0.5;
-            let ring_rect =
-                Rect::from_center_size(pos2(x0 + d * 0.5, main.center().y), Vec2::splat(d));
-            big_ring(p, ring_rect, &b, &c.design);
-            rows_rect = Rect::from_min_max(
-                pos2(ring_rect.right() + GAP, main.top()),
-                pos2(ring_rect.right() + GAP + rows_w, main.bottom()),
-            );
-        } else if rows.is_empty() {
-            big_ring(
-                p,
-                Rect::from_center_size(main.center(), Vec2::splat(main.height().min(main.width()))),
-                &b,
-                &c.design,
-            );
-        } else {
-            let d = main
-                .width()
-                .min(main.height() - rows.len() as f32 * 16.0 - 8.0)
-                .max(0.0);
-            let ring_rect =
-                Rect::from_center_size(pos2(main.center().x, main.top() + d * 0.5), Vec2::splat(d));
-            big_ring(p, ring_rect, &b, &c.design);
-            let w = main.width().min(260.0);
-            rows_rect = Rect::from_min_max(
-                pos2(main.center().x - w * 0.5, ring_rect.bottom() + 8.0),
-                pos2(main.center().x + w * 0.5, main.bottom()),
-            );
+        match c.design.header_style {
+            // Minimal: editorial value-first hero (large readout top-left + hairline bar)
+            HeaderStyle::ValueFirst => {
+                let hero_h = if rows.is_empty() {
+                    main.height()
+                } else {
+                    (main.height() * 0.42).clamp(38.0 * c.k, 68.0 * c.k)
+                };
+                let wide = !rows.is_empty() && main.width() > 230.0 && main.height() < 120.0;
+                let hero_r = if wide {
+                    let hw = (main.width() * 0.42).clamp(90.0, 150.0);
+                    rows_rect =
+                        Rect::from_min_max(pos2(main.left() + hw + 14.0, main.top()), main.max);
+                    Rect::from_min_size(main.min, vec2(hw, main.height()))
+                } else {
+                    rows_rect =
+                        Rect::from_min_max(pos2(main.left(), main.top() + hero_h + 6.0), main.max);
+                    Rect::from_min_size(main.min, vec2(main.width(), hero_h))
+                };
+                let fs = (hero_r.height() * 0.62 * c.design.num_scale).clamp(18.0, 44.0);
+                let g = p.layout_no_wrap(b.number.clone(), num_font(fs), c.design.text);
+                let ug = p.layout_no_wrap(b.unit.clone(), num_font(fs * 0.42), c.design.accent);
+                let (_, nr) = widgets::ink_overhang(&g);
+                let (ul, _) = widgets::ink_overhang(&ug);
+                let x = hero_r.left();
+                let y = hero_r.top();
+                p.galley(pos2(x, y), g.clone(), c.design.text);
+                let ux = x + g.size().x + 3.0 + nr + ul;
+                p.galley(
+                    pos2(ux, y + g.size().y - ug.size().y * 1.15),
+                    ug,
+                    c.design.accent,
+                );
+                if !b.sub.is_empty() && hero_r.width() > 70.0 {
+                    widgets::text(
+                        p,
+                        pos2(hero_r.right(), y + g.size().y * 0.55),
+                        Align2::RIGHT_CENTER,
+                        b.sub,
+                        ui_font(10.0 * c.k),
+                        c.design.dim,
+                    );
+                }
+                let bar_y = (y + g.size().y + 4.0).min(hero_r.bottom() - 3.0);
+                let bar_r =
+                    Rect::from_min_size(pos2(hero_r.left(), bar_y), vec2(hero_r.width(), 3.0));
+                widgets::bar_for(p, bar_r, b.frac, b.color, &c.design);
+            }
+            // Dense: inline cockpit hero strip reclaiming vertical space for rows + graph
+            HeaderStyle::InlineWithHero => {
+                let strip_h = (28.0 * c.k).min(main.height() * 0.45).max(20.0);
+                let strip = Rect::from_min_size(main.min, vec2(main.width(), strip_h));
+                let fs = (strip_h * 0.78 * c.design.num_scale).clamp(14.0, 26.0);
+                let g = p.layout_no_wrap(b.number.clone(), num_font(fs), b.color);
+                let ug = p.layout_no_wrap(b.unit.clone(), num_font(fs * 0.55), c.design.dim);
+                let (_, nr) = widgets::ink_overhang(&g);
+                let (ul, _) = widgets::ink_overhang(&ug);
+                let cy = strip.center().y;
+                p.galley(
+                    pos2(strip.left(), cy - g.size().y * 0.52),
+                    g.clone(),
+                    b.color,
+                );
+                let ux = strip.left() + g.size().x + 2.0 + nr + ul;
+                p.galley(pos2(ux, cy - ug.size().y * 0.42), ug.clone(), c.design.dim);
+                let mut bar_left = ux + ug.size().x + 10.0;
+                if !b.sub.is_empty() && strip.width() > 140.0 {
+                    let sr = widgets::text(
+                        p,
+                        pos2(bar_left, cy),
+                        Align2::LEFT_CENTER,
+                        b.sub,
+                        ui_font(10.0 * c.k),
+                        c.design.faint,
+                    );
+                    bar_left = sr.right() + 8.0;
+                }
+                if strip.right() - bar_left > 24.0 {
+                    let bar_r =
+                        Rect::from_min_max(pos2(bar_left, cy - 3.0), pos2(strip.right(), cy + 3.0));
+                    widgets::bar_for(p, bar_r, b.frac, b.color, &c.design);
+                }
+                p.line_segment(
+                    [
+                        pos2(strip.left(), strip.bottom() + 2.0),
+                        pos2(strip.right(), strip.bottom() + 2.0),
+                    ],
+                    egui::Stroke::new(1.0, Color32::from_white_alpha(24)),
+                );
+                rows_rect = Rect::from_min_max(pos2(main.left(), strip.bottom() + 5.0), main.max);
+            }
+            // Soft: plush centered ring hero on top when tall enough
+            HeaderStyle::PillBadge if !rows.is_empty() && main.height() >= 118.0 => {
+                let rows_need_h = (rows.len() as f32 * ROW_H * c.design.row_h_scale * c.k)
+                    .min(main.height() * 0.46);
+                let d = (main.height() - rows_need_h - 8.0)
+                    .min(main.width() * 0.62)
+                    .clamp(42.0, 128.0 * c.k);
+                let ring_rect = Rect::from_center_size(
+                    pos2(main.center().x, main.top() + d * 0.5),
+                    Vec2::splat(d),
+                );
+                big_ring(p, ring_rect, &b, &c.design);
+                let w = main.width().min(280.0);
+                rows_rect = Rect::from_min_max(
+                    pos2(main.center().x - w * 0.5, ring_rect.bottom() + 8.0),
+                    pos2(main.center().x + w * 0.5, main.bottom()),
+                );
+            }
+            // Classic, HUD, HighContrast, and short Soft: balanced ring + rows
+            _ => {
+                const GAP: f32 = 12.0;
+                let fs = ROW_FONT * c.k;
+                let full = rows_need(p, rows, fs, false);
+                let short = rows_need(p, rows, fs, true);
+                let fits = |need: f32| main.width() - need - GAP >= 64.0f32.min(main.height());
+                let rows_min = if rows.is_empty() {
+                    0.0
+                } else if fits(full) {
+                    full
+                } else {
+                    short.min(full)
+                };
+                let d_wide = main
+                    .height()
+                    .min(main.width() * 0.4)
+                    .min(main.width() - rows_min - GAP)
+                    .min(130.0 * c.k);
+                let wide = !rows.is_empty() && d_wide >= 40.0;
+                if wide {
+                    let d = d_wide;
+                    let rows_w = (main.width() - d - GAP).min(rows_min + 16.0 * c.k);
+                    let x0 = main.left() + (main.width() - (d + GAP + rows_w)) * 0.5;
+                    let ring_rect =
+                        Rect::from_center_size(pos2(x0 + d * 0.5, main.center().y), Vec2::splat(d));
+                    big_ring(p, ring_rect, &b, &c.design);
+                    rows_rect = Rect::from_min_max(
+                        pos2(ring_rect.right() + GAP, main.top()),
+                        pos2(ring_rect.right() + GAP + rows_w, main.bottom()),
+                    );
+                } else if rows.is_empty() {
+                    big_ring(
+                        p,
+                        Rect::from_center_size(
+                            main.center(),
+                            Vec2::splat(main.height().min(main.width())),
+                        ),
+                        &b,
+                        &c.design,
+                    );
+                } else {
+                    let d = main
+                        .width()
+                        .min(main.height() - rows.len() as f32 * 16.0 - 8.0)
+                        .max(0.0);
+                    let ring_rect = Rect::from_center_size(
+                        pos2(main.center().x, main.top() + d * 0.5),
+                        Vec2::splat(d),
+                    );
+                    big_ring(p, ring_rect, &b, &c.design);
+                    let w = main.width().min(260.0);
+                    rows_rect = Rect::from_min_max(
+                        pos2(main.center().x - w * 0.5, ring_rect.bottom() + 8.0),
+                        pos2(main.center().x + w * 0.5, main.bottom()),
+                    );
+                }
+            }
         }
     }
     paint_rows(p, rows_rect, rows, c);
@@ -469,16 +763,7 @@ fn big_ring(p: &Painter, r: Rect, b: &Big, d: &DesignTokens) {
         return;
     }
     let thick = (rad * 0.13 * d.ring_thick_scale).clamp(2.5, 14.0);
-    widgets::ring_styled(
-        p,
-        r.center(),
-        rad,
-        thick,
-        b.frac,
-        b.color,
-        d.track,
-        d.ring_round_caps,
-    );
+    widgets::ring_for(p, r.center(), rad, thick, b.frac, b.color, d);
     let fs = rad * 0.62 * d.num_scale;
     let g = p.layout_no_wrap(b.number.clone(), num_font(fs), d.text);
     let ug = p.layout_no_wrap(b.unit.clone(), num_font(fs * 0.42), d.dim);
@@ -629,7 +914,12 @@ fn paint_rows(p: &Painter, r: Rect, rows: &[Row], c: &mut Ctx) {
             row.color,
             r.width(),
         );
-        let lg = p.layout_no_wrap(label.to_owned(), ui_font(fs), d.dim);
+        let lbl_font = if d.value_mono {
+            num_font(fs)
+        } else {
+            ui_font(fs)
+        };
+        let lg = p.layout_no_wrap(label.to_owned(), lbl_font, d.dim);
         let lab_w = lg.size().x;
         if c.labels > 0.01 {
             let lr = widgets::place(Align2::LEFT_CENTER, pos2(r.left(), y), &lg, fs);
@@ -653,14 +943,7 @@ fn cores(p: &Painter, r: Rect, v: &[f32], cfg: &Config, d: &DesignTokens) {
     for (i, l) in v.iter().enumerate() {
         let x = r.left() + i as f32 * (w + gap);
         let br = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
-        widgets::vbar_styled(
-            p,
-            br,
-            l / 100.0,
-            load_color(&cfg.thresholds, *l),
-            d.track,
-            d.bar_radius_frac,
-        );
+        widgets::vbar_for(p, br, l / 100.0, load_color(&cfg.thresholds, *l), d);
     }
 }
 
@@ -923,8 +1206,8 @@ fn dual(
             unit,
             num_font(fs),
             num_font(fs),
-            TEXT,
-            TEXT,
+            d.text,
+            d.text,
             col_w - 10.0,
         );
     }
@@ -937,26 +1220,10 @@ fn dual(
             .max(1024.0)
             * 1.15;
         if let Some(s) = a {
-            widgets::sparkline_styled(
-                p,
-                gr,
-                &s.hist,
-                max,
-                ca,
-                d.spark_fill_alpha,
-                d.spark_stroke_w,
-            );
+            widgets::sparkline_for(p, gr, &s.hist, max, ca, d);
         }
         if let Some(s) = b {
-            widgets::sparkline_styled(
-                p,
-                gr,
-                &s.hist,
-                max,
-                cb,
-                d.spark_fill_alpha,
-                d.spark_stroke_w,
-            );
+            widgets::sparkline_for(p, gr, &s.hist, max, cb, d);
         }
     }
 }
@@ -1029,13 +1296,12 @@ fn disk(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
                 pos2(tr.left() - 8.0, y + 2.5),
             );
             if br.width() > 10.0 {
-                widgets::bar_styled(
+                widgets::bar_for(
                     p,
                     br,
                     pct / 100.0,
                     load_color(&c.cfg.thresholds, *pct),
-                    c.design.track,
-                    c.design.bar_radius_frac,
+                    &c.design,
                 );
             }
         }
@@ -1245,7 +1511,7 @@ fn processes(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
             ),
             ProcSort::Memory => ((entry.mem_mb / max_mem).clamp(0.0, 1.0), COOL),
         };
-        widgets::bar_styled(p, bar_rect, frac, bar_col, d.track, d.bar_radius_frac);
+        widgets::bar_for(p, bar_rect, frac, bar_col, &d);
     }
 
     None
@@ -1701,14 +1967,7 @@ fn list_rows(p: &Painter, body: Rect, items: &[&Sensor], t: &Tile, c: &mut Ctx, 
                     Kind::Load | Kind::Control => s.value / 100.0,
                     _ => s.value / s.max.max(1e-6),
                 };
-                widgets::bar_styled(
-                    &p,
-                    br,
-                    frac,
-                    color,
-                    c.design.track,
-                    c.design.bar_radius_frac,
-                );
+                widgets::bar_for(&p, br, frac, color, &c.design);
             }
         }
     }
@@ -1890,15 +2149,7 @@ fn sensor(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
                         Kind::Temperature => s.max.max(60.0) * 1.1,
                         _ => 0.0,
                     };
-                    widgets::sparkline_styled(
-                        p,
-                        gr,
-                        &s.hist,
-                        max,
-                        color,
-                        c.design.spark_fill_alpha,
-                        c.design.spark_stroke_w,
-                    );
+                    widgets::sparkline_for(p, gr, &s.hist, max, color, &c.design);
                 }
             } else if body.height() > fs * 1.6 {
                 let t2 = format!(
@@ -1946,8 +2197,8 @@ fn clock(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         center,
         Align2::CENTER_CENTER,
         format!("{:02}:{:02}", t.hour, t.minute),
-        num_font(fs),
-        TEXT,
+        num_font(fs * c.design.num_scale),
+        c.design.text,
     );
     let date = format!(
         "{}, {} {} {}",
