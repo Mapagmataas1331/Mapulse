@@ -1395,6 +1395,10 @@ name = "mapulse-ext-storage-health"
 version = "0.1.0"
 
 [[package]]
+name = "mapulse-ext-usb-lcd"
+version = "0.1.0"
+
+[[package]]
 name = "mapulse-ext-wireguard-tailscale"
 version = "0.1.0"
 

@@ -313,3 +313,30 @@ dependencies:
   default `60 s`), `Temp warning (C)` (default `60`), `Wear warning (%)`
   (default `85`), `Monitor ZFS pools` (default on), and `Alert on
   media/sector errors` (default on).
+
+## USB LCD extension
+
+`extensions/usb-lcd`, Windows and Linux. Subscribes to Mapulse's live core
+sensors via Protocol v2 (`sub`) and drives a USB mini-LCD or serial display
+continuously in the background even while the Mapulse window is hidden:
+
+- **Turing Smart Screen Rev A (3.5" 320x480 / 480x320):** renders live CPU,
+  GPU, and RAM cards with progress bars using a built-in 5x7 bitmap font and
+  RGB565 framebuffer, sending only changed dirty rectangles over 115200 8N1
+  serial. Supports `Dark`, `Amber`, and `Cyan` themes, portrait or landscape
+  orientation, adjustable backlight brightness, test frames, and clean screen
+  sleep on disable or exit.
+- **Generic JSON Serial (`json_line`):** streams one compact newline-delimited
+  JSON object per tick (for example
+  `{"cpu_temp":61.5,"cpu_load":42.0,"gpu_temp":68.0,"gpu_load":78.0,"ram_pct":51.2,"ts":...}`)
+  over 115200 8N1 serial for ESP32, Arduino, RP2040, or custom serial displays.
+- **Safe by default:** starts disabled (`Enable USB LCD` off) so Mapulse never
+  opens serial ports until you enable it. Auto-discovers `COM*` ports on
+  Windows and `/dev/ttyACM*` / `/dev/ttyUSB*` on Linux, with inline port,
+  protocol, and theme selectors, brightness bar, `Test frame`, `Clear / Sleep`,
+  and `Reconnect` buttons, exported readings (`ext.usb-lcd.connected`,
+  `frames`, `brightness_pct`), and disconnect alerts.
+- **Settings:** `Enable USB LCD`, `Serial port` (`auto` or explicit port),
+  `Protocol` (`Turing Smart Screen Rev A` or `Generic JSON Serial`), `Theme`,
+  `Orientation`, `Brightness (%)`, `Refresh interval` (`500 ms`, `1000 ms`,
+  `2000 ms`), and `Sleep on exit`.

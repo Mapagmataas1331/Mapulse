@@ -1,0 +1,11 @@
+[package]
+name = "mapulse-ext-usb-lcd"
+version = "0.1.0"
+edition = "2024"
+description = "USB mini-LCD and serial display bridge extension for Mapulse (Turing Smart Screen Rev A and JSON serial telemetry)"
+license-file = "../../LICENSE"
+publish = false
+
+[[bin]]
+name = "mapulse-ext-usb-lcd"
+path = "src/main.rs"
