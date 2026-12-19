@@ -101,7 +101,7 @@ impl Page {
                 "grid columns rows tiles edit reset saved layout copy paste clipboard share export import"
             }
             Page::Sensors => {
-                "hwinfo nvml nvidia gpu counters driver pawnio service setup repair sources all sensors min max filter temperature name rename"
+                "hwinfo nvml nvidia gpu counters driver pawnio service setup repair sources all sensors min max filter temperature name rename virtual formula expression derived calculated smooth delta ema avg sum"
             }
             Page::Fans => "fan pump radiator rpm role icon rename hide cpu fan aio",
             Page::Ups => {
@@ -2006,6 +2006,166 @@ impl MapulseApp {
             }
         });
         let mut add: Option<String> = None;
+        group(ui, "Virtual sensors", |ui| {
+            note(
+                ui,
+                "Compute live sensors from formulas using @aliases (e.g. @cpu.temp, @gpu.power) or sensor IDs. Functions: min, max, avg, sum, abs, clamp, round, delta, ema, smooth, sensor(\"id\").",
+            );
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("+ Add virtual sensor").clicked() {
+                    let used: Vec<String> = self
+                        .cfg
+                        .virtual_sensors
+                        .iter()
+                        .map(|v| v.id.clone())
+                        .collect();
+                    let slug = crate::virtual_sensors::unique_slug("custom_sensor", &used);
+                    self.cfg
+                        .virtual_sensors
+                        .push(crate::config::VirtualSensorCfg {
+                            id: slug,
+                            name: "Custom Sensor".into(),
+                            formula: "@cpu.temp".into(),
+                            unit: "C".into(),
+                            kind: None,
+                            enabled: true,
+                        });
+                }
+                ui.label(RichText::new("Templates:").small().color(DIM));
+                for tpl in crate::virtual_sensors::TEMPLATES {
+                    if ui.small_button(tpl.name).clicked() {
+                        let used: Vec<String> = self
+                            .cfg
+                            .virtual_sensors
+                            .iter()
+                            .map(|v| v.id.clone())
+                            .collect();
+                        let slug = crate::virtual_sensors::unique_slug(tpl.id, &used);
+                        self.cfg
+                            .virtual_sensors
+                            .push(crate::config::VirtualSensorCfg {
+                                id: slug,
+                                name: tpl.name.into(),
+                                formula: tpl.formula.into(),
+                                unit: tpl.unit.into(),
+                                kind: None,
+                                enabled: true,
+                            });
+                    }
+                }
+            });
+
+            if self.cfg.virtual_sensors.is_empty() {
+                ui.add_space(4.0);
+                note(
+                    ui,
+                    "No virtual sensors yet. Add one above or pick a starter template.",
+                );
+            } else {
+                ui.add_space(6.0);
+                let store = self.sampler.store();
+                let live_labels: Vec<Option<String>> = self
+                    .cfg
+                    .virtual_sensors
+                    .iter()
+                    .map(|v| {
+                        let sid = crate::virtual_sensors::sensor_id(if v.id.trim().is_empty() {
+                            &v.name
+                        } else {
+                            &v.id
+                        });
+                        store.get(&sid).map(|s| fmt_value(&self.cfg, s))
+                    })
+                    .collect();
+                let mut remove_idx: Option<usize> = None;
+                for (idx, v) in self.cfg.virtual_sensors.iter_mut().enumerate() {
+                    let sid = crate::virtual_sensors::sensor_id(if v.id.trim().is_empty() {
+                        &v.name
+                    } else {
+                        &v.id
+                    });
+                    let live_label = live_labels[idx].as_deref();
+                    egui::Frame::NONE
+                        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 7))
+                        .corner_radius(egui::CornerRadius::same(6))
+                        .inner_margin(egui::Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut v.enabled, "");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut v.name)
+                                        .hint_text("Display name")
+                                        .desired_width(160.0),
+                                );
+                                ui.label(RichText::new("Unit").small().color(DIM));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut v.unit)
+                                        .hint_text("W / C / %")
+                                        .desired_width(54.0),
+                                );
+                                ui.label(RichText::new(&sid).small().color(DIM));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui.small_button("Delete").clicked() {
+                                        remove_idx = Some(idx);
+                                    }
+                                    if v.enabled
+                                        && store.get(&sid).is_some()
+                                        && ui.small_button("+ tile").clicked()
+                                    {
+                                        add = Some(sid.clone());
+                                    }
+                                });
+                            });
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Formula").small().color(DIM));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut v.formula)
+                                        .hint_text("@cpu.power + @gpu.power")
+                                        .font(egui::TextStyle::Monospace)
+                                        .desired_width(ui.available_width().max(180.0)),
+                                );
+                            });
+                            ui.add_space(3.0);
+                            match crate::virtual_sensors::preview(&v.formula, &store) {
+                                Ok(preview_val) => {
+                                    let text = if let Some(live) = live_label {
+                                        format!("Live: {live}")
+                                    } else if let Some(val) = preview_val {
+                                        if v.unit.trim().is_empty() {
+                                            format!("Preview: {val:.2}")
+                                        } else {
+                                            format!("Preview: {val:.2} {}", v.unit.trim())
+                                        }
+                                    } else {
+                                        "Waiting for referenced sensor reading...".into()
+                                    };
+                                    let col = if store.get(&sid).is_some() || preview_val.is_some()
+                                    {
+                                        GOOD
+                                    } else {
+                                        DIM
+                                    };
+                                    ui.label(RichText::new(text).small().color(col));
+                                }
+                                Err(err) => {
+                                    ui.label(
+                                        RichText::new(format!("Formula error: {err}"))
+                                            .small()
+                                            .color(CRIT),
+                                    );
+                                }
+                            }
+                        });
+                    ui.add_space(4.0);
+                }
+                drop(store);
+                if let Some(i) = remove_idx {
+                    self.cfg.virtual_sensors.remove(i);
+                }
+            }
+        });
         let mut reset_mm = false;
         group(ui, "All sensors", |ui| {
             ui.horizontal(|ui| {

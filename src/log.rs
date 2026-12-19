@@ -145,6 +145,28 @@ fn format_jsonl_row(ts: &str, store: &Store, out: &mut String) {
             ),
         );
     }
+    for s in store.fresh().filter(|s| s.id.starts_with("virt/")) {
+        if !s.target.is_finite() {
+            continue;
+        }
+        if !first {
+            out.push(',');
+        }
+        first = false;
+        out.push('"');
+        push_json_escaped(out, &s.id);
+        out.push_str("\":{\"v\":");
+        let _ = std::fmt::Write::write_fmt(
+            out,
+            format_args!(
+                "{:.2},\"min\":{:.2},\"avg\":{:.2},\"max\":{:.2}}}",
+                s.target,
+                s.min,
+                s.avg(),
+                s.max
+            ),
+        );
+    }
     out.push_str("}}");
 }
 

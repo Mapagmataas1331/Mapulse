@@ -186,6 +186,7 @@ impl MapulseApp {
             Duration::from_millis(cfg.behavior.refresh_ms as u64),
             opts_of(&cfg, 0),
         );
+        sampler.set_virtual_sensors(&cfg.virtual_sensors);
         crate::ups::spawn(ctx.clone(), cfg.ups.clone(), false);
         let mut web = crate::web::WebServer::default();
         web.sync(&cfg.web, &sampler.store_arc(), cfg.fahrenheit);
@@ -1033,6 +1034,7 @@ impl MapulseApp {
         self.poll_setup(ctx);
         self.sampler
             .set_opts(opts_of(&self.cfg, self.lhm_generation));
+        self.sampler.set_virtual_sensors(&self.cfg.virtual_sensors);
         {
             let want_procs = !self.cfg.strip.enabled
                 && self.cfg.tiles.iter().any(|t| t.kind == TileKind::Processes);

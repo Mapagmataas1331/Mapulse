@@ -547,6 +547,41 @@ pub struct Config {
     pub auto_preset: AutoPresetCfg,
     /// opt-in local LAN web dashboard (HTTP/1.1 + SSE)
     pub web: WebCfg,
+    /// user-defined virtual / formula sensors (`virt/<id>`)
+    #[serde(default)]
+    pub virtual_sensors: Vec<VirtualSensorCfg>,
+}
+
+/// One user-defined virtual / formula sensor computed from live readings.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[serde(default)]
+pub struct VirtualSensorCfg {
+    /// Sanitized slug (e.g. "total_power"); exposed in `Store` as `virt/<id>`.
+    pub id: String,
+    /// Display name shown in tiles, graphs, Settings, and web dashboard.
+    pub name: String,
+    /// Arithmetic / function expression (e.g. "@cpu.power + @gpu.power").
+    pub formula: String,
+    /// Display unit (e.g. "W", "C", "%", "RPM", "V", or "").
+    pub unit: String,
+    /// Optional explicit sensor kind override; inferred from `unit` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+impl Default for VirtualSensorCfg {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            formula: String::new(),
+            unit: String::new(),
+            kind: None,
+            enabled: true,
+        }
+    }
 }
 
 /// Trigger condition for an automatic preset switching rule.
@@ -942,6 +977,7 @@ impl Default for Config {
             strip: StripCfg::default(),
             auto_preset: AutoPresetCfg::default(),
             web: WebCfg::default(),
+            virtual_sensors: Vec::new(),
         }
     }
 }
@@ -1062,6 +1098,17 @@ impl Config {
         self.web.bind = self.web.normalized_bind().to_string();
         self.web.port = self.web.clamped_port();
         self.web.refresh_ms = self.web.clamped_refresh_ms();
+        let mut used_virt: Vec<String> = Vec::with_capacity(self.virtual_sensors.len());
+        for v in &mut self.virtual_sensors {
+            let raw = if v.id.trim().is_empty() {
+                v.name.as_str()
+            } else {
+                v.id.as_str()
+            };
+            let slug = crate::virtual_sensors::unique_slug(raw, &used_virt);
+            used_virt.push(slug.clone());
+            v.id = slug;
+        }
         self.settings_window.w = self.settings_window.w.clamp(560.0, 4000.0);
         self.settings_window.h = self.settings_window.h.clamp(400.0, 3000.0);
         for t in &mut self.tiles {
@@ -1282,5 +1329,39 @@ refresh_ms = 99999
         assert_eq!(c2.web.bind, "0.0.0.0");
         assert_eq!(c2.web.port, 9200);
         assert_eq!(c2.web.refresh_ms, 10_000);
+    }
+
+    #[test]
+    fn virtual_sensors_config_round_trip_and_backwards_compat() {
+        let legacy: Config = toml::from_str("fahrenheit = false\n").unwrap();
+        assert!(legacy.virtual_sensors.is_empty());
+
+        let mut c: Config = toml::from_str(
+            r#"
+[[virtual_sensors]]
+id = "Total Power!"
+name = "Total System Power"
+formula = "@cpu.power + @gpu.power"
+unit = "W"
+
+[[virtual_sensors]]
+id = "total_power"
+name = "Duplicate Slug"
+formula = "smooth(@cpu.temp, 10)"
+unit = "C"
+enabled = false
+"#,
+        )
+        .unwrap();
+        c.sanitize();
+        assert_eq!(c.virtual_sensors.len(), 2);
+        assert_eq!(c.virtual_sensors[0].id, "total_power");
+        assert!(c.virtual_sensors[0].enabled);
+        assert_eq!(c.virtual_sensors[1].id, "total_power_2");
+        assert!(!c.virtual_sensors[1].enabled);
+
+        let serialized = toml::to_string_pretty(&c).unwrap();
+        let back: Config = toml::from_str(&serialized).unwrap();
+        assert_eq!(back.virtual_sensors, c.virtual_sensors);
     }
 }

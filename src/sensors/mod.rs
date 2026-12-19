@@ -472,6 +472,80 @@ impl Store {
         self.roles = [None; ROLE_COUNT];
     }
 
+    /// Insert or update a computed virtual sensor (`virt/<slug>`) in the store.
+    pub fn upsert_virtual(&mut self, id: &str, name: &str, unit: &str, kind: Kind, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
+        if let Some(&idx) = self.index.get(id) {
+            let s = &mut self.sensors[idx];
+            set(&mut s.name, name);
+            set(&mut s.unit, unit);
+            s.kind = kind;
+            s.from = s.value;
+            s.target = value;
+            s.min = s.min.min(value);
+            s.max = s.max.max(value);
+            s.sum += value as f64;
+            s.count += 1;
+            s.hist.configure(self.hist_stride, self.hist_cap);
+            s.hist.push(value);
+            s.fresh = true;
+        } else {
+            let mut hist = History::default();
+            hist.configure(self.hist_stride, self.hist_cap);
+            hist.push(value);
+            let idx = self.sensors.len();
+            self.sensors.push(Sensor {
+                id: id.to_string(),
+                group: String::from("Virtual"),
+                name: name.to_string(),
+                unit: unit.to_string(),
+                kind,
+                value,
+                target: value,
+                from: value,
+                min: value,
+                max: value,
+                sum: value as f64,
+                count: 1,
+                hist,
+                fresh: true,
+            });
+            self.index.insert(id.to_string(), idx);
+        }
+    }
+
+    /// Remove any `virt/*` sensors that are no longer in `active_ids`.
+    /// Fast no-op when no stale virtual sensors exist.
+    pub fn remove_stale_virtual(&mut self, active_ids: &[String]) {
+        let has_stale = self
+            .sensors
+            .iter()
+            .any(|s| s.id.starts_with("virt/") && !active_ids.iter().any(|a| a == &s.id));
+        if !has_stale {
+            return;
+        }
+        let mut remap: Vec<Option<usize>> = Vec::with_capacity(self.sensors.len());
+        let mut new_sensors = Vec::with_capacity(self.sensors.len());
+        for s in self.sensors.drain(..) {
+            if s.id.starts_with("virt/") && !active_ids.iter().any(|a| a == &s.id) {
+                remap.push(None);
+            } else {
+                remap.push(Some(new_sensors.len()));
+                new_sensors.push(s);
+            }
+        }
+        self.sensors = new_sensors;
+        self.index.clear();
+        for (i, s) in self.sensors.iter().enumerate() {
+            self.index.insert(s.id.clone(), i);
+        }
+        for r in &mut self.roles {
+            *r = r.and_then(|old| remap.get(old).copied().flatten());
+        }
+    }
+
     fn apply(&mut self, b: &Batch) {
         for s in &mut self.sensors {
             s.fresh = false;
@@ -687,6 +761,8 @@ struct Ctl {
     history_secs: u32,
     opts: SourceOpts,
     opts_dirty: bool,
+    virtual_sensors: Vec<crate::config::VirtualSensorCfg>,
+    virtual_dirty: bool,
 }
 
 struct Shared {
@@ -714,6 +790,8 @@ impl Sampler {
                 history_secs: 60,
                 opts,
                 opts_dirty: true,
+                virtual_sensors: Vec::new(),
+                virtual_dirty: false,
             }),
             cv: Condvar::new(),
             store: Arc::new(Mutex::new(Store::default())),
@@ -770,6 +848,34 @@ impl Sampler {
         if c.opts != o {
             c.opts = o;
             c.opts_dirty = true;
+            self.sh.cv.notify_all();
+        }
+    }
+
+    pub fn set_virtual_sensors(&self, cfgs: &[crate::config::VirtualSensorCfg]) {
+        let mut c = self.sh.ctl.lock().unwrap();
+        if c.virtual_sensors != cfgs {
+            c.virtual_sensors.clear();
+            c.virtual_sensors.extend_from_slice(cfgs);
+            c.virtual_dirty = true;
+            let active_ids: Vec<String> = cfgs
+                .iter()
+                .filter(|v| v.enabled)
+                .map(|v| {
+                    let raw = if v.id.trim().is_empty() {
+                        v.name.as_str()
+                    } else {
+                        v.id.as_str()
+                    };
+                    crate::virtual_sensors::sensor_id(raw)
+                })
+                .collect();
+            drop(c);
+            self.sh
+                .store
+                .lock()
+                .unwrap()
+                .remove_stale_virtual(&active_ids);
             self.sh.cv.notify_all();
         }
     }
@@ -860,6 +966,7 @@ fn build(opts: &SourceOpts, elevated: bool) -> Backends {
 fn run(sh: Arc<Shared>, ctx: egui::Context) {
     let mut batch = Batch::default();
     let mut backends: Option<Backends> = None;
+    let mut virtual_engine = crate::virtual_sensors::VirtualEngine::default();
     let mut info: Option<Info> = None;
     let mut probe = 0u32;
     let mut trim_in = 0u8;
@@ -869,7 +976,7 @@ fn run(sh: Arc<Shared>, ctx: egui::Context) {
     let mut last_wall: Option<std::time::SystemTime> = None;
     loop {
         // --- idle: block until visible -------------------------------------
-        let (interval, mut rebuild, opts) = {
+        let (interval, mut rebuild, opts, virt_update) = {
             let mut c = sh.ctl.lock().unwrap();
             while !c.active && !c.quit {
                 last_wall = None;
@@ -879,8 +986,16 @@ fn run(sh: Arc<Shared>, ctx: egui::Context) {
                 break;
             }
             let rebuild = std::mem::take(&mut c.opts_dirty);
-            (c.interval, rebuild, c.opts.clone())
+            let virt_update = if std::mem::take(&mut c.virtual_dirty) {
+                Some(c.virtual_sensors.clone())
+            } else {
+                None
+            };
+            (c.interval, rebuild, c.opts.clone(), virt_update)
         };
+        if let Some(cfgs) = virt_update {
+            virtual_engine.sync(&cfgs);
+        }
         let t0 = Instant::now();
         let wall = std::time::SystemTime::now();
         if let Some(prev) = last_wall.replace(wall)
@@ -938,7 +1053,11 @@ fn run(sh: Arc<Shared>, ctx: egui::Context) {
                 crate::win::trim_working_set();
             }
         }
-        sh.store.lock().unwrap().apply(&batch);
+        {
+            let mut store = sh.store.lock().unwrap();
+            store.apply(&batch);
+            virtual_engine.evaluate(&mut store, interval.as_secs_f64());
+        }
         crate::ext::push_readings(&sh.store);
         // a zero-delay request makes egui paint twice; one frame is enough
         ctx.request_repaint_after(Duration::from_micros(1));
@@ -950,7 +1069,7 @@ fn run(sh: Arc<Shared>, ctx: egui::Context) {
         let deadline = t0 + interval;
         let mut c = sh.ctl.lock().unwrap();
         loop {
-            if !c.active || c.quit || c.opts_dirty {
+            if !c.active || c.quit || c.opts_dirty || c.virtual_dirty {
                 break;
             }
             let now = Instant::now();
