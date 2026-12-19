@@ -16,6 +16,91 @@ pub enum LhmMode {
     Auto,
 }
 
+/// Visual design variation controlling tile chrome, corner geometry, spacing,
+/// header framing, gauge styling, and compact strip styling.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Design {
+    /// Balanced dark cards with subtle borders and rounded gauges.
+    #[default]
+    #[serde(alias = "Classic", alias = "default")]
+    Classic,
+    /// Clean flat surfaces, hairline header rules, low visual chrome.
+    #[serde(alias = "Minimal", alias = "flat")]
+    Minimal,
+    /// Sharp technical frames, corner ticks, bracketed headers, crisp gauges.
+    #[serde(alias = "Hud", alias = "HUD", alias = "terminal")]
+    Hud,
+    /// Generous rounded corners, airy translucent cards, plush gauges.
+    #[serde(alias = "Soft", alias = "pill")]
+    Soft,
+    /// Tighter padding and gaps with subtle row dividers for maximum telemetry.
+    #[serde(alias = "Dense", alias = "compact")]
+    Dense,
+    /// Solid dark surfaces, strong borders, bold emphasis, zero muddy translucency.
+    #[serde(alias = "HighContrast", alias = "high-contrast", alias = "contrast")]
+    HighContrast,
+}
+
+impl Design {
+    pub const ALL: [Design; 6] = [
+        Design::Classic,
+        Design::Minimal,
+        Design::Hud,
+        Design::Soft,
+        Design::Dense,
+        Design::HighContrast,
+    ];
+
+    #[allow(dead_code)]
+    pub fn id(self) -> &'static str {
+        match self {
+            Design::Classic => "classic",
+            Design::Minimal => "minimal",
+            Design::Hud => "hud",
+            Design::Soft => "soft",
+            Design::Dense => "dense",
+            Design::HighContrast => "high_contrast",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Design::Classic => "Classic",
+            Design::Minimal => "Minimal",
+            Design::Hud => "HUD / Terminal",
+            Design::Soft => "Soft / Pill",
+            Design::Dense => "Dense / Compact",
+            Design::HighContrast => "High Contrast",
+        }
+    }
+
+    pub fn desc(self) -> &'static str {
+        match self {
+            Design::Classic => "Balanced dark cards with soft borders and rounded gauges.",
+            Design::Minimal => "Clean flat surfaces, hairline header rules, low visual chrome.",
+            Design::Hud => "Sharp technical frames, corner ticks, crisp gauges.",
+            Design::Soft => "Generous rounded corners, airy cards, plush gauges.",
+            Design::Dense => "Tighter spacing and row dividers for maximum telemetry.",
+            Design::HighContrast => "Solid dark cards, strong borders, high legibility.",
+        }
+    }
+
+    pub fn from_id(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "classic" | "default" => Some(Design::Classic),
+            "minimal" | "flat" => Some(Design::Minimal),
+            "hud" | "terminal" => Some(Design::Hud),
+            "soft" | "pill" => Some(Design::Soft),
+            "dense" | "compact" => Some(Design::Dense),
+            "high_contrast" | "high-contrast" | "highcontrast" | "contrast" => {
+                Some(Design::HighContrast)
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Level {
     #[default]
@@ -48,6 +133,8 @@ impl Default for WindowCfg {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Appearance {
+    /// visual design variation (classic, minimal, hud, soft, dense, high_contrast)
+    pub design: Design,
     /// window background alpha 0..1 (0 = fully transparent)
     pub bg_opacity: f32,
     /// tile background alpha 0..1
@@ -75,6 +162,7 @@ pub struct Appearance {
 impl Default for Appearance {
     fn default() -> Self {
         Self {
+            design: Design::Classic,
             bg_opacity: 0.88,
             tile_opacity: 0.55,
             border_opacity: 16.0 / 255.0,
@@ -935,7 +1023,33 @@ mod tests {
         assert!(!c.strip.enabled);
         assert_eq!(c.strip.height, 30.0);
         assert_eq!(c.strip.dock, StripDock::Float);
+        assert_eq!(c.appearance.design, Design::Classic);
         assert_eq!(c.behavior.hotkey, "Ctrl+Alt+M");
+    }
+
+    #[test]
+    fn design_serde_defaults_and_round_trip() {
+        // Legacy [appearance] block without `design` defaults to Classic.
+        let legacy: Config = toml::from_str(
+            "[appearance]
+radius = 12.0
+",
+        )
+        .unwrap();
+        assert_eq!(legacy.appearance.design, Design::Classic);
+
+        for d in Design::ALL {
+            let mut c = Config::fresh();
+            c.appearance.design = d;
+            let s = toml::to_string_pretty(&c).unwrap();
+            let back: Config = toml::from_str(&s).unwrap();
+            assert_eq!(back.appearance.design, d);
+            assert_eq!(Design::from_id(d.id()), Some(d));
+        }
+
+        assert_eq!(Design::from_id("terminal"), Some(Design::Hud));
+        assert_eq!(Design::from_id("high-contrast"), Some(Design::HighContrast));
+        assert_eq!(Design::from_id("unknown"), None);
     }
 
     #[test]

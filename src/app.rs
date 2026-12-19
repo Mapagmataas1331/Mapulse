@@ -5,7 +5,7 @@ mod edit;
 pub(crate) mod settings;
 
 use crate::alerts;
-use crate::config::{Config, Level, LhmMode, StripDock, StripMetric};
+use crate::config::{Config, Design, Level, LhmMode, StripDock, StripMetric};
 use crate::layout::{self, ALL_KINDS, SensorStyle, Tile, TileKind};
 #[cfg(windows)]
 use crate::sensors::lhm::{self, SetupError};
@@ -248,9 +248,14 @@ impl MapulseApp {
             setup_msg: None,
             open_fans: std::env::var("MAPULSE_OPEN_SETTINGS").is_ok_and(|v| v == "fans"),
             frame_fix: 3,
-            no_save: ["MAPULSE_SIZE", "MAPULSE_BORDERLESS", "MAPULSE_LOOK"]
-                .iter()
-                .any(|v| std::env::var_os(v).is_some()),
+            no_save: [
+                "MAPULSE_SIZE",
+                "MAPULSE_BORDERLESS",
+                "MAPULSE_LOOK",
+                "MAPULSE_DESIGN",
+            ]
+            .iter()
+            .any(|v| std::env::var_os(v).is_some()),
             // MAPULSE_IDLE=<s>: pretend the user has been away this long (screenshots)
             last_input: std::env::var("MAPULSE_IDLE")
                 .ok()
@@ -557,22 +562,29 @@ impl MapulseApp {
         }
     }
 
+    fn effective_gap(&self) -> f32 {
+        let black = self.cfg.oled.enabled && self.cfg.oled.pure_black;
+        theme::design_tokens(self.cfg.appearance.design, black)
+            .effective_gap(self.cfg.appearance.gap)
+    }
+
     /// Outer margin = tile gap, so the spacing is the same everywhere.
     fn margin(&self) -> f32 {
-        self.cfg.appearance.gap.max(4.0)
+        self.effective_gap().max(4.0)
     }
 
     /// The grid always fills the window: origin and cell size for `full`.
     fn grid(&self, full: Rect) -> (Pos2, egui::Vec2) {
         let a = &self.cfg.appearance;
+        let gap = self.effective_gap();
         let m = self.margin();
-        let cw = (full.width() - 2.0 * m + a.gap) / a.grid_cols.max(1) as f32;
-        let ch = (full.height() - 2.0 * m + a.gap) / a.grid_rows.max(1) as f32;
+        let cw = (full.width() - 2.0 * m + gap) / a.grid_cols.max(1) as f32;
+        let ch = (full.height() - 2.0 * m + gap) / a.grid_rows.max(1) as f32;
         (full.min + vec2(m, m), vec2(cw.max(1.0), ch.max(1.0)))
     }
 
     fn tile_rect(&self, origin: Pos2, cell: egui::Vec2, t: &Tile) -> Rect {
-        let gap = self.cfg.appearance.gap;
+        let gap = self.effective_gap();
         Rect::from_min_size(
             origin + vec2(t.x as f32 * cell.x, t.y as f32 * cell.y),
             vec2(t.w as f32 * cell.x - gap, t.h as f32 * cell.y - gap),
@@ -647,6 +659,17 @@ impl MapulseApp {
             ui.close();
         }
         self.add_tile_menu(ui);
+        ui.menu_button("Design", |ui| {
+            for d in Design::ALL {
+                if ui
+                    .radio_value(&mut self.cfg.appearance.design, d, d.name())
+                    .on_hover_text(d.desc())
+                    .changed()
+                {
+                    ui.close();
+                }
+            }
+        });
         if self.can_undo()
             && ui
                 .button("Undo layout change")
@@ -710,6 +733,17 @@ impl MapulseApp {
             self.open_settings_window();
             ui.close();
         }
+        ui.menu_button("Design", |ui| {
+            for d in Design::ALL {
+                if ui
+                    .radio_value(&mut self.cfg.appearance.design, d, d.name())
+                    .on_hover_text(d.desc())
+                    .changed()
+                {
+                    ui.close();
+                }
+            }
+        });
         ui.separator();
         for dock in [StripDock::Float, StripDock::Top, StripDock::Bottom] {
             if ui
@@ -807,13 +841,19 @@ impl MapulseApp {
         if self.pending_hide > 0 {
             return [0.0; 4];
         }
-        let a = self.cfg.appearance.bg_opacity;
-        if self.cfg.oled.enabled && self.cfg.oled.pure_black {
+        let black = self.cfg.oled.enabled && self.cfg.oled.pure_black;
+        let d = theme::design_tokens(self.cfg.appearance.design, black);
+        let a = d.effective_bg_alpha(self.cfg.appearance.bg_opacity);
+        if black {
             return [0.0, 0.0, 0.0, a];
         }
-        // premultiplied near-black
-        let g = 8.0 / 255.0 * a;
-        [g, g, g * 1.2, a]
+        // premultiplied base tint from the active design
+        [
+            d.window_bg.r() as f32 / 255.0 * a,
+            d.window_bg.g() as f32 / 255.0 * a,
+            d.window_bg.b() as f32 / 255.0 * a,
+            a,
+        ]
     }
 
     pub fn logic(&mut self, ctx: &egui::Context) {
@@ -1126,16 +1166,14 @@ impl MapulseApp {
         }
         let a = self.cfg.appearance.clone();
         let black = o.enabled && o.pure_black;
-        let tile_rgb = if black {
-            Color32::BLACK
-        } else {
-            Color32::from_rgb(22, 22, 28)
-        };
-        let border = Color32::from_white_alpha(a.border_alpha(black));
+        let design = theme::design_tokens(a.design, black);
+        let tile_rgb = design.tile_rgb;
+        let border = design.tile_border_color(&a, black);
         let al = self.cfg.alerts.clone();
         let time = ctx.input(|i| i.time) as f32;
         let mut reset_minmax = false;
-        let radius = a.radius.clamp(0.0, 40.0) as u8;
+        let radius = design.effective_radius(a.radius).round() as u8;
+        let eff_gap = design.effective_gap(a.gap);
         let mut remove: Option<u64> = None;
         let mut duplicate: Option<u64> = None;
         let mut select: Option<u64> = None;
@@ -1152,7 +1190,7 @@ impl MapulseApp {
                 continue;
             }
             let resp = ui.interact(rect, Id::unique(("tile", t.id)), Sense::click_and_drag());
-            let base = t.opacity.unwrap_or(a.tile_opacity);
+            let base = design.effective_tile_alpha(t.opacity.unwrap_or(a.tile_opacity));
             // alert mode: calm tiles fade back, tiles with problems come
             // forward (more opaque, tinted, glowing in their status colour)
             let (lvl, raw, acol) = if al.enabled {
@@ -1202,7 +1240,7 @@ impl MapulseApp {
                     StrokeKind::Inside,
                 );
                 // soft outer glow into the gap
-                let reach = (a.gap * 0.5).clamp(1.5, 4.5);
+                let reach = (eff_gap * 0.5).clamp(1.5, 4.5);
                 for i in 1..=3 {
                     let d = reach * i as f32 / 3.0;
                     painter.rect_stroke(
@@ -1212,13 +1250,9 @@ impl MapulseApp {
                         StrokeKind::Inside,
                     );
                 }
-            } else if border.a() > 0 {
-                painter.rect_stroke(
-                    rect,
-                    radius,
-                    Stroke::new(1.0, border.gamma_multiply(op)),
-                    StrokeKind::Inside,
-                );
+                design.paint_tile_chrome(&painter, rect, radius, border, op, true);
+            } else {
+                design.paint_tile_chrome(&painter, rect, radius, border, op, false);
             }
             let mut tp = painter.with_clip_rect(rect.intersect(full));
             tp.multiply_opacity(op);
@@ -1230,6 +1264,7 @@ impl MapulseApp {
                 k: 1.0,
                 labels: self.oled_labels,
                 hovered: resp.hovered(),
+                design,
             };
             let hint = tiles::paint(&tp, rect, t, &mut c);
 

@@ -246,7 +246,15 @@ pub(super) fn ups(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
     if show_spark {
         let r2 = Rect::from_min_max(pos2(body.left(), body.bottom() - spark_h), body.max);
         let max = sn.temp.max().max(cfg.temp_warn);
-        widgets::sparkline(p, r2, &sn.temp, max, tcol(r.temp.unwrap_or(0.0)));
+        widgets::sparkline_styled(
+            p,
+            r2,
+            &sn.temp,
+            max,
+            tcol(r.temp.unwrap_or(0.0)),
+            c.design.spark_fill_alpha,
+            c.design.spark_stroke_w,
+        );
     }
     Some(
         "Load % comes from the UPS. W and VA are estimates from it; battery % and runtime are estimated unless the UPS reports them. Details: Settings, UPS."

@@ -90,6 +90,12 @@ fn main() {
         cfg.window.w = w;
         cfg.window.h = h;
     }
+    if let Some(d) = std::env::var("MAPULSE_DESIGN")
+        .ok()
+        .and_then(|id| config::Design::from_id(&id))
+    {
+        cfg.appearance.design = d;
+    }
     if std::env::var_os("MAPULSE_BORDERLESS").is_some() {
         cfg.appearance.borderless = true;
     }

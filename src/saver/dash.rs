@@ -86,15 +86,27 @@ impl Dash {
     }
 
     pub fn clear_color(&self) -> [f32; 4] {
-        if self.cfg.oled.enabled && self.cfg.oled.pure_black {
+        let black = self.cfg.oled.enabled && self.cfg.oled.pure_black;
+        if black {
             return [0.0, 0.0, 0.0, 1.0];
         }
-        let g = 8.0 / 255.0;
-        [g, g, g * 1.2, 1.0]
+        let d = theme::design_tokens(self.cfg.appearance.design, false);
+        [
+            d.window_bg.r() as f32 / 255.0,
+            d.window_bg.g() as f32 / 255.0,
+            d.window_bg.b() as f32 / 255.0,
+            1.0,
+        ]
+    }
+
+    fn effective_gap(&self) -> f32 {
+        let black = self.cfg.oled.enabled && self.cfg.oled.pure_black;
+        theme::design_tokens(self.cfg.appearance.design, black)
+            .effective_gap(self.cfg.appearance.gap)
     }
 
     fn margin(&self) -> f32 {
-        self.cfg.appearance.gap.max(4.0)
+        self.effective_gap().max(4.0)
     }
 
     /// Zoom so the layout's design size fits the screen (see app.rs).
@@ -161,9 +173,10 @@ impl Dash {
             full
         };
         let a = self.cfg.appearance.clone();
+        let eff_gap = self.effective_gap();
         let m = self.margin();
-        let cw = (area.width() - 2.0 * m + a.gap) / a.grid_cols.max(1) as f32;
-        let ch = (area.height() - 2.0 * m + a.gap) / a.grid_rows.max(1) as f32;
+        let cw = (area.width() - 2.0 * m + eff_gap) / a.grid_cols.max(1) as f32;
+        let ch = (area.height() - 2.0 * m + eff_gap) / a.grid_rows.max(1) as f32;
         let (origin, cell) = (area.min + vec2(m, m), vec2(cw.max(1.0), ch.max(1.0)));
         let painter = ui.painter().clone();
 
@@ -172,21 +185,21 @@ impl Dash {
             self.anim.animating = true;
         }
         let black = o.enabled && o.pure_black;
-        let tile_rgb = if black {
-            Color32::BLACK
-        } else {
-            Color32::from_rgb(22, 22, 28)
-        };
-        let border = Color32::from_white_alpha(a.border_alpha(black));
+        let design = theme::design_tokens(a.design, black);
+        let tile_rgb = design.tile_rgb;
+        let border = design.tile_border_color(&a, black);
         let al = self.cfg.alerts.clone();
         let time = ctx.input(|i| i.time) as f32;
-        let radius = a.radius.clamp(0.0, 40.0) as u8;
+        let radius = design.effective_radius(a.radius).round() as u8;
         for t in &self.cfg.tiles {
-            let rect = self.tile_rect(origin, cell, t);
+            let rect = Rect::from_min_size(
+                origin + vec2(t.x as f32 * cell.x, t.y as f32 * cell.y),
+                vec2(t.w as f32 * cell.x - eff_gap, t.h as f32 * cell.y - eff_gap),
+            );
             if !rect.intersects(full) {
                 continue;
             }
-            let base = t.opacity.unwrap_or(a.tile_opacity);
+            let base = design.effective_tile_alpha(t.opacity.unwrap_or(a.tile_opacity));
             let (lvl, raw, acol) = if al.enabled {
                 let x = alerts::of_tile(&self.cfg, &store, t);
                 let e = self.anim.alert.entry(t.id).or_insert(x.level);
@@ -235,13 +248,9 @@ impl Dash {
                     Stroke::new(1.5, acol.gamma_multiply(g)),
                     StrokeKind::Inside,
                 );
-            } else if border.a() > 0 {
-                painter.rect_stroke(
-                    rect,
-                    radius,
-                    Stroke::new(1.0, border.gamma_multiply(op)),
-                    StrokeKind::Inside,
-                );
+                design.paint_tile_chrome(&painter, rect, radius, border, op, true);
+            } else {
+                design.paint_tile_chrome(&painter, rect, radius, border, op, false);
             }
             let mut tp = painter.with_clip_rect(rect.intersect(full));
             tp.multiply_opacity(op);
@@ -253,6 +262,7 @@ impl Dash {
                 k: 1.0,
                 labels: 1.0,
                 hovered: false,
+                design,
             };
             tiles::paint(&tp, rect, t, &mut c);
         }

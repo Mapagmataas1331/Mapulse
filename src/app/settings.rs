@@ -9,7 +9,7 @@ use super::MapulseApp;
 #[cfg(windows)]
 use crate::config::LhmMode;
 use crate::config::{
-    Config, FanIcon, FanRole, Level, Preset, STRIP_HEIGHT_MAX, STRIP_HEIGHT_MIN, StripDock,
+    Config, Design, FanIcon, FanRole, Level, Preset, STRIP_HEIGHT_MAX, STRIP_HEIGHT_MIN, StripDock,
     StripMetric,
 };
 use crate::fans;
@@ -74,7 +74,7 @@ impl Page {
     fn subtitle(self) -> &'static str {
         match self {
             Page::Presets => "Ready-made setups and your own saved presets.",
-            Page::Appearance => "Window, tiles, size and status colours.",
+            Page::Appearance => "Design, window, tiles, size and status colours.",
             Page::Layout => "Grid, saved layouts and sharing.",
             Page::Sensors => "Where readings come from, and every sensor found.",
             Page::Fans => "Names, roles and icons for fans and pumps.",
@@ -93,7 +93,7 @@ impl Page {
                 "look preset style theme widget gamer overlay oled dashboard cooling custom undo save my own share code file import export"
             }
             Page::Appearance => {
-                "transparent opacity background borderless border frame on top desktop pin click-through taskbar strip bar top-bar compact dock titles radius gap scale zoom grid colour color fahrenheit celsius threshold warm hot cool load"
+                "design style variation classic minimal flat hud terminal soft pill dense compact high contrast transparent opacity background borderless border frame on top desktop pin click-through taskbar strip bar top-bar compact dock titles radius gap scale zoom grid colour color fahrenheit celsius threshold warm hot cool load"
             }
             Page::Layout => {
                 "grid columns rows tiles edit reset saved layout copy paste clipboard share export import"
@@ -379,6 +379,244 @@ fn nav_item(ui: &mut Ui, label: &str, selected: bool, width: f32) -> bool {
     resp.clicked()
 }
 
+/// Painted mini preview swatch for a Design variation (pure Painter + ASCII).
+fn design_preview(p: &Painter, r: Rect, design: Design) {
+    let a = crate::config::Appearance {
+        design,
+        ..crate::config::Appearance::default()
+    };
+    let d = theme::design_tokens(design, false);
+    p.rect_filled(r, 6.0, d.window_bg);
+
+    let gap = (d.effective_gap(a.gap) * 0.7).clamp(2.5, 8.0);
+    let inner = r.shrink(6.0);
+    let left_w = ((inner.width() - gap) * 0.56).max(20.0);
+    let left = Rect::from_min_size(inner.min, vec2(left_w, inner.height()));
+    let right = Rect::from_min_max(pos2(left.right() + gap, inner.top()), inner.max);
+
+    let rad = (d.effective_radius(a.radius) * 0.55).clamp(0.0, 12.0);
+    let rad_u8 = rad.round() as u8;
+    let fill_a = (d.effective_tile_alpha(a.tile_opacity.max(0.62)) * 255.0).round() as u8;
+    let tile_fill =
+        Color32::from_rgba_unmultiplied(d.tile_rgb.r(), d.tile_rgb.g(), d.tile_rgb.b(), fill_a);
+    let border = d.tile_border_color(&a, false);
+
+    // Left mini tile: title + ring gauge + 2 rows
+    p.rect_filled(left, rad, tile_fill);
+    d.paint_tile_chrome(p, left, rad_u8, border, 1.0, false);
+    {
+        let pp = p.with_clip_rect(left);
+        let pad_x = (6.0 * d.pad_x_scale).clamp(3.5, 8.0);
+        let pad_y = (5.0 * d.pad_y_scale).clamp(3.0, 7.0);
+        let mut tx = left.left() + pad_x;
+        let ty = left.top() + pad_y;
+        if d.title_pip {
+            pp.rect_filled(
+                Rect::from_min_size(pos2(tx, ty + 1.0), vec2(2.0, 6.0)),
+                0,
+                d.corner_tick_color,
+            );
+            tx += 4.5;
+        }
+        pp.text(
+            pos2(tx, ty),
+            Align2::LEFT_TOP,
+            "CPU",
+            if d.title_mono {
+                num_font(7.5)
+            } else {
+                ui_font(7.5)
+            },
+            d.title_color,
+        );
+        let title_bot = ty + 10.0 * d.title_h_scale;
+        if d.title_rule && d.title_rule_alpha > 0 {
+            pp.line_segment(
+                [
+                    pos2(left.left() + pad_x, title_bot - 1.5),
+                    pos2(left.right() - pad_x, title_bot - 1.5),
+                ],
+                Stroke::new(1.0, Color32::from_white_alpha(d.title_rule_alpha)),
+            );
+        }
+        let body = Rect::from_min_max(
+            pos2(left.left() + pad_x, title_bot + 2.0),
+            pos2(left.right() - pad_x, left.bottom() - pad_y),
+        );
+        let rr = (body.height() * 0.42)
+            .min(body.width() * 0.24)
+            .clamp(6.0, 14.0);
+        let rc = pos2(body.left() + rr + 2.0, body.center().y);
+        widgets::ring_styled(
+            &pp,
+            rc,
+            rr,
+            (rr * 0.24 * d.ring_thick_scale).clamp(1.6, 4.0),
+            0.64,
+            GOOD,
+            d.track,
+            d.ring_round_caps,
+        );
+        let rx0 = rc.x + rr + 6.0;
+        let rx1 = body.right();
+        if rx1 - rx0 > 12.0 {
+            for j in 0..3 {
+                let y = body.top() + body.height() * (0.22 + j as f32 * 0.28);
+                if j > 0 && d.row_dividers && d.row_divider_alpha > 0 {
+                    let dy = y - body.height() * 0.14;
+                    pp.line_segment(
+                        [pos2(rx0, dy), pos2(rx1, dy)],
+                        Stroke::new(1.0, Color32::from_white_alpha(d.row_divider_alpha)),
+                    );
+                }
+                pp.line_segment(
+                    [pos2(rx0, y), pos2(rx0 + (rx1 - rx0) * 0.42, y)],
+                    Stroke::new(2.0, d.dim.gamma_multiply(0.7)),
+                );
+                pp.line_segment(
+                    [pos2(rx0 + (rx1 - rx0) * 0.62, y), pos2(rx1, y)],
+                    Stroke::new(2.0, if j == 1 { WARM } else { COOL }),
+                );
+            }
+        }
+    }
+
+    // Right mini tile: title + bar + mini sparkline
+    p.rect_filled(right, rad, tile_fill);
+    d.paint_tile_chrome(p, right, rad_u8, border, 1.0, false);
+    {
+        let pp = p.with_clip_rect(right);
+        let pad_x = (6.0 * d.pad_x_scale).clamp(3.5, 8.0);
+        let pad_y = (5.0 * d.pad_y_scale).clamp(3.0, 7.0);
+        let mut tx = right.left() + pad_x;
+        let ty = right.top() + pad_y;
+        if d.title_pip {
+            pp.rect_filled(
+                Rect::from_min_size(pos2(tx, ty + 1.0), vec2(2.0, 6.0)),
+                0,
+                d.corner_tick_color,
+            );
+            tx += 4.5;
+        }
+        pp.text(
+            pos2(tx, ty),
+            Align2::LEFT_TOP,
+            "GPU",
+            if d.title_mono {
+                num_font(7.5)
+            } else {
+                ui_font(7.5)
+            },
+            d.title_color,
+        );
+        let title_bot = ty + 10.0 * d.title_h_scale;
+        if d.title_rule && d.title_rule_alpha > 0 {
+            pp.line_segment(
+                [
+                    pos2(right.left() + pad_x, title_bot - 1.5),
+                    pos2(right.right() - pad_x, title_bot - 1.5),
+                ],
+                Stroke::new(1.0, Color32::from_white_alpha(d.title_rule_alpha)),
+            );
+        }
+        let body = Rect::from_min_max(
+            pos2(right.left() + pad_x, title_bot + 3.0),
+            pos2(right.right() - pad_x, right.bottom() - pad_y),
+        );
+        let bar_r = Rect::from_min_size(body.min, vec2(body.width(), 5.0));
+        widgets::bar_styled(&pp, bar_r, 0.72, COOL, d.track, d.bar_radius_frac);
+
+        let sp = Rect::from_min_max(pos2(body.left(), bar_r.bottom() + 6.0), body.max);
+        if sp.height() > 6.0 && sp.width() > 10.0 {
+            let samples = [0.25_f32, 0.42, 0.36, 0.58, 0.52, 0.76, 0.68, 0.82];
+            let pts: Vec<Pos2> = samples
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    pos2(
+                        sp.left() + sp.width() * i as f32 / (samples.len() - 1) as f32,
+                        sp.bottom() - v * sp.height(),
+                    )
+                })
+                .collect();
+            pp.add(egui::epaint::PathShape::line(
+                pts,
+                Stroke::new(d.spark_stroke_w.min(1.8), ACCENT),
+            ));
+        }
+    }
+}
+
+fn design_cards(ui: &mut Ui, current: &mut Design) {
+    let avail = ui.available_width();
+    let cols = if avail >= 520.0 {
+        3
+    } else if avail >= 340.0 {
+        2
+    } else {
+        1
+    };
+    let spacing = 10.0;
+    let card_w = ((avail - spacing * (cols - 1) as f32) / cols as f32)
+        .floor()
+        .max(140.0);
+    let card_h = 112.0;
+
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(spacing, spacing);
+        for d in Design::ALL {
+            let selected = *current == d;
+            let (rect, resp) = ui.allocate_exact_size(vec2(card_w, card_h), Sense::click());
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            let p = ui.painter();
+            let fill = if selected {
+                ACCENT.gamma_multiply(0.16)
+            } else if resp.hovered() {
+                Color32::from_white_alpha(12)
+            } else {
+                Color32::from_white_alpha(6)
+            };
+            let stroke = if selected {
+                Stroke::new(1.5, ACCENT)
+            } else {
+                Stroke::new(1.0, Color32::from_white_alpha(16))
+            };
+            p.rect(rect, 9.0, fill, stroke, StrokeKind::Inside);
+
+            let prev =
+                Rect::from_min_size(rect.min + vec2(7.0, 7.0), vec2(rect.width() - 14.0, 56.0));
+            design_preview(p, prev, d);
+
+            let text_left = rect.left() + 8.0;
+            let name_y = prev.bottom() + 6.0;
+            p.text(
+                pos2(text_left, name_y),
+                Align2::LEFT_TOP,
+                d.name(),
+                ui_font(12.5),
+                if selected {
+                    TEXT
+                } else {
+                    Color32::from_rgb(224, 226, 232)
+                },
+            );
+            let desc_rect = Rect::from_min_max(
+                pos2(text_left, name_y + 16.0),
+                pos2(rect.right() - 8.0, rect.bottom() - 5.0),
+            );
+            let galley = p.layout(d.desc().to_owned(), ui_font(10.5), DIM, desc_rect.width());
+            p.with_clip_rect(desc_rect)
+                .galley(desc_rect.min, galley, DIM);
+
+            if resp.clicked() {
+                *current = d;
+            }
+        }
+    });
+}
+
 /// Miniature of a look: its background, tiles and their typical contents.
 fn look_preview(p: &Painter, r: Rect, l: &LookCfg) {
     let a = &l.appearance;
@@ -421,6 +659,9 @@ fn look_preview(p: &Painter, r: Rect, l: &LookCfg) {
     let o = inner.center() - size * 0.5;
     let gap = 2.0;
     let black = l.oled.enabled && l.oled.pure_black;
+    let design = theme::design_tokens(a.design, black);
+    let tile_rad = (design.effective_radius(a.radius) * 0.4).clamp(0.0, 7.0);
+    let border = design.tile_border_color(a, black);
     for (i, t) in l.tiles.iter().enumerate() {
         let tr = Rect::from_min_size(
             o + vec2(t.x as f32 * cell, t.y as f32 * cell),
@@ -431,26 +672,17 @@ fn look_preview(p: &Painter, r: Rect, l: &LookCfg) {
         } else {
             1.0
         };
-        let bg = if black {
-            Color32::BLACK
-        } else {
-            Color32::from_rgb(26, 26, 33)
-        };
-        let alpha = (a.tile_opacity.max(0.12) * calm * 255.0) as u8;
+        let bg = design.tile_rgb;
+        let alpha = (design.effective_tile_alpha(a.tile_opacity.max(0.12)) * calm * 255.0) as u8;
         p.rect_filled(
             tr,
-            4.0,
+            tile_rad,
             Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), alpha),
         );
         if l.alerts.enabled && i == 0 {
-            p.rect_stroke(tr, 4.0, Stroke::new(1.5, HOT), StrokeKind::Inside);
-        } else if a.border_alpha(black) > 0 {
-            p.rect_stroke(
-                tr,
-                4.0,
-                Stroke::new(1.0, Color32::from_white_alpha(a.border_alpha(black))),
-                StrokeKind::Inside,
-            );
+            p.rect_stroke(tr, tile_rad, Stroke::new(1.5, HOT), StrokeKind::Inside);
+        } else {
+            design.paint_tile_chrome(p, tr, tile_rad.round() as u8, border, calm, false);
         }
         let pp = p.with_clip_rect(tr);
         let c = tr.center();
@@ -1095,6 +1327,14 @@ impl MapulseApp {
 
     fn page_appearance(&mut self, ui: &mut Ui) {
         let a = &mut self.cfg.appearance;
+        group(ui, "Design", |ui| {
+            note(
+                ui,
+                "Pick a visual style for tiles, headers, gauges and compact strip mode.",
+            );
+            ui.add_space(6.0);
+            design_cards(ui, &mut a.design);
+        });
         group(ui, "Window", |ui| {
             slider(
                 ui,

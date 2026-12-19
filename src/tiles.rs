@@ -102,6 +102,8 @@ pub struct Ctx<'a> {
     pub labels: f32,
     /// true only when the pointer is over this tile (avoids tooltip allocations during normal painting)
     pub hovered: bool,
+    /// active visual design variation tokens (Copy, zero per-frame allocations)
+    pub design: DesignTokens,
 }
 
 struct Row {
@@ -158,14 +160,16 @@ pub fn paint(p: &Painter, rect: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
     );
     c.k = (rw * rh).sqrt().min(rw.min(rh) * 1.25).clamp(0.85, 1.8);
     let k = c.k;
-    let inner = rect.shrink2(vec2(PAD_X * k, PAD_Y * k));
+    let d = c.design;
+    let inner = rect.shrink2(vec2(PAD_X * d.pad_x_scale * k, PAD_Y * d.pad_y_scale * k));
     let (title, right) = title_of(t, c.store, c.cfg);
     let la = c.labels;
-    let body = if cfg.appearance.tile_titles && inner.height() > 50.0 {
+    let title_h = TITLE_H * d.title_h_scale * k;
+    let body = if cfg.appearance.tile_titles && inner.height() > 44.0 {
         if la > 0.01 {
-            title_text(p, inner, &title, &right, k, la);
+            title_text(p, inner, title_h, &title, &right, k, la, &d);
         }
-        Rect::from_min_max(pos2(inner.left(), inner.top() + TITLE_H * k), inner.max)
+        Rect::from_min_max(pos2(inner.left(), inner.top() + title_h), inner.max)
     } else {
         inner
     };
@@ -245,15 +249,36 @@ fn session_tip(cfg: &Config, st: &Store, t: &Tile) -> Option<String> {
     Some(format!("Session min / avg / max\n{}", lines.join("\n")))
 }
 
-fn title_text(p: &Painter, inner: Rect, title: &str, right: &str, k: f32, alpha: f32) {
+#[allow(clippy::too_many_arguments)]
+fn title_text(
+    p: &Painter,
+    inner: Rect,
+    title_h: f32,
+    title: &str,
+    right: &str,
+    k: f32,
+    alpha: f32,
+    d: &DesignTokens,
+) {
+    let font = if d.title_mono {
+        num_font(11.0 * k)
+    } else {
+        ui_font(11.0 * k)
+    };
+    let mut x = inner.left();
+    if d.title_pip {
+        let pip = Rect::from_min_size(pos2(x, inner.top() + 2.0 * k), vec2(2.5, 9.5 * k));
+        p.rect_filled(pip, 0, d.corner_tick_color.gamma_multiply(alpha * 0.9));
+        x += 6.0;
+    }
     widgets::text_fit(
         p,
-        inner.left_top(),
+        pos2(x, inner.top()),
         Align2::LEFT_TOP,
         &title.to_uppercase(),
-        ui_font(11.0 * k),
-        DIM.gamma_multiply(alpha),
-        inner.width() * 0.5,
+        font.clone(),
+        d.title_color.gamma_multiply(alpha),
+        (inner.width() * 0.52 - (x - inner.left())).max(20.0),
     );
     if !right.is_empty() {
         widgets::text_fit(
@@ -261,9 +286,19 @@ fn title_text(p: &Painter, inner: Rect, title: &str, right: &str, k: f32, alpha:
             inner.right_top(),
             Align2::RIGHT_TOP,
             right,
-            ui_font(11.0 * k),
-            FAINT.gamma_multiply(alpha),
-            inner.width() * 0.48,
+            font,
+            d.faint.gamma_multiply(alpha),
+            inner.width() * 0.46,
+        );
+    }
+    if d.title_rule && d.title_rule_alpha > 0 {
+        let y = inner.top() + title_h - 4.0 * k;
+        p.line_segment(
+            [pos2(inner.left(), y), pos2(inner.right(), y)],
+            egui::Stroke::new(
+                1.0,
+                Color32::from_white_alpha((d.title_rule_alpha as f32 * alpha).round() as u8),
+            ),
         );
     }
 }
@@ -345,8 +380,16 @@ fn gauge_layout(
         let fr = Rect::from_min_max(pos2(body.left(), body.bottom() - fh), body.max);
         main.set_bottom(fr.top() - 10.0);
         match footer {
-            Footer::Cores(v) => cores(p, fr, &v, c.cfg),
-            Footer::Spark(h, max, col) => widgets::sparkline(p, fr, h, max, col),
+            Footer::Cores(v) => cores(p, fr, &v, c.cfg, &c.design),
+            Footer::Spark(h, max, col) => widgets::sparkline_styled(
+                p,
+                fr,
+                h,
+                max,
+                col,
+                c.design.spark_fill_alpha,
+                c.design.spark_stroke_w,
+            ),
             Footer::None => {}
         }
     }
@@ -381,7 +424,7 @@ fn gauge_layout(
             let x0 = main.left() + (main.width() - (d + GAP + rows_w)) * 0.5;
             let ring_rect =
                 Rect::from_center_size(pos2(x0 + d * 0.5, main.center().y), Vec2::splat(d));
-            big_ring(p, ring_rect, &b);
+            big_ring(p, ring_rect, &b, &c.design);
             rows_rect = Rect::from_min_max(
                 pos2(ring_rect.right() + GAP, main.top()),
                 pos2(ring_rect.right() + GAP + rows_w, main.bottom()),
@@ -391,6 +434,7 @@ fn gauge_layout(
                 p,
                 Rect::from_center_size(main.center(), Vec2::splat(main.height().min(main.width()))),
                 &b,
+                &c.design,
             );
         } else {
             let d = main
@@ -399,7 +443,7 @@ fn gauge_layout(
                 .max(0.0);
             let ring_rect =
                 Rect::from_center_size(pos2(main.center().x, main.top() + d * 0.5), Vec2::splat(d));
-            big_ring(p, ring_rect, &b);
+            big_ring(p, ring_rect, &b, &c.design);
             let w = main.width().min(260.0);
             rows_rect = Rect::from_min_max(
                 pos2(main.center().x - w * 0.5, ring_rect.bottom() + 8.0),
@@ -410,27 +454,36 @@ fn gauge_layout(
     paint_rows(p, rows_rect, rows, c);
 }
 
-fn big_ring(p: &Painter, r: Rect, b: &Big) {
+fn big_ring(p: &Painter, r: Rect, b: &Big, d: &DesignTokens) {
     let rad = r.width() * 0.5 - r.width() * 0.06;
     if rad < 8.0 {
         return;
     }
-    let thick = (rad * 0.13).clamp(3.0, 12.0);
-    widgets::ring(p, r.center(), rad, thick, b.frac, b.color, TRACK);
-    let fs = rad * 0.62;
-    let g = p.layout_no_wrap(b.number.clone(), num_font(fs), TEXT);
-    let ug = p.layout_no_wrap(b.unit.clone(), num_font(fs * 0.42), DIM);
+    let thick = (rad * 0.13 * d.ring_thick_scale).clamp(2.5, 14.0);
+    widgets::ring_styled(
+        p,
+        r.center(),
+        rad,
+        thick,
+        b.frac,
+        b.color,
+        d.track,
+        d.ring_round_caps,
+    );
+    let fs = rad * 0.62 * d.num_scale;
+    let g = p.layout_no_wrap(b.number.clone(), num_font(fs), d.text);
+    let ug = p.layout_no_wrap(b.unit.clone(), num_font(fs * 0.42), d.dim);
     let (nl, nr) = widgets::ink_overhang(&g);
     let (ul, ur) = widgets::ink_overhang(&ug);
     let gap = 3.0 + nr + ul;
     let vis = nl + g.size().x + gap + ug.size().x + ur;
     let x = r.center().x - vis * 0.5 + nl;
     let y = r.center().y - g.size().y * 0.55;
-    p.galley(pos2(x, y), g.clone(), TEXT);
+    p.galley(pos2(x, y), g.clone(), d.text);
     p.galley(
         pos2(x + g.size().x + gap, y + g.size().y - ug.size().y * 1.15),
         ug,
-        DIM,
+        d.dim,
     );
     if rad > 24.0 {
         widgets::text(
@@ -439,7 +492,7 @@ fn big_ring(p: &Painter, r: Rect, b: &Big) {
             Align2::CENTER_CENTER,
             b.sub,
             ui_font((rad * 0.17).clamp(8.5, 13.0)),
-            DIM,
+            d.dim,
         );
     }
 }
@@ -512,7 +565,8 @@ fn paint_rows(p: &Painter, r: Rect, rows: &[Row], c: &mut Ctx) {
         return;
     }
     // one row height and font for every tile, smaller only when cramped
-    let rh = (r.height() / rows.len() as f32).min(ROW_H * c.k);
+    let d = c.design;
+    let rh = (r.height() / rows.len() as f32).min(ROW_H * d.row_h_scale * c.k);
     let visible = ((r.height() / rh).floor() as usize).clamp(1, rows.len());
     let fs = if rh >= 20.0 * c.k {
         ROW_FONT * c.k
@@ -537,29 +591,40 @@ fn paint_rows(p: &Painter, r: Rect, rows: &[Row], c: &mut Ctx) {
     // its own label (no indent reserved on the other rows)
     for (i, row) in shown.iter().enumerate() {
         let y = top + rh * (i as f32 + 0.5);
+        if i > 0 && d.row_dividers && d.row_divider_alpha > 0 {
+            let dy = top + rh * i as f32;
+            p.line_segment(
+                [pos2(r.left(), dy), pos2(r.right(), dy)],
+                egui::Stroke::new(
+                    1.0,
+                    Color32::from_white_alpha((d.row_divider_alpha as f32 * c.labels).round() as u8),
+                ),
+            );
+        }
         let label = if short {
             short_label(&row.label)
         } else {
             row.label.as_str()
         };
         let (num, unit) = widgets::split_reading(&row.value);
+        let nfs = fs * 1.08 * d.num_scale;
         widgets::paint_reading(
             p,
             pos2(r.right(), y),
             Align2::RIGHT_CENTER,
             num,
             unit,
-            num_font(fs * 1.08),
-            num_font(fs * 1.08),
+            num_font(nfs),
+            num_font(nfs),
             row.color,
             row.color,
             r.width(),
         );
-        let lg = p.layout_no_wrap(label.to_owned(), ui_font(fs), DIM);
+        let lg = p.layout_no_wrap(label.to_owned(), ui_font(fs), d.dim);
         let lab_w = lg.size().x;
         if c.labels > 0.01 {
             let lr = widgets::place(Align2::LEFT_CENTER, pos2(r.left(), y), &lg, fs);
-            p.galley(lr.min, lg, DIM.gamma_multiply(c.labels));
+            p.galley(lr.min, lg, d.dim.gamma_multiply(c.labels));
         }
         if let Some((id, rpm, icon)) = &row.fan {
             let ang = c.anim.fan_angle(id, *rpm);
@@ -569,7 +634,7 @@ fn paint_rows(p: &Painter, r: Rect, rows: &[Row], c: &mut Ctx) {
     }
 }
 
-fn cores(p: &Painter, r: Rect, v: &[f32], cfg: &Config) {
+fn cores(p: &Painter, r: Rect, v: &[f32], cfg: &Config, d: &DesignTokens) {
     if v.is_empty() {
         return;
     }
@@ -579,7 +644,14 @@ fn cores(p: &Painter, r: Rect, v: &[f32], cfg: &Config) {
     for (i, l) in v.iter().enumerate() {
         let x = r.left() + i as f32 * (w + gap);
         let br = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
-        widgets::vbar(p, br, l / 100.0, load_color(&cfg.thresholds, *l), TRACK);
+        widgets::vbar_styled(
+            p,
+            br,
+            l / 100.0,
+            load_color(&cfg.thresholds, *l),
+            d.track,
+            d.bar_radius_frac,
+        );
     }
 }
 
@@ -796,6 +868,7 @@ fn dual(
     cb: Color32,
     stats: &[Stat],
     k: f32,
+    d: &DesignTokens,
 ) {
     let top_h = (body.height() * 0.45).clamp(30.0, 70.0).min(body.height());
     let lf = (top_h * 0.22).clamp(10.0, 13.0 * k);
@@ -855,10 +928,26 @@ fn dual(
             .max(1024.0)
             * 1.15;
         if let Some(s) = a {
-            widgets::sparkline(p, gr, &s.hist, max, ca);
+            widgets::sparkline_styled(
+                p,
+                gr,
+                &s.hist,
+                max,
+                ca,
+                d.spark_fill_alpha,
+                d.spark_stroke_w,
+            );
         }
         if let Some(s) = b {
-            widgets::sparkline(p, gr, &s.hist, max, cb);
+            widgets::sparkline_styled(
+                p,
+                gr,
+                &s.hist,
+                max,
+                cb,
+                d.spark_fill_alpha,
+                d.spark_stroke_w,
+            );
         }
     }
 }
@@ -882,7 +971,7 @@ fn network(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
             color: UP,
         },
     ];
-    dual(p, body, d, u, DOWN, UP, &stats, c.k);
+    dual(p, body, d, u, DOWN, UP, &stats, c.k, &c.design);
     None
 }
 
@@ -931,12 +1020,13 @@ fn disk(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
                 pos2(tr.left() - 8.0, y + 2.5),
             );
             if br.width() > 10.0 {
-                widgets::bar(
+                widgets::bar_styled(
                     p,
                     br,
                     pct / 100.0,
                     load_color(&c.cfg.thresholds, *pct),
-                    TRACK,
+                    c.design.track,
+                    c.design.bar_radius_frac,
                 );
             }
         }
@@ -961,7 +1051,7 @@ fn disk(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
             color: load_color(&c.cfg.thresholds, a),
         });
     }
-    dual(p, top, r, w, GOOD, WRITE, &stats, c.k);
+    dual(p, top, r, w, GOOD, WRITE, &stats, c.k, &c.design);
     None
 }
 
@@ -1415,7 +1505,14 @@ fn list_rows(p: &Painter, body: Rect, items: &[&Sensor], t: &Tile, c: &mut Ctx, 
                     Kind::Load | Kind::Control => s.value / 100.0,
                     _ => s.value / s.max.max(1e-6),
                 };
-                widgets::bar(&p, br, frac, color, TRACK);
+                widgets::bar_styled(
+                    &p,
+                    br,
+                    frac,
+                    color,
+                    c.design.track,
+                    c.design.bar_radius_frac,
+                );
             }
         }
     }
@@ -1597,7 +1694,15 @@ fn sensor(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
                         Kind::Temperature => s.max.max(60.0) * 1.1,
                         _ => 0.0,
                     };
-                    widgets::sparkline(p, gr, &s.hist, max, color);
+                    widgets::sparkline_styled(
+                        p,
+                        gr,
+                        &s.hist,
+                        max,
+                        color,
+                        c.design.spark_fill_alpha,
+                        c.design.spark_stroke_w,
+                    );
                 }
             } else if body.height() > fs * 1.6 {
                 let t2 = format!(

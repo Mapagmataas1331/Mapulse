@@ -18,6 +18,20 @@ fn arc(c: Pos2, r: f32, a0: f32, a1: f32) -> Vec<Pos2> {
 
 /// 270° ring gauge, opening at the bottom.
 pub fn ring(p: &Painter, c: Pos2, r: f32, thick: f32, frac: f32, color: Color32, track: Color32) {
+    ring_styled(p, c, r, thick, frac, color, track, true);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn ring_styled(
+    p: &Painter,
+    c: Pos2,
+    r: f32,
+    thick: f32,
+    frac: f32,
+    color: Color32,
+    track: Color32,
+    round_caps: bool,
+) {
     let start = 0.75 * PI;
     let sweep = 1.5 * PI;
     p.add(PathShape::line(
@@ -31,26 +45,46 @@ pub fn ring(p: &Painter, c: Pos2, r: f32, thick: f32, frac: f32, color: Color32,
             arc(c, r, start, end),
             Stroke::new(thick, color),
         ));
-        // round caps
-        p.circle_filled(c + Vec2::angled(start) * r, thick * 0.5, color);
-        p.circle_filled(c + Vec2::angled(end) * r, thick * 0.5, color);
+        if round_caps {
+            p.circle_filled(c + Vec2::angled(start) * r, thick * 0.5, color);
+            p.circle_filled(c + Vec2::angled(end) * r, thick * 0.5, color);
+        }
     }
 }
 
-pub fn bar(p: &Painter, rect: Rect, frac: f32, color: Color32, track: Color32) {
-    let r = (rect.height() * 0.5) as u8;
+pub fn bar_styled(
+    p: &Painter,
+    rect: Rect,
+    frac: f32,
+    color: Color32,
+    track: Color32,
+    radius_frac: f32,
+) {
+    let r = (rect.height() * radius_frac.clamp(0.0, 0.5)) as u8;
     p.rect_filled(rect, r, track);
     let f = frac.clamp(0.0, 1.0);
     if f > 0.0 {
         let mut fill = rect;
-        fill.set_width((rect.width() * f).max(rect.height()));
+        let min_w = if radius_frac > 0.01 {
+            rect.height().min(rect.width())
+        } else {
+            2.0_f32.min(rect.width())
+        };
+        fill.set_width((rect.width() * f).max(min_w));
         p.rect_filled(fill, r, color);
     }
 }
 
 /// Vertical mini bar (per-core loads).
-pub fn vbar(p: &Painter, rect: Rect, frac: f32, color: Color32, track: Color32) {
-    let r = (rect.width() * 0.5).min(3.0) as u8;
+pub fn vbar_styled(
+    p: &Painter,
+    rect: Rect,
+    frac: f32,
+    color: Color32,
+    track: Color32,
+    radius_frac: f32,
+) {
+    let r = (rect.width() * radius_frac.clamp(0.0, 0.5)).min(3.0) as u8;
     p.rect_filled(rect, r, track);
     let f = frac.clamp(0.0, 1.0);
     if f > 0.01 {
@@ -61,7 +95,15 @@ pub fn vbar(p: &Painter, rect: Rect, frac: f32, color: Color32, track: Color32) 
 }
 
 /// Sparkline with a vertical gradient fill. `max` <= 0 means auto-scale.
-pub fn sparkline(p: &Painter, rect: Rect, h: &History, max: f32, color: Color32) {
+pub fn sparkline_styled(
+    p: &Painter,
+    rect: Rect,
+    h: &History,
+    max: f32,
+    color: Color32,
+    fill_alpha: f32,
+    stroke_w: f32,
+) {
     let n = h.len();
     if n < 2 || rect.width() < 4.0 {
         return;
@@ -84,28 +126,30 @@ pub fn sparkline(p: &Painter, rect: Rect, h: &History, max: f32, color: Color32)
             )
         })
         .collect();
-    let mut mesh = Mesh::default();
-    let top = color.gamma_multiply(0.38);
-    let bot = color.gamma_multiply(0.0);
-    for (i, pt) in pts.iter().enumerate() {
-        mesh.vertices.push(Vertex {
-            pos: *pt,
-            uv: WHITE_UV,
-            color: top,
-        });
-        mesh.vertices.push(Vertex {
-            pos: pos2(pt.x, rect.bottom()),
-            uv: WHITE_UV,
-            color: bot,
-        });
-        if i > 0 {
-            let b = (i as u32 - 1) * 2;
-            mesh.add_triangle(b, b + 1, b + 2);
-            mesh.add_triangle(b + 1, b + 3, b + 2);
+    if fill_alpha > 0.005 {
+        let mut mesh = Mesh::default();
+        let top = color.gamma_multiply(fill_alpha.clamp(0.0, 1.0));
+        let bot = color.gamma_multiply(0.0);
+        for (i, pt) in pts.iter().enumerate() {
+            mesh.vertices.push(Vertex {
+                pos: *pt,
+                uv: WHITE_UV,
+                color: top,
+            });
+            mesh.vertices.push(Vertex {
+                pos: pos2(pt.x, rect.bottom()),
+                uv: WHITE_UV,
+                color: bot,
+            });
+            if i > 0 {
+                let b = (i as u32 - 1) * 2;
+                mesh.add_triangle(b, b + 1, b + 2);
+                mesh.add_triangle(b + 1, b + 3, b + 2);
+            }
         }
+        p.add(Shape::mesh(mesh));
     }
-    p.add(Shape::mesh(mesh));
-    p.add(PathShape::line(pts, Stroke::new(1.5, color)));
+    p.add(PathShape::line(pts, Stroke::new(stroke_w.max(0.5), color)));
 }
 
 /// Fan icon: `angle` is the current rotation (radians).

@@ -1,8 +1,8 @@
 //! Colours, status gradients and value formatting.
 
-use crate::config::{Config, Thresholds};
+use crate::config::{Appearance, Config, Design, Thresholds};
 use crate::sensors::{Kind, Sensor};
-use egui::Color32;
+use egui::{Color32, Painter, Rect, Stroke, StrokeKind, pos2};
 
 pub const TEXT: Color32 = Color32::from_rgb(242, 242, 245);
 pub const DIM: Color32 = Color32::from_rgb(140, 142, 150);
@@ -345,4 +345,524 @@ pub fn apply_visuals(ctx: &egui::Context) {
     // Whole-pixel glyphs also look crisper on this kind of display.
     v.text_options.subpixel_binning = false;
     ctx.set_visuals(v);
+}
+
+/// Zero-allocation style tokens derived from a `Design` variation.
+/// Passed by value across painting hot paths.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DesignTokens {
+    pub design: Design,
+    /// Base RGB for the window background clear color.
+    pub window_bg: Color32,
+    /// Base RGB for tile surfaces.
+    pub tile_rgb: Color32,
+    /// Minimum tile alpha applied when `tile_opacity > 0.01` (0.0 = no floor).
+    pub tile_alpha_min: f32,
+    /// Minimum window background alpha applied when `bg_opacity > 0.01`.
+    pub bg_alpha_min: f32,
+    /// Tile border stroke width in logical pixels.
+    pub border_width: f32,
+    /// Multiplier on `Appearance::border_alpha`; 0.0 suppresses outer borders.
+    pub border_alpha_scale: f32,
+    /// Minimum border alpha when borders are enabled and not pure-black.
+    pub border_alpha_min: u8,
+    /// Base RGB tint of tile borders.
+    pub border_tint: Color32,
+    /// Draw 4 short L-shaped technical corner ticks on tiles (HUD).
+    pub corner_ticks: bool,
+    /// Color of technical corner ticks.
+    pub corner_tick_color: Color32,
+    /// Subtle luminous top highlight inside rounded cards (Soft), 0 = off.
+    pub top_highlight: u8,
+    /// Draw a 1px horizontal rule below the tile title band.
+    pub title_rule: bool,
+    /// Alpha of the title rule (white-tinted).
+    pub title_rule_alpha: u8,
+    /// Draw a small accent bar before the tile title (HUD).
+    pub title_pip: bool,
+    /// Draw subtle hairline dividers between label/value rows (Dense, HighContrast).
+    pub row_dividers: bool,
+    /// Alpha of row dividers.
+    pub row_divider_alpha: u8,
+    /// Multiplier on user `radius`, clamped to `[radius_min, radius_max]`.
+    pub radius_scale: f32,
+    pub radius_min: f32,
+    pub radius_max: f32,
+    /// Multiplier on user `gap`.
+    pub gap_scale: f32,
+    /// Multipliers on inner tile padding and row/title heights.
+    pub pad_x_scale: f32,
+    pub pad_y_scale: f32,
+    pub title_h_scale: f32,
+    pub row_h_scale: f32,
+    /// Text & label colors.
+    pub text: Color32,
+    pub dim: Color32,
+    pub faint: Color32,
+    pub title_color: Color32,
+    /// Slight numeric emphasis multiplier.
+    pub num_scale: f32,
+    /// Use the crisp tabular `num_font` for tile titles (HUD).
+    pub title_mono: bool,
+    /// Gauge & graph tokens.
+    pub track: Color32,
+    pub ring_thick_scale: f32,
+    pub ring_round_caps: bool,
+    /// Bar corner radius as a fraction of bar thickness (0.0 = square, 0.5 = pill).
+    pub bar_radius_frac: f32,
+    pub spark_fill_alpha: f32,
+    pub spark_stroke_w: f32,
+    /// Compact strip mode tokens.
+    pub strip_pill_fill_alpha: u8,
+    pub strip_square_dots: bool,
+    pub strip_pad_scale: f32,
+    /// Optional corner radius override for strip frame (`None` = dock default).
+    pub strip_radius_override: Option<f32>,
+}
+
+pub fn design_tokens(design: Design, pure_black: bool) -> DesignTokens {
+    let mut t = match design {
+        Design::Classic => DesignTokens {
+            design,
+            window_bg: Color32::from_rgb(8, 8, 10),
+            tile_rgb: Color32::from_rgb(22, 22, 28),
+            tile_alpha_min: 0.0,
+            bg_alpha_min: 0.0,
+            border_width: 1.0,
+            border_alpha_scale: 1.0,
+            border_alpha_min: 0,
+            border_tint: Color32::WHITE,
+            corner_ticks: false,
+            corner_tick_color: Color32::TRANSPARENT,
+            top_highlight: 0,
+            title_rule: false,
+            title_rule_alpha: 0,
+            title_pip: false,
+            row_dividers: false,
+            row_divider_alpha: 0,
+            radius_scale: 1.0,
+            radius_min: 0.0,
+            radius_max: 40.0,
+            gap_scale: 1.0,
+            pad_x_scale: 1.0,
+            pad_y_scale: 1.0,
+            title_h_scale: 1.0,
+            row_h_scale: 1.0,
+            text: TEXT,
+            dim: DIM,
+            faint: FAINT,
+            title_color: DIM,
+            num_scale: 1.0,
+            title_mono: false,
+            track: TRACK,
+            ring_thick_scale: 1.0,
+            ring_round_caps: true,
+            bar_radius_frac: 0.5,
+            spark_fill_alpha: 0.38,
+            spark_stroke_w: 1.5,
+            strip_pill_fill_alpha: 0,
+            strip_square_dots: false,
+            strip_pad_scale: 1.0,
+            strip_radius_override: None,
+        },
+        Design::Minimal => DesignTokens {
+            design,
+            window_bg: Color32::from_rgb(9, 10, 13),
+            tile_rgb: Color32::from_rgb(18, 19, 24),
+            tile_alpha_min: 0.0,
+            bg_alpha_min: 0.0,
+            border_width: 1.0,
+            border_alpha_scale: 0.0,
+            border_alpha_min: 0,
+            border_tint: Color32::WHITE,
+            corner_ticks: false,
+            corner_tick_color: Color32::TRANSPARENT,
+            top_highlight: 0,
+            title_rule: true,
+            title_rule_alpha: 20,
+            title_pip: false,
+            row_dividers: false,
+            row_divider_alpha: 0,
+            radius_scale: 0.6,
+            radius_min: 0.0,
+            radius_max: 6.0,
+            gap_scale: 1.0,
+            pad_x_scale: 0.96,
+            pad_y_scale: 0.96,
+            title_h_scale: 0.96,
+            row_h_scale: 0.96,
+            text: TEXT,
+            dim: Color32::from_rgb(148, 151, 160),
+            faint: Color32::from_rgb(82, 85, 95),
+            title_color: Color32::from_rgb(154, 157, 166),
+            num_scale: 1.0,
+            title_mono: false,
+            track: Color32::from_rgba_premultiplied(28, 30, 36, 26),
+            ring_thick_scale: 0.78,
+            ring_round_caps: true,
+            bar_radius_frac: 0.25,
+            spark_fill_alpha: 0.20,
+            spark_stroke_w: 1.4,
+            strip_pill_fill_alpha: 0,
+            strip_square_dots: false,
+            strip_pad_scale: 0.94,
+            strip_radius_override: Some(4.0),
+        },
+        Design::Hud => DesignTokens {
+            design,
+            window_bg: Color32::from_rgb(6, 9, 12),
+            tile_rgb: Color32::from_rgb(12, 16, 22),
+            tile_alpha_min: 0.0,
+            bg_alpha_min: 0.0,
+            border_width: 1.0,
+            border_alpha_scale: 1.9,
+            border_alpha_min: 44,
+            border_tint: Color32::from_rgb(175, 220, 240),
+            corner_ticks: true,
+            corner_tick_color: Color32::from_rgb(56, 189, 248),
+            top_highlight: 0,
+            title_rule: true,
+            title_rule_alpha: 34,
+            title_pip: true,
+            row_dividers: false,
+            row_divider_alpha: 0,
+            radius_scale: 0.0,
+            radius_min: 0.0,
+            radius_max: 0.0,
+            gap_scale: 0.95,
+            pad_x_scale: 0.92,
+            pad_y_scale: 0.90,
+            title_h_scale: 0.95,
+            row_h_scale: 0.94,
+            text: Color32::from_rgb(236, 244, 250),
+            dim: Color32::from_rgb(142, 162, 178),
+            faint: Color32::from_rgb(86, 104, 120),
+            title_color: Color32::from_rgb(160, 206, 228),
+            num_scale: 1.02,
+            title_mono: true,
+            track: Color32::from_rgba_premultiplied(32, 46, 58, 42),
+            ring_thick_scale: 0.82,
+            ring_round_caps: false,
+            bar_radius_frac: 0.0,
+            spark_fill_alpha: 0.18,
+            spark_stroke_w: 1.3,
+            strip_pill_fill_alpha: 14,
+            strip_square_dots: true,
+            strip_pad_scale: 0.90,
+            strip_radius_override: Some(0.0),
+        },
+        Design::Soft => DesignTokens {
+            design,
+            window_bg: Color32::from_rgb(11, 12, 17),
+            tile_rgb: Color32::from_rgb(29, 31, 41),
+            tile_alpha_min: 0.0,
+            bg_alpha_min: 0.0,
+            border_width: 1.0,
+            border_alpha_scale: 0.9,
+            border_alpha_min: 0,
+            border_tint: Color32::from_rgb(235, 238, 255),
+            corner_ticks: false,
+            corner_tick_color: Color32::TRANSPARENT,
+            top_highlight: 18,
+            title_rule: false,
+            title_rule_alpha: 0,
+            title_pip: false,
+            row_dividers: false,
+            row_divider_alpha: 0,
+            radius_scale: 1.65,
+            radius_min: 14.0,
+            radius_max: 26.0,
+            gap_scale: 1.2,
+            pad_x_scale: 1.16,
+            pad_y_scale: 1.14,
+            title_h_scale: 1.06,
+            row_h_scale: 1.06,
+            text: Color32::from_rgb(245, 245, 250),
+            dim: Color32::from_rgb(154, 157, 170),
+            faint: Color32::from_rgb(84, 88, 102),
+            title_color: Color32::from_rgb(162, 165, 178),
+            num_scale: 1.0,
+            title_mono: false,
+            track: Color32::from_rgba_premultiplied(36, 38, 48, 36),
+            ring_thick_scale: 1.18,
+            ring_round_caps: true,
+            bar_radius_frac: 0.5,
+            spark_fill_alpha: 0.46,
+            spark_stroke_w: 1.75,
+            strip_pill_fill_alpha: 18,
+            strip_square_dots: false,
+            strip_pad_scale: 1.16,
+            strip_radius_override: Some(99.0),
+        },
+        Design::Dense => DesignTokens {
+            design,
+            window_bg: Color32::from_rgb(8, 8, 10),
+            tile_rgb: Color32::from_rgb(20, 21, 26),
+            tile_alpha_min: 0.0,
+            bg_alpha_min: 0.0,
+            border_width: 1.0,
+            border_alpha_scale: 1.2,
+            border_alpha_min: 0,
+            border_tint: Color32::WHITE,
+            corner_ticks: false,
+            corner_tick_color: Color32::TRANSPARENT,
+            top_highlight: 0,
+            title_rule: false,
+            title_rule_alpha: 0,
+            title_pip: false,
+            row_dividers: true,
+            row_divider_alpha: 16,
+            radius_scale: 0.5,
+            radius_min: 0.0,
+            radius_max: 5.0,
+            gap_scale: 0.65,
+            pad_x_scale: 0.72,
+            pad_y_scale: 0.70,
+            title_h_scale: 0.82,
+            row_h_scale: 0.82,
+            text: TEXT,
+            dim: DIM,
+            faint: FAINT,
+            title_color: DIM,
+            num_scale: 0.96,
+            title_mono: false,
+            track: TRACK,
+            ring_thick_scale: 0.88,
+            ring_round_caps: true,
+            bar_radius_frac: 0.2,
+            spark_fill_alpha: 0.28,
+            spark_stroke_w: 1.4,
+            strip_pill_fill_alpha: 0,
+            strip_square_dots: false,
+            strip_pad_scale: 0.72,
+            strip_radius_override: Some(4.0),
+        },
+        Design::HighContrast => DesignTokens {
+            design,
+            window_bg: Color32::from_rgb(4, 4, 6),
+            tile_rgb: Color32::from_rgb(10, 10, 14),
+            tile_alpha_min: 0.90,
+            bg_alpha_min: 0.92,
+            border_width: 1.5,
+            border_alpha_scale: 3.5,
+            border_alpha_min: 115,
+            border_tint: Color32::from_rgb(235, 238, 246),
+            corner_ticks: false,
+            corner_tick_color: Color32::TRANSPARENT,
+            top_highlight: 0,
+            title_rule: true,
+            title_rule_alpha: 64,
+            title_pip: false,
+            row_dividers: true,
+            row_divider_alpha: 34,
+            radius_scale: 0.5,
+            radius_min: 0.0,
+            radius_max: 6.0,
+            gap_scale: 1.0,
+            pad_x_scale: 1.0,
+            pad_y_scale: 1.0,
+            title_h_scale: 1.0,
+            row_h_scale: 1.0,
+            text: Color32::WHITE,
+            dim: Color32::from_rgb(200, 204, 214),
+            faint: Color32::from_rgb(148, 154, 168),
+            title_color: Color32::from_rgb(228, 232, 240),
+            num_scale: 1.06,
+            title_mono: false,
+            track: Color32::from_rgba_premultiplied(54, 58, 68, 86),
+            ring_thick_scale: 1.25,
+            ring_round_caps: true,
+            bar_radius_frac: 0.15,
+            spark_fill_alpha: 0.26,
+            spark_stroke_w: 2.1,
+            strip_pill_fill_alpha: 24,
+            strip_square_dots: false,
+            strip_pad_scale: 1.0,
+            strip_radius_override: Some(4.0),
+        },
+    };
+    if pure_black {
+        t.window_bg = Color32::BLACK;
+        t.tile_rgb = Color32::BLACK;
+        t.top_highlight = 0;
+        t.corner_ticks = false;
+    }
+    t
+}
+
+impl DesignTokens {
+    #[inline]
+    pub fn effective_radius(&self, base_radius: f32) -> f32 {
+        (base_radius * self.radius_scale).clamp(self.radius_min, self.radius_max)
+    }
+
+    #[inline]
+    pub fn effective_gap(&self, base_gap: f32) -> f32 {
+        (base_gap * self.gap_scale).clamp(0.0, 24.0)
+    }
+
+    #[inline]
+    pub fn effective_tile_alpha(&self, base: f32) -> f32 {
+        let base = base.clamp(0.0, 1.0);
+        if base > 0.01 {
+            base.max(self.tile_alpha_min).clamp(0.0, 1.0)
+        } else {
+            base
+        }
+    }
+
+    #[inline]
+    pub fn effective_bg_alpha(&self, base: f32) -> f32 {
+        let base = base.clamp(0.0, 1.0);
+        if base > 0.01 {
+            base.max(self.bg_alpha_min).clamp(0.0, 1.0)
+        } else {
+            base
+        }
+    }
+
+    #[inline]
+    pub fn tile_border_color(&self, a: &Appearance, pure_black: bool) -> Color32 {
+        if !a.tile_border || pure_black || self.border_alpha_scale <= 0.0 {
+            return Color32::TRANSPARENT;
+        }
+        let raw = (a.border_alpha(false) as f32 * self.border_alpha_scale)
+            .round()
+            .clamp(self.border_alpha_min as f32, 255.0) as u8;
+        if raw == 0 {
+            Color32::TRANSPARENT
+        } else {
+            Color32::from_rgba_unmultiplied(
+                self.border_tint.r(),
+                self.border_tint.g(),
+                self.border_tint.b(),
+                raw,
+            )
+        }
+    }
+
+    /// Paint the tile's non-alert border, optional top highlight, and optional
+    /// HUD corner ticks. Zero allocations.
+    pub fn paint_tile_chrome(
+        &self,
+        painter: &Painter,
+        rect: Rect,
+        radius: u8,
+        border: Color32,
+        op: f32,
+        alert_active: bool,
+    ) {
+        if !alert_active && border.a() > 0 {
+            painter.rect_stroke(
+                rect,
+                radius,
+                Stroke::new(self.border_width, border.gamma_multiply(op)),
+                StrokeKind::Inside,
+            );
+        }
+        if self.top_highlight > 0 && rect.width() > 24.0 {
+            let inset = (radius as f32 * 0.75).max(8.0).min(rect.width() * 0.35);
+            let y = rect.top() + 1.0;
+            painter.line_segment(
+                [pos2(rect.left() + inset, y), pos2(rect.right() - inset, y)],
+                Stroke::new(
+                    1.0,
+                    Color32::from_white_alpha((self.top_highlight as f32 * op) as u8),
+                ),
+            );
+        }
+        if self.corner_ticks && !alert_active && rect.width() >= 20.0 && rect.height() >= 20.0 {
+            let len = (rect.width().min(rect.height()) * 0.12).clamp(4.0, 9.0);
+            let col = Color32::from_rgba_unmultiplied(
+                self.corner_tick_color.r(),
+                self.corner_tick_color.g(),
+                self.corner_tick_color.b(),
+                (170.0 * op).round() as u8,
+            );
+            let st = Stroke::new(1.25, col);
+            let (l, r, t, b) = (
+                rect.left() + 0.5,
+                rect.right() - 0.5,
+                rect.top() + 0.5,
+                rect.bottom() - 0.5,
+            );
+            // top-left
+            painter.line_segment([pos2(l, t), pos2(l + len, t)], st);
+            painter.line_segment([pos2(l, t), pos2(l, t + len)], st);
+            // top-right
+            painter.line_segment([pos2(r - len, t), pos2(r, t)], st);
+            painter.line_segment([pos2(r, t), pos2(r, t + len)], st);
+            // bottom-left
+            painter.line_segment([pos2(l, b), pos2(l + len, b)], st);
+            painter.line_segment([pos2(l, b - len), pos2(l, b)], st);
+            // bottom-right
+            painter.line_segment([pos2(r - len, b), pos2(r, b)], st);
+            painter.line_segment([pos2(r, b - len), pos2(r, b)], st);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn design_tokens_invariants_all_variants() {
+        let a = Appearance::default();
+        for d in Design::ALL {
+            let t = design_tokens(d, false);
+            assert_eq!(t.design, d);
+            assert!(t.border_width > 0.0);
+            assert!(t.pad_x_scale > 0.0 && t.pad_y_scale > 0.0);
+            assert!(t.title_h_scale > 0.0 && t.row_h_scale > 0.0);
+            assert!(t.ring_thick_scale > 0.0);
+            assert!(t.bar_radius_frac >= 0.0 && t.bar_radius_frac <= 0.5);
+            assert!(t.spark_fill_alpha >= 0.0 && t.spark_fill_alpha <= 1.0);
+            assert!(t.spark_stroke_w > 0.0);
+            assert!(t.radius_min <= t.radius_max);
+            let eff_r = t.effective_radius(a.radius);
+            assert!(eff_r >= t.radius_min && eff_r <= t.radius_max);
+            let eff_g = t.effective_gap(a.gap);
+            assert!((0.0..=24.0).contains(&eff_g));
+            // pure_black mode zeroes surfaces and borders
+            let pb = design_tokens(d, true);
+            assert_eq!(pb.window_bg, Color32::BLACK);
+            assert_eq!(pb.tile_rgb, Color32::BLACK);
+            assert_eq!(pb.tile_border_color(&a, true), Color32::TRANSPARENT);
+            assert!(!pb.corner_ticks);
+            assert_eq!(pb.top_highlight, 0);
+        }
+    }
+
+    #[test]
+    fn design_variants_are_visually_distinct() {
+        let a = Appearance::default();
+        let classic = design_tokens(Design::Classic, false);
+        let minimal = design_tokens(Design::Minimal, false);
+        let hud = design_tokens(Design::Hud, false);
+        let soft = design_tokens(Design::Soft, false);
+        let dense = design_tokens(Design::Dense, false);
+        let hc = design_tokens(Design::HighContrast, false);
+
+        assert_eq!(minimal.tile_border_color(&a, false), Color32::TRANSPARENT);
+        assert!(minimal.title_rule);
+
+        assert_eq!(hud.effective_radius(a.radius), 0.0);
+        assert!(hud.corner_ticks);
+        assert!(!hud.ring_round_caps);
+        assert_eq!(hud.bar_radius_frac, 0.0);
+
+        assert!(soft.effective_radius(a.radius) > classic.effective_radius(a.radius));
+        assert!(soft.pad_x_scale > classic.pad_x_scale);
+        assert!(soft.top_highlight > 0);
+
+        assert!(dense.pad_x_scale < classic.pad_x_scale);
+        assert!(dense.effective_gap(a.gap) < classic.effective_gap(a.gap));
+        assert!(dense.row_dividers);
+
+        assert!(hc.border_width > classic.border_width);
+        assert!(hc.tile_border_color(&a, false).a() > classic.tile_border_color(&a, false).a());
+        assert!(hc.effective_tile_alpha(0.3) >= 0.9);
+        assert_eq!(hc.effective_tile_alpha(0.0), 0.0);
+    }
 }

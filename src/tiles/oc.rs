@@ -214,7 +214,7 @@ pub(super) fn cpu_detail(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String>
     };
     if foot_h > 0.0 {
         let fr = Rect::from_min_max(pos2(rest.left(), rest.bottom() - foot_h), rest.max);
-        cores(p, fr, &threads, c.cfg);
+        cores(p, fr, &threads, c.cfg, &c.design);
     }
     let rr = Rect::from_min_max(
         rest.min,
@@ -550,7 +550,15 @@ pub(super) fn power(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
     if spark_h > 18.0 {
         let gr = Rect::from_min_max(pos2(rest.left(), rr.bottom() + 8.0), rest.max);
         let max = c.anim.power.1.max().max(50.0) * 1.15;
-        widgets::sparkline(p, gr, &c.anim.power.1, max, ACCENT);
+        widgets::sparkline_styled(
+            p,
+            gr,
+            &c.anim.power.1,
+            max,
+            ACCENT,
+            c.design.spark_fill_alpha,
+            c.design.spark_stroke_w,
+        );
     }
     None
 }

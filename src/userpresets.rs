@@ -641,4 +641,32 @@ mod tests {
         assert_eq!(slugify("???"), "preset");
         assert_eq!(slugify("Профиль"), "preset");
     }
+
+    #[test]
+    fn design_variation_preset_round_trip_and_backcompat() {
+        use crate::config::Design;
+        for d in Design::ALL {
+            let mut c = sample();
+            c.appearance.design = d;
+            let text = to_text("Styled", &c);
+            let (_, from_txt) = parse_any(&text).unwrap();
+            assert_eq!(from_txt.appearance.design, d);
+            let code = to_code("Styled", &c);
+            let (_, from_code) = parse_any(&code).unwrap();
+            assert_eq!(from_code.appearance.design, d);
+        }
+        // Older preset TOML without `design` loads cleanly as Classic.
+        let mut c = sample();
+        c.appearance.design = Design::Hud;
+        let stripped: String = to_text("Legacy", &c)
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("design ="))
+            .collect::<Vec<_>>()
+            .join(
+                "
+",
+            );
+        let (_, legacy) = parse_any(&stripped).unwrap();
+        assert_eq!(legacy.appearance.design, Design::Classic);
+    }
 }

@@ -458,32 +458,49 @@ pub fn draw(
 
     // ---- background & border -----------------------------------------------
     let pure_black = cfg.oled.enabled && cfg.oled.pure_black;
+    let design = theme::design_tokens(cfg.appearance.design, pure_black);
     let bg_a = if pure_black {
         255
     } else {
-        (cfg.appearance.bg_opacity.clamp(0.0, 1.0) * 255.0).round() as u8
+        (design.effective_bg_alpha(cfg.appearance.bg_opacity) * 255.0).round() as u8
     };
     let bg_col = if pure_black {
         Color32::from_rgba_unmultiplied(0, 0, 0, bg_a)
     } else {
-        Color32::from_rgba_unmultiplied(16, 17, 21, bg_a)
+        let base = theme::lerp(design.window_bg, design.tile_rgb, 0.5);
+        Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), bg_a)
     };
-    let radius = match cfg.strip.dock {
+    let default_radius = match cfg.strip.dock {
         StripDock::Float => (h * 0.32).clamp(6.0, 12.0),
         StripDock::Top | StripDock::Bottom => 4.0,
     };
+    let radius = match design.strip_radius_override {
+        Some(r) if r > 50.0 => match cfg.strip.dock {
+            StripDock::Float => h * 0.5,
+            StripDock::Top | StripDock::Bottom => 6.0,
+        },
+        Some(r) => r.min(h * 0.5),
+        None => default_radius,
+    };
     let rounding = CornerRadius::same(radius.round() as u8);
-    let border_a = cfg
-        .appearance
-        .border_alpha(pure_black)
-        .max(if pure_black { 0 } else { 22 });
+    let mut border_col = design.tile_border_color(&cfg.appearance, pure_black);
+    if !pure_black && design.border_alpha_scale > 0.0 && border_col.a() < 22 {
+        border_col = Color32::from_rgba_unmultiplied(
+            design.border_tint.r(),
+            design.border_tint.g(),
+            design.border_tint.b(),
+            22,
+        );
+    }
     let frame_rect = full.shrink(0.5);
-    painter.rect(
+    painter.rect_filled(frame_rect, rounding, bg_col);
+    design.paint_tile_chrome(
+        &painter,
         frame_rect,
-        rounding,
-        bg_col,
-        Stroke::new(1.0, Color32::from_white_alpha(border_a)),
-        StrokeKind::Inside,
+        radius.round() as u8,
+        border_col,
+        1.0,
+        false,
     );
 
     // ---- background interaction (drag, double-click, context menu) ---------
@@ -503,10 +520,11 @@ pub fn draw(
     let font_val = FontId::proportional(font_px);
     let font_lbl = FontId::proportional(label_px);
 
-    let pad_x = (h * 0.32).clamp(7.0, 12.0);
-    let pill_pad_x = (h * 0.22).clamp(5.0, 9.0);
-    let seg_gap = (h * 0.16).clamp(4.0, 7.0);
-    let sep_gap = (h * 0.28).clamp(6.0, 11.0);
+    let ps = design.strip_pad_scale;
+    let pad_x = (h * 0.32 * ps).clamp(5.0, 14.0);
+    let pill_pad_x = (h * 0.22 * ps).clamp(3.5, 11.0);
+    let seg_gap = (h * 0.16 * ps).clamp(3.0, 8.5);
+    let sep_gap = (h * 0.28 * ps).clamp(4.0, 13.0);
     let dot_r = (h * 0.095).clamp(2.4, 3.8);
     let tri_sz = (font_px * 0.56).clamp(5.5, 8.5);
     let expand_btn_w = (h * 0.72).clamp(18.0, 26.0);
@@ -525,7 +543,7 @@ pub fn draw(
 
     let mut laid: Vec<LaidItem> = Vec::with_capacity(items.len());
     for it in items {
-        let lbl_galley = painter.layout_no_wrap(it.label.to_owned(), font_lbl.clone(), DIM);
+        let lbl_galley = painter.layout_no_wrap(it.label.to_owned(), font_lbl.clone(), design.dim);
         let mut w = pill_pad_x * 2.0 + dot_r * 2.0 + seg_gap + lbl_galley.size().x;
         let mut segs = Vec::with_capacity(it.segments.len());
         for seg in &it.segments {
@@ -566,7 +584,12 @@ pub fn draw(
     let cy = full.center().y;
     let mut x = full.left() + pad_x;
     let pill_h = (h - 6.0).max(16.0);
-    let pill_rounding = CornerRadius::same(((pill_h * 0.32).clamp(4.0, 8.0)).round() as u8);
+    let pill_r = match design.strip_radius_override {
+        Some(r) if r > 50.0 => pill_h * 0.5,
+        Some(r) => r.min(pill_h * 0.5),
+        None => (pill_h * 0.32).clamp(4.0, 8.0),
+    };
+    let pill_rounding = CornerRadius::same(pill_r.round() as u8);
     let max_x = full.right() - expand_btn_w - pad_x * 0.7;
 
     if laid.is_empty() {
@@ -603,16 +626,27 @@ pub fn draw(
                     pill_rect,
                     pill_rounding,
                     fill,
-                    Stroke::new(1.0, stroke),
+                    Stroke::new(design.border_width, stroke),
                     StrokeKind::Inside,
+                );
+            } else if design.strip_pill_fill_alpha > 0 && !pure_black {
+                painter.rect_filled(
+                    pill_rect,
+                    pill_rounding,
+                    Color32::from_white_alpha(design.strip_pill_fill_alpha),
                 );
             }
             let mut cx = x + pill_pad_x;
-            painter.circle_filled(pos2(cx + dot_r, cy), dot_r, l.item.dot);
+            if design.strip_square_dots {
+                let sq = Rect::from_center_size(pos2(cx + dot_r, cy), Vec2::splat(dot_r * 1.9));
+                painter.rect_filled(sq, 0, l.item.dot);
+            } else {
+                painter.circle_filled(pos2(cx + dot_r, cy), dot_r, l.item.dot);
+            }
             cx += dot_r * 2.0 + seg_gap;
 
             let ly = cy - l.lbl_galley.size().y * 0.5;
-            painter.galley(pos2(cx, ly), l.lbl_galley.clone(), DIM);
+            painter.galley(pos2(cx, ly), l.lbl_galley.clone(), design.dim);
             cx += l.lbl_galley.size().x;
 
             for seg in &l.segs {
