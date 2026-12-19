@@ -1223,6 +1223,8 @@ impl MapulseApp {
 
     /// The whole Settings window: sidebar with search, and the page.
     pub fn settings_root(&mut self, ui: &mut Ui) {
+        let d = self.design_tokens();
+        theme::apply_visuals_for(ui.ctx(), &d);
         if std::mem::take(&mut self.open_fans) {
             self.settings_page = Page::Fans;
         }

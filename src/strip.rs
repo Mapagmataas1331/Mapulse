@@ -183,6 +183,10 @@ fn sensor_stats_line(cfg: &Config, name: &str, s: &Sensor) -> String {
 pub struct StripItems(Vec<StripItem>);
 
 pub fn build_items(cfg: &Config, store: &Store) -> StripItems {
+    let d = theme::design_tokens(
+        cfg.appearance.design,
+        cfg.oled.enabled && cfg.oled.pure_black,
+    );
     let mut order: Vec<Group> = Vec::new();
     for &m in &cfg.strip.metrics {
         let g = group_of(m);
@@ -197,6 +201,7 @@ pub fn build_items(cfg: &Config, store: &Store) -> StripItems {
             Group::Cpu => {
                 if let Some(it) = build_cpu_gpu(
                     cfg,
+                    &d,
                     store,
                     "CPU",
                     cfg.strip.has_metric(StripMetric::CpuTemp),
@@ -212,6 +217,7 @@ pub fn build_items(cfg: &Config, store: &Store) -> StripItems {
             Group::Gpu => {
                 if let Some(it) = build_cpu_gpu(
                     cfg,
+                    &d,
                     store,
                     "GPU",
                     cfg.strip.has_metric(StripMetric::GpuTemp),
@@ -227,7 +233,7 @@ pub fn build_items(cfg: &Config, store: &Store) -> StripItems {
             Group::Ram => {
                 if let Some(s) = store.role(Role::RamLoad) {
                     let v = s.value.clamp(0.0, 100.0);
-                    let col = load_color(&cfg.thresholds, v);
+                    let col = d.load_color(&cfg.thresholds, v);
                     let (al, ac) = load_alert(cfg, v);
                     let mut tip = sensor_stats_line(cfg, "RAM load", s);
                     if let (Some(used), Some(tot)) =
@@ -336,11 +342,11 @@ pub fn build_items(cfg: &Config, store: &Store) -> StripItems {
                         }
                     };
                     let col = if sev >= 2 {
-                        CRIT
+                        d.crit
                     } else if sev == 1 {
-                        WARM
+                        d.warm
                     } else {
-                        GOOD
+                        d.good
                     };
                     let charge_pct = est.charge.map(|(p, _)| p);
                     let text = if r.flags.on_battery() {
@@ -377,6 +383,7 @@ pub fn build_items(cfg: &Config, store: &Store) -> StripItems {
 #[allow(clippy::too_many_arguments)]
 fn build_cpu_gpu(
     cfg: &Config,
+    d: &theme::DesignTokens,
     store: &Store,
     label: &'static str,
     want_temp: bool,
@@ -389,11 +396,11 @@ fn build_cpu_gpu(
     let mut segments = Vec::new();
     let mut tip_lines = Vec::new();
     let mut alert = (0.0, Color32::TRANSPARENT);
-    let mut dot = GOOD;
+    let mut dot = d.good;
     let mut dot_set = false;
 
     if want_temp && let Some(s) = store.role(r_temp) {
-        let col = temp_color(&cfg.thresholds, s.value);
+        let col = d.temp_color(&cfg.thresholds, s.value);
         dot = col;
         dot_set = true;
         raise_alert(&mut alert, temp_alert(cfg, s.target));
@@ -402,7 +409,7 @@ fn build_cpu_gpu(
     }
     if want_load && let Some(s) = store.role(r_load) {
         let v = s.value.clamp(0.0, 100.0);
-        let col = load_color(&cfg.thresholds, v);
+        let col = d.load_color(&cfg.thresholds, v);
         if !dot_set {
             dot = col;
             dot_set = true;
@@ -413,9 +420,9 @@ fn build_cpu_gpu(
     }
     if want_power && let Some(s) = store.role(r_power) {
         if !dot_set {
-            dot = ACCENT;
+            dot = d.accent;
         }
-        segments.push(Segment::Text(fmt_compact_watts(s.value), ACCENT));
+        segments.push(Segment::Text(fmt_compact_watts(s.value), d.accent));
         tip_lines.push(sensor_stats_line(cfg, &format!("{label} power"), s));
     }
 
@@ -696,7 +703,11 @@ pub fn draw(
     paint_expand_icon(
         &painter,
         exp_rect.shrink(exp_size * 0.24),
-        if exp_resp.hovered() { TEXT } else { DIM },
+        if exp_resp.hovered() {
+            design.text
+        } else {
+            design.dim
+        },
     );
     if exp_resp.clicked() {
         exit_strip = true;

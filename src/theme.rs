@@ -331,13 +331,39 @@ pub fn ui_font(size: f32) -> egui::FontId {
 }
 
 pub fn apply_visuals(ctx: &egui::Context) {
+    apply_visuals_for(ctx, &design_tokens(Design::Classic, false));
+}
+
+/// Apply egui visuals tinted to the active design (menus, popups, Settings).
+pub fn apply_visuals_for(ctx: &egui::Context, d: &DesignTokens) {
     let mut v = egui::Visuals::dark();
-    v.window_fill = Color32::from_rgba_premultiplied(14, 14, 18, 245);
+    let bg = lerp(d.window_bg, d.tile_rgb, 0.35);
+    v.window_fill = Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), 245);
     v.panel_fill = Color32::TRANSPARENT;
-    v.window_corner_radius = egui::CornerRadius::same(12);
-    v.window_stroke = egui::Stroke::new(1.0, Color32::from_rgb(48, 50, 58));
-    v.selection.bg_fill = Color32::from_rgb(76, 58, 160);
-    v.hyperlink_color = ACCENT;
+    v.window_corner_radius = egui::CornerRadius::same(d.effective_radius(10.0).round() as u8);
+    let b_alpha = if d.design == Design::HighContrast {
+        180
+    } else {
+        90
+    };
+    v.window_stroke = egui::Stroke::new(
+        d.border_width.min(2.0),
+        Color32::from_rgba_unmultiplied(
+            d.border_tint.r(),
+            d.border_tint.g(),
+            d.border_tint.b(),
+            b_alpha,
+        ),
+    );
+    v.selection.bg_fill = Color32::from_rgb(
+        (d.accent.r() as u16 * 45 / 100) as u8,
+        (d.accent.g() as u16 * 45 / 100) as u8,
+        (d.accent.b() as u16 * 45 / 100) as u8,
+    );
+    v.selection.stroke = egui::Stroke::new(1.0, d.accent);
+    v.hyperlink_color = d.accent;
+    v.widgets.active.bg_stroke = egui::Stroke::new(1.0, d.accent);
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, d.accent.gamma_multiply(0.75));
     v.override_text_color = None;
     // One bitmap per glyph instead of four subpixel variants: values move
     // around every frame while they glide, and each variant costs atlas
@@ -422,6 +448,16 @@ pub struct DesignTokens {
     pub accent: Color32,
     /// Secondary design accent color (subtitles, secondary traces).
     pub accent_alt: Color32,
+    /// Per-design metric & status palette (temperatures, loads, fans, net, disk).
+    pub cold: Color32,
+    pub cool: Color32,
+    pub good: Color32,
+    pub warm: Color32,
+    pub hot: Color32,
+    pub crit: Color32,
+    pub down: Color32,
+    pub up: Color32,
+    pub write: Color32,
     /// Structural chrome, header, bar, and graph modes.
     pub card_chrome: CardChrome,
     pub header_style: HeaderStyle,
@@ -504,6 +540,15 @@ pub fn design_tokens(design: Design, pure_black: bool) -> DesignTokens {
             tile_rgb: Color32::from_rgb(22, 22, 28),
             accent: ACCENT,
             accent_alt: COOL,
+            cold: COLD,
+            cool: COOL,
+            good: GOOD,
+            warm: WARM,
+            hot: HOT,
+            crit: CRIT,
+            down: DOWN,
+            up: UP,
+            write: WRITE,
             card_chrome: CardChrome::Bordered,
             header_style: HeaderStyle::Standard,
             bar_style: BarStyle::Smooth,
@@ -553,7 +598,16 @@ pub fn design_tokens(design: Design, pure_black: bool) -> DesignTokens {
             window_bg: Color32::from_rgb(17, 18, 20), // #111214 warm-charcoal matte
             tile_rgb: Color32::from_rgb(22, 23, 26),  // #16171A subtle gallery shift
             accent: Color32::from_rgb(216, 222, 233), // #D8DEE9 cool silver-ice
-            accent_alt: Color32::from_rgb(148, 163, 184),
+            accent_alt: Color32::from_rgb(162, 170, 184),
+            cold: Color32::from_rgb(176, 196, 212),
+            cool: Color32::from_rgb(196, 204, 216),
+            good: Color32::from_rgb(226, 230, 236),
+            warm: Color32::from_rgb(226, 196, 156),
+            hot: Color32::from_rgb(224, 148, 122),
+            crit: Color32::from_rgb(228, 108, 116),
+            down: Color32::from_rgb(188, 200, 218),
+            up: Color32::from_rgb(216, 198, 208),
+            write: Color32::from_rgb(218, 192, 164),
             card_chrome: CardChrome::BorderlessDivider,
             header_style: HeaderStyle::ValueFirst,
             bar_style: BarStyle::Hairline,
@@ -603,7 +657,16 @@ pub fn design_tokens(design: Design, pure_black: bool) -> DesignTokens {
             window_bg: Color32::from_rgb(6, 13, 11), // #060D0B obsidian-emerald
             tile_rgb: Color32::from_rgb(10, 23, 20), // #0A1714 telemetry panel
             accent: Color32::from_rgb(44, 245, 155), // #2CF59B phosphor mint-green
-            accent_alt: Color32::from_rgb(56, 217, 245), // #38D9F5 tactical cyan
+            accent_alt: Color32::from_rgb(0, 238, 196),
+            cold: Color32::from_rgb(0, 230, 180),
+            cool: Color32::from_rgb(34, 255, 136),
+            good: Color32::from_rgb(82, 255, 120),
+            warm: Color32::from_rgb(204, 255, 48),
+            hot: Color32::from_rgb(255, 176, 32),
+            crit: Color32::from_rgb(255, 72, 92),
+            down: Color32::from_rgb(0, 240, 200),
+            up: Color32::from_rgb(132, 255, 76),
+            write: Color32::from_rgb(210, 255, 64), // #38D9F5 tactical cyan
             card_chrome: CardChrome::CornerBrackets,
             header_style: HeaderStyle::BracketedMono,
             bar_style: BarStyle::Segmented,
@@ -653,7 +716,16 @@ pub fn design_tokens(design: Design, pure_black: bool) -> DesignTokens {
             window_bg: Color32::from_rgb(19, 21, 36), // #131524 midnight indigo
             tile_rgb: Color32::from_rgb(30, 34, 56),  // #1E2238 warm-indigo card
             accent: Color32::from_rgb(139, 124, 255), // #8B7CFF vibrant violet
-            accent_alt: Color32::from_rgb(255, 126, 182), // #FF7EB6 coral-pink
+            accent_alt: Color32::from_rgb(251, 138, 188),
+            cold: Color32::from_rgb(147, 168, 255),
+            cool: Color32::from_rgb(186, 148, 255),
+            good: Color32::from_rgb(198, 138, 255),
+            warm: Color32::from_rgb(251, 164, 204),
+            hot: Color32::from_rgb(251, 132, 164),
+            crit: Color32::from_rgb(255, 96, 144),
+            down: Color32::from_rgb(156, 164, 255),
+            up: Color32::from_rgb(251, 138, 188),
+            write: Color32::from_rgb(253, 168, 146), // #FF7EB6 coral-pink
             card_chrome: CardChrome::ElevatedSoft,
             header_style: HeaderStyle::PillBadge,
             bar_style: BarStyle::ThickPill,
@@ -703,7 +775,16 @@ pub fn design_tokens(design: Design, pure_black: bool) -> DesignTokens {
             window_bg: Color32::from_rgb(14, 17, 22), // #0E1116 cool gunmetal
             tile_rgb: Color32::from_rgb(22, 27, 34),  // #161B22 engineering card
             accent: Color32::from_rgb(245, 166, 35),  // #F5A623 amber-gold
-            accent_alt: Color32::from_rgb(88, 166, 255), // #58A6FF sky
+            accent_alt: Color32::from_rgb(96, 196, 244),
+            cold: Color32::from_rgb(96, 196, 244),
+            cool: Color32::from_rgb(245, 192, 82),
+            good: Color32::from_rgb(251, 168, 42),
+            warm: Color32::from_rgb(255, 136, 36),
+            hot: Color32::from_rgb(255, 96, 36),
+            crit: Color32::from_rgb(255, 64, 72),
+            down: Color32::from_rgb(96, 196, 244),
+            up: Color32::from_rgb(251, 182, 46),
+            write: Color32::from_rgb(255, 128, 48), // #58A6FF sky
             card_chrome: CardChrome::Bordered,
             header_style: HeaderStyle::InlineWithHero,
             bar_style: BarStyle::Smooth,
@@ -753,7 +834,16 @@ pub fn design_tokens(design: Design, pure_black: bool) -> DesignTokens {
             window_bg: Color32::BLACK, // #000000 pure black canvas
             tile_rgb: Color32::from_rgb(10, 10, 10), // #0A0A0A solid card
             accent: Color32::from_rgb(255, 224, 66), // #FFE042 vivid yellow-gold
-            accent_alt: Color32::WHITE, // #FFFFFF crisp white
+            accent_alt: Color32::from_rgb(0, 245, 255),
+            cold: Color32::from_rgb(0, 245, 255),
+            cool: Color32::from_rgb(255, 224, 66),
+            good: Color32::from_rgb(255, 232, 72),
+            warm: Color32::from_rgb(255, 168, 0),
+            hot: Color32::from_rgb(255, 96, 0),
+            crit: Color32::from_rgb(255, 42, 85),
+            down: Color32::from_rgb(0, 245, 255),
+            up: Color32::from_rgb(255, 224, 66),
+            write: Color32::from_rgb(255, 168, 0), // #FFFFFF crisp white
             card_chrome: CardChrome::BoldOutline,
             header_style: HeaderStyle::BoldBar,
             bar_style: BarStyle::Outlined,
@@ -811,6 +901,83 @@ pub fn design_tokens(design: Design, pure_black: bool) -> DesignTokens {
 }
 
 impl DesignTokens {
+    pub fn temp_color(&self, t: &Thresholds, c: f32) -> Color32 {
+        gradient(
+            &[
+                (t.temp_cool - 15.0, self.cold),
+                (t.temp_cool, self.good),
+                (t.temp_warm, self.warm),
+                (t.temp_hot, self.hot),
+                (t.temp_hot + 8.0, self.crit),
+            ],
+            c,
+        )
+    }
+
+    pub fn load_color(&self, t: &Thresholds, pct: f32) -> Color32 {
+        gradient(
+            &[
+                (0.0, self.cool),
+                (t.load_warn * 0.6, self.good),
+                (t.load_warn, self.warm),
+                (t.load_crit, self.crit),
+            ],
+            pct,
+        )
+    }
+
+    pub fn pump_color(&self, rpm: f32) -> Color32 {
+        if rpm < 1.0 {
+            self.crit
+        } else if rpm < 600.0 {
+            self.warm
+        } else {
+            self.cool
+        }
+    }
+
+    pub fn fan_color(&self, rpm: f32, max: f32) -> Color32 {
+        if rpm < 1.0 {
+            return self.dim;
+        }
+        let frac = rpm / max.max(1800.0);
+        gradient(
+            &[
+                (0.0, self.cool),
+                (0.45, self.good),
+                (0.75, self.warm),
+                (1.0, self.hot),
+            ],
+            frac,
+        )
+    }
+
+    pub fn sensor_color(&self, cfg: &Config, s: &Sensor) -> Color32 {
+        match s.kind {
+            Kind::Temperature => self.temp_color(&cfg.thresholds, s.value),
+            Kind::Load => self.load_color(&cfg.thresholds, s.value),
+            Kind::Control => {
+                if s.value < 0.5 {
+                    self.dim
+                } else {
+                    self.load_color(&cfg.thresholds, s.value)
+                }
+            }
+            Kind::Fan => self.fan_color(s.value, s.max),
+            Kind::Power => self.accent,
+            Kind::Clock => self.cool,
+            Kind::Throughput => self.down,
+            Kind::Other if s.unit == SERVICE_UNIT => {
+                if s.value > 0.5 {
+                    self.good
+                } else {
+                    self.crit
+                }
+            }
+            _ => self.text,
+        }
+    }
+
     #[inline]
     pub fn effective_radius(&self, base_radius: f32) -> f32 {
         (base_radius * self.radius_scale).clamp(self.radius_min, self.radius_max)
@@ -1099,5 +1266,27 @@ mod tests {
         assert_eq!(hc.card_chrome, CardChrome::BoldOutline);
         assert_eq!(hc.bar_style, BarStyle::Outlined);
         assert_eq!(hc.graph_style, GraphStyle::HighVis);
+
+        // Every design has a distinct metric palette (even when cards are transparent)
+        let th = Thresholds::default();
+        let all = [classic, minimal, hud, soft, dense, hc];
+        for i in 0..all.len() {
+            for j in (i + 1)..all.len() {
+                assert_ne!(
+                    (all[i].cool, all[i].good, all[i].accent, all[i].down),
+                    (all[j].cool, all[j].good, all[j].accent, all[j].down),
+                    "designs {:?} and {:?} share metric palette",
+                    all[i].design,
+                    all[j].design
+                );
+                assert_ne!(
+                    (all[i].temp_color(&th, 45.0), all[i].load_color(&th, 25.0),),
+                    (all[j].temp_color(&th, 45.0), all[j].load_color(&th, 25.0),),
+                    "designs {:?} and {:?} share temp/load colors",
+                    all[i].design,
+                    all[j].design
+                );
+            }
+        }
     }
 }

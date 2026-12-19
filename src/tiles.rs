@@ -805,10 +805,30 @@ fn short_label(l: &str) -> &str {
 
 /// Paint one animated fan/pump/radiator icon.
 pub fn fan_icon(p: &Painter, icon: fans::Icon, c: Pos2, r: f32, ang: f32, color: Color32) {
+    fan_icon_for(
+        p,
+        icon,
+        c,
+        r,
+        ang,
+        color,
+        &theme::design_tokens(crate::config::Design::Classic, false),
+    );
+}
+
+fn fan_icon_for(
+    p: &Painter,
+    icon: fans::Icon,
+    c: Pos2,
+    r: f32,
+    ang: f32,
+    color: Color32,
+    d: &DesignTokens,
+) {
     match icon {
-        fans::Icon::Fan => widgets::fan(p, c, r, ang, color, FAINT),
-        fans::Icon::Pump => widgets::pump(p, c, r, ang, color, FAINT, DOWN),
-        fans::Icon::Radiator => widgets::radiator(p, c, r, ang, color, FAINT),
+        fans::Icon::Fan => widgets::fan(p, c, r, ang, color, d.faint),
+        fans::Icon::Pump => widgets::pump(p, c, r, ang, color, d.faint, d.down),
+        fans::Icon::Radiator => widgets::radiator(p, c, r, ang, color, d.faint),
     }
 }
 
@@ -928,7 +948,7 @@ fn paint_rows(p: &Painter, r: Rect, rows: &[Row], c: &mut Ctx) {
         if let Some((id, rpm, icon)) = &row.fan {
             let ang = c.anim.fan_angle(id, *rpm);
             let cx = r.left() + lab_w + 5.0 + icon_r;
-            fan_icon(p, *icon, pos2(cx, y), icon_r, ang, row.color);
+            fan_icon_for(p, *icon, pos2(cx, y), icon_r, ang, row.color, &d);
         }
     }
 }
@@ -943,12 +963,12 @@ fn cores(p: &Painter, r: Rect, v: &[f32], cfg: &Config, d: &DesignTokens) {
     for (i, l) in v.iter().enumerate() {
         let x = r.left() + i as f32 * (w + gap);
         let br = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
-        widgets::vbar_for(p, br, l / 100.0, load_color(&cfg.thresholds, *l), d);
+        widgets::vbar_for(p, br, l / 100.0, d.load_color(&cfg.thresholds, *l), d);
     }
 }
 
-fn na() -> (String, Color32) {
-    ("—".into(), DIM)
+fn na(d: &DesignTokens) -> (String, Color32) {
+    ("—".into(), d.dim)
 }
 
 fn temp_row(c: &Ctx, label: &str, s: Option<&Sensor>) -> Row {
@@ -956,10 +976,10 @@ fn temp_row(c: &Ctx, label: &str, s: Option<&Sensor>) -> Row {
         .map(|s| {
             (
                 fmt_temp(c.cfg, s.value),
-                temp_color(&c.cfg.thresholds, s.value),
+                c.design.temp_color(&c.cfg.thresholds, s.value),
             )
         })
-        .unwrap_or_else(na);
+        .unwrap_or_else(|| na(&c.design));
     Row::new(label, v, col)
 }
 
@@ -992,20 +1012,20 @@ fn cpu(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         number: format!("{load:.0}"),
         unit: "%".into(),
         sub: "LOAD",
-        color: load_color(th, load),
+        color: c.design.load_color(th, load),
     };
     let mut rows = vec![temp_row(c, "Temperature", s.role(Role::CpuTemp))];
     if let Some(v) = s.val(Role::CpuClock) {
-        rows.push(Row::new("Clock", fmt_clock(v), COOL));
+        rows.push(Row::new("Clock", fmt_clock(v), c.design.cool));
     }
     if let Some(v) = s.val(Role::CpuPower) {
-        rows.push(Row::new("Power", format!("{v:.0} W"), ACCENT));
+        rows.push(Row::new("Power", format!("{v:.0} W"), c.design.accent));
     }
     if let Some(f) = fans::cpu_fan(c.cfg, s) {
         let mut r = Row::new(
             "Fan",
             format!("{:.0} rpm", f.value),
-            fan_color(f.value, f.max),
+            c.design.fan_color(f.value, f.max),
         );
         r.fan = Some((f.id.clone(), f.value, fans::icon(c.cfg, s, f)));
         rows.push(r);
@@ -1016,7 +1036,11 @@ fn cpu(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
             .filter(|x| !fans::hidden(c.cfg, &x.id))
             .take(1)
         {
-            let mut r = Row::new("Pump", pump_value(pmp.value), pump_color(pmp.value));
+            let mut r = Row::new(
+                "Pump",
+                pump_value(pmp.value),
+                c.design.pump_color(pmp.value),
+            );
             r.fan = Some((pmp.id.clone(), pmp.value, fans::icon(c.cfg, s, pmp)));
             rows.push(r);
         }
@@ -1041,7 +1065,7 @@ fn gpu(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         number: format!("{load:.0}"),
         unit: "%".into(),
         sub: "LOAD",
-        color: load_color(th, load),
+        color: c.design.load_color(th, load),
     };
     let mut rows = vec![temp_row(c, "Temperature", s.role(Role::GpuTemp))];
     if let Some(h) = s.role(Role::GpuHotspot) {
@@ -1059,29 +1083,33 @@ fn gpu(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
             .val(Role::GpuVramTotal)
             .map(|t| u / t * 100.0)
             .unwrap_or(0.0);
-        rows.push(Row::new("VRAM", v, load_color(th, frac)));
+        rows.push(Row::new("VRAM", v, c.design.load_color(th, frac)));
     }
     if let Some(v) = s.val(Role::GpuClock) {
-        rows.push(Row::new("Clock", fmt_clock(v), COOL));
+        rows.push(Row::new("Clock", fmt_clock(v), c.design.cool));
     }
     if let Some(v) = s.val(Role::GpuPower) {
-        rows.push(Row::new("Power", format!("{v:.0} W"), ACCENT));
+        rows.push(Row::new("Power", format!("{v:.0} W"), c.design.accent));
     }
     if let Some(f) = s.role(Role::GpuFanRpm) {
         let mut r = Row::new(
             "Fan",
             format!("{:.0} rpm", f.value),
-            fan_color(f.value, f.max),
+            c.design.fan_color(f.value, f.max),
         );
         r.fan = Some((f.id.clone(), f.value, fans::icon(c.cfg, s, f)));
         rows.push(r);
     } else if let Some(f) = s.role(Role::GpuFanPct) {
-        let mut r = Row::new("Fan", format!("{:.0}%", f.value), sensor_color(c.cfg, f));
+        let mut r = Row::new(
+            "Fan",
+            format!("{:.0}%", f.value),
+            c.design.sensor_color(c.cfg, f),
+        );
         r.fan = Some((f.id.clone(), f.value * DUTY_TO_RPM, fans::icon(c.cfg, s, f)));
         rows.push(r);
     }
     let foot = match s.role(Role::GpuLoad) {
-        Some(x) => Footer::Spark(&x.hist, 100.0, load_color(th, load)),
+        Some(x) => Footer::Spark(&x.hist, 100.0, c.design.load_color(th, load)),
         None => Footer::None,
     };
     gauge_layout(p, body, c, Some(big), &rows, foot);
@@ -1099,7 +1127,7 @@ fn memory(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         number: format!("{load:.0}"),
         unit: "%".into(),
         sub: "USED",
-        color: load_color(th, load),
+        color: c.design.load_color(th, load),
     };
     let gb = |v: f32| v / 1073741824.0;
     let mut rows = Vec::new();
@@ -1107,33 +1135,37 @@ fn memory(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         rows.push(Row::new(
             "Used",
             format!("{:.1}/{:.0} GB", gb(u), gb(t)),
-            TEXT,
+            c.design.text,
         ));
-        rows.push(Row::new("Available", format!("{:.1} GB", gb(t - u)), GOOD));
+        rows.push(Row::new(
+            "Available",
+            format!("{:.1} GB", gb(t - u)),
+            c.design.good,
+        ));
     }
     if let Some(x) = s.role(Role::RamSpeed) {
         rows.push(Row::new(
             "Speed",
             format!("{:.0} {}", x.value, x.unit),
-            COOL,
+            c.design.cool,
         ));
     }
     if let (Some(u), Some(t)) = (s.val(Role::CommitUsed), s.val(Role::CommitLimit)) {
         rows.push(Row::new(
             "Committed",
             format!("{:.0}/{:.0} GB", gb(u), gb(t)),
-            load_color(th, u / t * 100.0),
+            c.design.load_color(th, u / t * 100.0),
         ));
     }
     if let (Some(u), Some(t)) = (s.val(Role::GpuVramUsed), s.val(Role::GpuVramTotal)) {
         rows.push(Row::new(
             "VRAM",
             format!("{:.1}/{:.0} GB", gb(u), gb(t)),
-            load_color(th, u / t * 100.0),
+            c.design.load_color(th, u / t * 100.0),
         ));
     }
     let foot = match s.role(Role::RamLoad) {
-        Some(x) => Footer::Spark(&x.hist, 100.0, ACCENT),
+        Some(x) => Footer::Spark(&x.hist, 100.0, c.design.accent),
         None => Footer::None,
     };
     gauge_layout(p, body, c, Some(big), &rows, foot);
@@ -1239,15 +1271,25 @@ fn network(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         Stat {
             label: "↓ DOWN",
             value: rate(d),
-            color: DOWN,
+            color: c.design.down,
         },
         Stat {
             label: "↑ UP",
             value: rate(u),
-            color: UP,
+            color: c.design.up,
         },
     ];
-    dual(p, body, d, u, DOWN, UP, &stats, c.k, &c.design);
+    dual(
+        p,
+        body,
+        d,
+        u,
+        c.design.down,
+        c.design.up,
+        &stats,
+        c.k,
+        &c.design,
+    );
     None
 }
 
@@ -1276,7 +1318,7 @@ fn disk(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
                 Align2::LEFT_CENTER,
                 name,
                 ui_font(10.5 * c.k),
-                DIM.gamma_multiply(c.labels),
+                c.design.dim.gamma_multiply(c.labels),
             );
             let total = s
                 .get(&id.replace("/load", "/total"))
@@ -1300,7 +1342,7 @@ fn disk(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
                     p,
                     br,
                     pct / 100.0,
-                    load_color(&c.cfg.thresholds, *pct),
+                    c.design.load_color(&c.cfg.thresholds, *pct),
                     &c.design,
                 );
             }
@@ -1311,22 +1353,32 @@ fn disk(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         Stat {
             label: "READ",
             value: rate(r),
-            color: GOOD,
+            color: c.design.good,
         },
         Stat {
             label: "WRITE",
             value: rate(w),
-            color: WRITE,
+            color: c.design.write,
         },
     ];
     if let Some(a) = s.val(Role::DiskActive) {
         stats.push(Stat {
             label: "BUSY",
             value: format!("{a:.0}%"),
-            color: load_color(&c.cfg.thresholds, a),
+            color: c.design.load_color(&c.cfg.thresholds, a),
         });
     }
-    dual(p, top, r, w, GOOD, WRITE, &stats, c.k, &c.design);
+    dual(
+        p,
+        top,
+        r,
+        w,
+        c.design.good,
+        c.design.write,
+        &stats,
+        c.k,
+        &c.design,
+    );
     None
 }
 
@@ -1472,7 +1524,7 @@ fn processes(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
         );
 
         let cpu_col = if entry.cpu_pct >= c.cfg.thresholds.load_warn {
-            load_color(&c.cfg.thresholds, entry.cpu_pct)
+            d.load_color(&c.cfg.thresholds, entry.cpu_pct)
         } else if t.proc_sort == ProcSort::Cpu {
             d.text
         } else {
@@ -1507,9 +1559,9 @@ fn processes(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
         let (frac, bar_col) = match t.proc_sort {
             ProcSort::Cpu => (
                 (entry.cpu_pct / 100.0).clamp(0.0, 1.0),
-                load_color(&c.cfg.thresholds, entry.cpu_pct),
+                d.load_color(&c.cfg.thresholds, entry.cpu_pct),
             ),
-            ProcSort::Memory => ((entry.mem_mb / max_mem).clamp(0.0, 1.0), COOL),
+            ProcSort::Memory => ((entry.mem_mb / max_mem).clamp(0.0, 1.0), d.cool),
         };
         widgets::bar_for(p, bar_rect, frac, bar_col, &d);
     }
@@ -1559,7 +1611,7 @@ fn fans(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
             Align2::CENTER_CENTER,
             "no fan sensors",
             ui_font(12.0),
-            FAINT,
+            c.design.faint,
         );
         return Some(missing_temp_hint(c.store));
     }
@@ -1632,7 +1684,7 @@ fn fans(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
             (
                 f.value * DUTY_TO_RPM,
                 format!("{:.0}%", f.value),
-                sensor_color(c.cfg, f),
+                c.design.sensor_color(c.cfg, f),
             )
         } else if is_pump {
             (
@@ -1642,24 +1694,28 @@ fn fans(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
                 } else {
                     format!("{:.0}", f.value)
                 },
-                pump_color(f.value),
+                c.design.pump_color(f.value),
             )
         } else {
             (
                 f.value,
                 format!("{:.0}", f.value),
-                fan_color(f.value, f.max),
+                c.design.fan_color(f.value, f.max),
             )
         };
         let ang = c.anim.fan_angle(&f.id, rpm);
-        fan_icon(p, icon, center, r, ang, col);
+        fan_icon_for(p, icon, center, r, ang, col, &c.design);
         let ty = center.y + r + label_gap;
         p.text(
             pos2(cell.center().x, ty),
             Align2::CENTER_TOP,
             &label,
             num_font(13.0 * k),
-            if is_pump && f.value < 1.0 { CRIT } else { TEXT },
+            if is_pump && f.value < 1.0 {
+                c.design.crit
+            } else {
+                c.design.text
+            },
         );
         if show_name {
             let name = fans::name(c.cfg, c.store, f);
@@ -1669,7 +1725,7 @@ fn fans(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
                 Align2::CENTER_TOP,
                 &name,
                 ui_font(10.5 * k),
-                DIM.gamma_multiply(c.labels),
+                c.design.dim.gamma_multiply(c.labels),
                 cw - 8.0,
             );
         }
@@ -1684,7 +1740,7 @@ fn fan_reading(c: &Ctx, f: &Sensor) -> (f32, String, Color32, bool) {
         (
             f.value * DUTY_TO_RPM,
             format!("{:.0}%", f.value),
-            sensor_color(c.cfg, f),
+            c.design.sensor_color(c.cfg, f),
             false,
         )
     } else if is_pump {
@@ -1696,14 +1752,14 @@ fn fan_reading(c: &Ctx, f: &Sensor) -> (f32, String, Color32, bool) {
             } else {
                 format!("{:.0}", f.value)
             },
-            pump_color(f.value),
+            c.design.pump_color(f.value),
             stop,
         )
     } else {
         (
             f.value,
             format!("{:.0}", f.value),
-            fan_color(f.value, f.max),
+            c.design.fan_color(f.value, f.max),
             false,
         )
     }
@@ -1747,7 +1803,7 @@ fn fan_cells_side(
         let gap = 8.0 * k;
         let max_text = (cw - 2.0 * r - gap - 8.0).max(20.0);
         let (num, unit) = widgets::split_reading(&value);
-        let color = if alarm { CRIT } else { TEXT };
+        let color = if alarm { c.design.crit } else { c.design.text };
         let nw = p.layout_no_wrap(name.clone(), name_f.clone(), DIM).size().x;
         let text_w = reading_width(p, &value, num_f.size).max(nw).min(max_text);
         let x0 = cell.center().x - (2.0 * r + gap + text_w) * 0.5;
@@ -1780,7 +1836,7 @@ fn fan_cells_side(
             Align2::LEFT_TOP,
             &name,
             name_f.clone(),
-            DIM.gamma_multiply(c.labels),
+            c.design.dim.gamma_multiply(c.labels),
             max_text,
         );
     }
@@ -1835,7 +1891,7 @@ fn fan_rows(
             (
                 f.value * DUTY_TO_RPM,
                 format!("{:.0}%", f.value),
-                sensor_color(c.cfg, f),
+                c.design.sensor_color(c.cfg, f),
             )
         } else if is_pump {
             (
@@ -1845,13 +1901,13 @@ fn fan_rows(
                 } else {
                     format!("{:.0}", f.value)
                 },
-                pump_color(f.value),
+                c.design.pump_color(f.value),
             )
         } else {
             (
                 f.value,
                 format!("{:.0}", f.value),
-                fan_color(f.value, f.max),
+                c.design.fan_color(f.value, f.max),
             )
         };
         let ang = c.anim.fan_angle(&f.id, rpm);
@@ -1864,7 +1920,11 @@ fn fan_rows(
             col,
         );
         let (num, unit) = widgets::split_reading(&value);
-        let color = if is_pump && f.value < 1.0 { CRIT } else { TEXT };
+        let color = if is_pump && f.value < 1.0 {
+            c.design.crit
+        } else {
+            c.design.text
+        };
         let vr = widgets::paint_reading(
             p,
             pos2(x1, y),
@@ -1885,7 +1945,7 @@ fn fan_rows(
             Align2::LEFT_CENTER,
             &name,
             ui_font(fs * 0.95),
-            DIM.gamma_multiply(c.labels),
+            c.design.dim.gamma_multiply(c.labels),
             (vr.left() - lx - 6.0).max(0.0),
         );
     }
@@ -1917,7 +1977,7 @@ fn list_rows(p: &Painter, body: Rect, items: &[&Sensor], t: &Tile, c: &mut Ctx, 
         let x0 = body.left() + col as f32 * col_w;
         let x1 = x0 + col_w - if col + 1 < ncols { 14.0 } else { 0.0 };
         let y = body.top() + row as f32 * rh + rh * 0.5;
-        let color = sensor_color(c.cfg, s);
+        let color = c.design.sensor_color(c.cfg, s);
         let full = fmt_value(c.cfg, s);
         let (num, unit) = widgets::split_reading(&full);
         let vr = widgets::paint_reading(
@@ -1953,7 +2013,7 @@ fn list_rows(p: &Painter, body: Rect, items: &[&Sensor], t: &Tile, c: &mut Ctx, 
             Align2::LEFT_CENTER,
             &name,
             ui_font(12.0 * c.k),
-            DIM.gamma_multiply(c.labels),
+            c.design.dim.gamma_multiply(c.labels),
             label_w.max(0.0),
         );
         if bars {
@@ -2027,7 +2087,7 @@ fn temps(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
             Align2::CENTER_CENTER,
             "no temperature sensors",
             ui_font(12.0),
-            FAINT,
+            c.design.faint,
         );
         return Some(missing_temp_hint(s));
     }
@@ -2066,7 +2126,7 @@ fn sensor(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
         );
         return None;
     };
-    let color = sensor_color(c.cfg, s);
+    let color = c.design.sensor_color(c.cfg, s);
     let style = match t.style {
         SensorStyle::Auto => match s.kind {
             Kind::Load | Kind::Control => SensorStyle::Ring,
@@ -2132,7 +2192,7 @@ fn sensor(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
             }
             p.galley(pos2(x, body.top()), g, color);
             let unit_font = num_font(fs * 0.4);
-            let ug = p.layout_no_wrap(unit.clone(), unit_font.clone(), DIM);
+            let ug = p.layout_no_wrap(unit.clone(), unit_font.clone(), c.design.dim);
             let (ul, _) = widgets::ink_overhang(&ug);
             p.text(
                 pos2(x + w + 3.0 + nr + ul, body.top() + fs * 0.9),
@@ -2222,7 +2282,7 @@ fn clock(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
             Align2::CENTER_BOTTOM,
             format!("up {}", fmt_duration(u)),
             ui_font(10.5),
-            FAINT,
+            c.design.faint,
         );
     }
     None
@@ -2248,9 +2308,9 @@ fn system(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
     let s = c.store;
     let i = &s.info;
     let mut lines: Vec<(&str, String, Color32)> = vec![
-        ("Host", i.host.clone(), TEXT),
-        ("OS", short_os(&i.os), TEXT),
-        ("CPU", short_cpu(&i.cpu_name), TEXT),
+        ("Host", i.host.clone(), c.design.text),
+        ("OS", short_os(&i.os), c.design.text),
+        ("CPU", short_cpu(&i.cpu_name), c.design.text),
         (
             "GPU",
             i.gpu_name.replace("NVIDIA ", "").replace("AMD ", ""),
@@ -2258,10 +2318,14 @@ fn system(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         ),
     ];
     if let Some(u) = s.val(Role::Uptime) {
-        lines.push(("Uptime", fmt_duration(u), TEXT));
+        lines.push(("Uptime", fmt_duration(u), c.design.text));
     }
     if let (Some(pr), Some(th)) = (s.val(Role::Processes), s.val(Role::Threads)) {
-        lines.push(("Tasks", format!("{pr:.0} proc · {th:.0} threads"), TEXT));
+        lines.push((
+            "Tasks",
+            format!("{pr:.0} proc · {th:.0} threads"),
+            c.design.text,
+        ));
     }
     let mut src = String::new();
     for x in &s.sources {
@@ -2277,7 +2341,7 @@ fn system(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
             });
         }
     }
-    lines.push(("Sources", src, GOOD));
+    lines.push(("Sources", src, c.design.good));
     let mut left = body.left();
     if let Some(tex) = c.logo {
         let sz = (body.height() * 0.5).clamp(16.0, 56.0);
@@ -2306,7 +2370,7 @@ fn system(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
             Align2::LEFT_CENTER,
             *k,
             ui_font(fs),
-            DIM.gamma_multiply(c.labels),
+            c.design.dim.gamma_multiply(c.labels),
         );
         widgets::text_fit(
             p,

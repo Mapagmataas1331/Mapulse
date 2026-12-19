@@ -94,64 +94,6 @@ pub fn vbar_styled(
     }
 }
 
-/// Sparkline with a vertical gradient fill. `max` <= 0 means auto-scale.
-pub fn sparkline_styled(
-    p: &Painter,
-    rect: Rect,
-    h: &History,
-    max: f32,
-    color: Color32,
-    fill_alpha: f32,
-    stroke_w: f32,
-) {
-    let n = h.len();
-    if n < 2 || rect.width() < 4.0 {
-        return;
-    }
-    let max = if max > 0.0 {
-        max
-    } else {
-        h.max().max(1e-6) * 1.15
-    };
-    let cap = h.cap().max(2);
-    let dx = rect.width() / (cap - 1) as f32;
-    let x0 = rect.right() - dx * (n - 1) as f32;
-    let pts: Vec<Pos2> = h
-        .iter()
-        .enumerate()
-        .map(|(i, v)| {
-            pos2(
-                x0 + dx * i as f32,
-                rect.bottom() - (v / max).clamp(0.0, 1.0) * rect.height(),
-            )
-        })
-        .collect();
-    if fill_alpha > 0.005 {
-        let mut mesh = Mesh::default();
-        let top = color.gamma_multiply(fill_alpha.clamp(0.0, 1.0));
-        let bot = color.gamma_multiply(0.0);
-        for (i, pt) in pts.iter().enumerate() {
-            mesh.vertices.push(Vertex {
-                pos: *pt,
-                uv: WHITE_UV,
-                color: top,
-            });
-            mesh.vertices.push(Vertex {
-                pos: pos2(pt.x, rect.bottom()),
-                uv: WHITE_UV,
-                color: bot,
-            });
-            if i > 0 {
-                let b = (i as u32 - 1) * 2;
-                mesh.add_triangle(b, b + 1, b + 2);
-                mesh.add_triangle(b + 1, b + 3, b + 2);
-            }
-        }
-        p.add(Shape::mesh(mesh));
-    }
-    p.add(PathShape::line(pts, Stroke::new(stroke_w.max(0.5), color)));
-}
-
 /// Style-aware 270° ring gauge driven by DesignTokens::bar_style.
 pub fn ring_for(
     p: &Painter,

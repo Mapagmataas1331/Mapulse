@@ -79,6 +79,7 @@ fn mins(m: f32) -> String {
 
 pub(super) fn ups(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
     let k = c.k;
+    let d = c.design;
     let sn = ups::snap()?;
     let cfg = &c.cfg.ups;
     let r = match (sn.state, sn.last) {
@@ -96,13 +97,13 @@ pub(super) fn ups(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
                 _ => ("Looking for a UPS", ""),
             };
             let s = (body.height() * 0.35).min(40.0 * k);
-            icon(p, body.center() - vec2(0.0, s * 0.45), s, DIM);
+            icon(p, body.center() - vec2(0.0, s * 0.45), s, d.dim);
             p.text(
                 body.center() + vec2(0.0, s * 0.35),
                 Align2::CENTER_TOP,
                 msg,
                 ui_font(12.0 * k),
-                DIM,
+                d.dim,
             );
             return (!hint.is_empty()).then(|| hint.to_string());
         }
@@ -110,7 +111,7 @@ pub(super) fn ups(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
     let e = ups::estimate(cfg, &sn.info, &r);
     let th = &c.cfg.thresholds;
     let (word, lvl) = ups::status(&r);
-    let scol = [GOOD, WARM, CRIT][lvl as usize];
+    let scol = [d.good, d.warm, d.crit][lvl as usize];
 
     // header: icon + chip on the right, runtime on the left
     let ih = (20.0 * k).clamp(14.0, 30.0);
@@ -133,7 +134,7 @@ pub(super) fn ups(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
             Align2::LEFT_CENTER,
             &t,
             ui_font((11.0 * k).clamp(9.0, 14.0)),
-            DIM.gamma_multiply(c.labels.max(0.5)),
+            d.dim.gamma_multiply(c.labels.max(0.5)),
             body.width() * 0.5,
         );
     }
@@ -141,32 +142,32 @@ pub(super) fn ups(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
 
     let tcol = |t: f32| {
         if t >= cfg.temp_crit {
-            CRIT
+            d.crit
         } else if t >= cfg.temp_warn {
-            WARM
+            d.warm
         } else {
-            COOL
+            d.cool
         }
     };
     let lcol = |l: f32| {
         if l >= cfg.load_crit {
-            CRIT
+            d.crit
         } else if l >= cfg.load_warn {
-            WARM
+            d.warm
         } else {
-            load_color(th, l)
+            d.load_color(th, l)
         }
     };
     let mut stats = vec![
         Stat {
             label: "IN",
             value: format!("{:.0} V", r.in_v),
-            color: if r.flags.on_battery() { CRIT } else { GOOD },
+            color: if r.flags.on_battery() { d.crit } else { d.good },
         },
         Stat {
             label: "OUT",
             value: format!("{:.0} V", r.out_v),
-            color: ACCENT,
+            color: d.accent,
         },
         Stat {
             label: "LOAD",
@@ -179,11 +180,11 @@ pub(super) fn ups(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
             label: if measured { "BATTERY" } else { "BATT EST" },
             value: format!("{ch:.0}%"),
             color: if ch < 30.0 {
-                CRIT
+                d.crit
             } else if ch < 60.0 {
-                WARM
+                d.warm
             } else {
-                GOOD
+                d.good
             },
         });
     }
@@ -195,34 +196,34 @@ pub(super) fn ups(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         });
     }
     let sr = Rect::from_min_max(pos2(body.left(), y), body.max);
-    y += super::oc::strip(p, sr, &stats, k, c.labels) + 8.0 * k;
+    y += super::oc::strip(p, sr, &stats, k, c.labels, &d) + 8.0 * k;
 
     let mut rows = vec![
-        Row::new("Load W (est.)", format!("~{:.0} W", e.w), ACCENT),
-        Row::new("Load VA (est.)", format!("~{:.0} VA", e.va), ACCENT),
-        Row::new("Battery", format!("{:.1} V", r.batt_v), GOOD),
-        Row::new("Frequency", format!("{:.1} Hz", r.hz), COOL),
+        Row::new("Load W (est.)", format!("~{:.0} W", e.w), d.accent),
+        Row::new("Load VA (est.)", format!("~{:.0} VA", e.va), d.accent),
+        Row::new("Battery", format!("{:.1} V", r.batt_v), d.good),
+        Row::new("Frequency", format!("{:.1} Hz", r.hz), d.cool),
     ];
     if let Some(f) = r.fault_v {
-        rows.push(Row::new("Last glitch", format!("{f:.0} V"), DIM));
+        rows.push(Row::new("Last glitch", format!("{f:.0} V"), d.dim));
     }
     rows.push(Row::new(
         "Beeper",
         if r.flags.beeper() { "On" } else { "Off" }.into(),
-        if r.flags.beeper() { GOOD } else { DIM },
+        if r.flags.beeper() { d.good } else { d.dim },
     ));
     if r.flags.avr() {
-        rows.push(Row::new("AVR", "Active".into(), WARM));
+        rows.push(Row::new("AVR", "Active".into(), d.warm));
     }
     if let Some(o) = &sn.test {
         let (t, col) = match o {
-            ups::TestOutcome::Passed(_) => ("Passed", GOOD),
-            ups::TestOutcome::Failed(_) => ("Failed", CRIT),
-            ups::TestOutcome::Unknown(_) => ("No result", WARM),
+            ups::TestOutcome::Passed(_) => ("Passed", d.good),
+            ups::TestOutcome::Failed(_) => ("Failed", d.crit),
+            ups::TestOutcome::Unknown(_) => ("No result", d.warm),
         };
         rows.push(Row::new("Self-test", t.into(), col));
     } else if sn.testing {
-        rows.push(Row::new("Self-test", "Running".into(), WARM));
+        rows.push(Row::new("Self-test", "Running".into(), d.warm));
     }
 
     // leave room for the temperature trend when the tile is tall enough

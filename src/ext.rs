@@ -1374,18 +1374,18 @@ fn tone_color(t: Tone) -> Color32 {
     }
 }
 
-fn parse_color(tone: &str, default: Color32) -> Color32 {
+fn parse_color_for(d: &crate::theme::DesignTokens, tone: &str, default: Color32) -> Color32 {
     match tone {
-        "ok" | "good" => GOOD,
-        "warn" => WARM,
-        "hot" => HOT,
-        "bad" | "crit" => CRIT,
-        "idle" | "dim" => DIM,
-        "accent" => ACCENT,
-        "cool" => COOL,
-        "cold" => COLD,
-        "down" => DOWN,
-        "up" => UP,
+        "ok" | "good" => d.good,
+        "warn" => d.warm,
+        "hot" => d.hot,
+        "bad" | "crit" => d.crit,
+        "idle" | "dim" => d.dim,
+        "accent" => d.accent,
+        "cool" => d.cool,
+        "cold" => d.cold,
+        "down" => d.down,
+        "up" => d.up,
         s if s.len() == 7 && s.starts_with('#') => {
             let r = u8::from_str_radix(&s[1..3], 16).ok();
             let g = u8::from_str_radix(&s[3..5], 16).ok();
@@ -1397,6 +1397,15 @@ fn parse_color(tone: &str, default: Color32) -> Color32 {
         }
         _ => default,
     }
+}
+
+#[cfg(test)]
+fn parse_color(tone: &str, default: Color32) -> Color32 {
+    parse_color_for(
+        &crate::theme::design_tokens(crate::config::Design::Classic, false),
+        tone,
+        default,
+    )
 }
 
 fn alert_color(level: AlertLevel) -> Color32 {
@@ -1702,9 +1711,9 @@ pub fn paint(
             let cx = x + (i % 2) as f32 * cw;
             let cy = top + (i / 2) as f32 * rh + rh * 0.5;
             let lc = match hint.as_str() {
-                "down" => DOWN,
-                "up" => UP,
-                _ => DIM,
+                "down" => c.design.down,
+                "up" => c.design.up,
+                _ => c.design.dim,
             };
             let lr = crate::widgets::text(
                 p,
@@ -1742,7 +1751,7 @@ pub fn paint(
         for (i, ring) in v.rings.iter().enumerate() {
             let cx = x + (i as f32 + 0.5) * cw;
             let cy = y + rad + thick * 0.5;
-            let col = parse_color(&ring.tone, ACCENT);
+            let col = parse_color_for(&c.design, &ring.tone, c.design.accent);
             crate::widgets::ring_for(
                 p,
                 pos2(cx, cy),
@@ -1822,7 +1831,7 @@ pub fn paint(
                 p,
                 br,
                 b.frac,
-                parse_color(&b.tone, c.design.accent),
+                parse_color_for(&c.design, &b.tone, c.design.accent),
                 &c.design,
             );
             y += row_h;
@@ -1830,7 +1839,7 @@ pub fn paint(
     }
     if !v.graph.is_empty() && bottom - y > 18.0 {
         let gr = Rect::from_min_max(pos2(x, y + 2.0), pos2(body.right(), bottom));
-        let colors = [DOWN, UP, GOOD, WARM];
+        let colors = [c.design.down, c.design.up, c.design.good, c.design.warm];
         let sensors: Vec<_> = v
             .graph
             .iter()
@@ -1840,7 +1849,7 @@ pub fn paint(
         let max = peak.max(1024.0) * 1.15;
         p.line_segment(
             [pos2(gr.left(), gr.bottom()), pos2(gr.right(), gr.bottom())],
-            egui::Stroke::new(1.0, FAINT),
+            egui::Stroke::new(1.0, c.design.faint),
         );
         for (s, col) in sensors.iter().zip(colors) {
             crate::widgets::sparkline_for(p, gr, &s.hist, max, col, &c.design);
@@ -2008,17 +2017,16 @@ pub fn interact(ui: &mut Ui, enabled: bool) {
             send_select(&open.ext, &open.id, idx, &val);
             host().open_select = None;
             ui.ctx().request_repaint();
-        } else if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            host().open_select = None;
-        } else if !opened_now
-            && !pill_clicked
-            && ui.input(|i| i.pointer.any_pressed())
-            && ui.input(|i| {
-                i.pointer
-                    .press_origin()
-                    .or_else(|| i.pointer.interact_pos())
-                    .is_some_and(|pos| !popup_rect.contains(pos) && !open.anchor.contains(pos))
-            })
+        } else if ui.input(|i| i.key_pressed(egui::Key::Escape))
+            || (!opened_now
+                && !pill_clicked
+                && ui.input(|i| i.pointer.any_pressed())
+                && ui.input(|i| {
+                    i.pointer
+                        .press_origin()
+                        .or_else(|| i.pointer.interact_pos())
+                        .is_some_and(|pos| !popup_rect.contains(pos) && !open.anchor.contains(pos))
+                }))
         {
             host().open_select = None;
         }
@@ -2028,6 +2036,8 @@ pub fn interact(ui: &mut Ui, enabled: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    static INTERACT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn index_filters_foreign_urls() {
@@ -2251,6 +2261,7 @@ version = "1"
 
     #[test]
     fn interact_registers_button_and_select_for_click_through() {
+        let _lock = INTERACT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let ctx = egui::Context::default();
         let btn_rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(80.0, 24.0));
         let sel_rect = Rect::from_min_size(pos2(10.0, 50.0), vec2(120.0, 24.0));
@@ -2286,6 +2297,7 @@ version = "1"
 
     #[test]
     fn open_select_popup_registers_click_through_and_closes_when_disabled() {
+        let _lock = INTERACT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let ctx = egui::Context::default();
         let sel_rect = Rect::from_min_size(pos2(10.0, 50.0), vec2(180.0, 24.0));
         {

@@ -101,6 +101,7 @@ pub struct MapulseApp {
     no_save: bool,
     /// last pointer/keyboard activity over the window (OLED idle timers)
     last_input: Instant,
+    last_visual_design: Option<(Design, bool)>,
     /// eased OLED brightness and title/label opacity, 0..1
     oled_dim: f32,
     oled_labels: f32,
@@ -256,6 +257,7 @@ impl MapulseApp {
             setup_job: None,
             // MAPULSE_NO_SETUP=1: never prompt automatically (testing)
             setup_tried: std::env::var_os("MAPULSE_NO_SETUP").is_some(),
+            last_visual_design: None,
             setup_msg: None,
             open_fans: std::env::var("MAPULSE_OPEN_SETTINGS").is_ok_and(|v| v == "fans"),
             frame_fix: 3,
@@ -579,6 +581,21 @@ impl MapulseApp {
             }
         } else {
             self.dirty_at = None;
+        }
+    }
+
+    pub(crate) fn design_tokens(&self) -> theme::DesignTokens {
+        let black = self.cfg.oled.enabled && self.cfg.oled.pure_black;
+        theme::design_tokens(self.cfg.appearance.design, black)
+    }
+
+    pub(crate) fn sync_visuals(&mut self, ctx: &egui::Context) {
+        let black = self.cfg.oled.enabled && self.cfg.oled.pure_black;
+        let key = (self.cfg.appearance.design, black);
+        if self.last_visual_design != Some(key) {
+            let d = theme::design_tokens(key.0, key.1);
+            theme::apply_visuals_for(ctx, &d);
+            self.last_visual_design = Some(key);
         }
     }
 
@@ -957,6 +974,7 @@ impl MapulseApp {
     }
 
     pub fn logic(&mut self, ctx: &egui::Context) {
+        self.sync_visuals(ctx);
         self.handle_actions(ctx);
         if self.hotkey_applied.as_deref() != Some(self.cfg.behavior.hotkey.as_str()) {
             self.hotkey_ok = win::set_hotkey(self.hwnd, &self.cfg.behavior.hotkey);
@@ -1402,7 +1420,7 @@ impl MapulseApp {
             }
 
             if self.edit {
-                let accent = theme::ACCENT;
+                let accent = design.accent;
                 let sel = self.selected == Some(t.id);
                 painter.rect_stroke(
                     rect,

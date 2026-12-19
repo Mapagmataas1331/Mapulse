@@ -10,7 +10,14 @@ use super::*;
 use crate::sensors::limits;
 
 /// Headline numbers across the top of a tile. Returns the height used.
-pub(super) fn strip(p: &Painter, r: Rect, stats: &[Stat], k: f32, labels: f32) -> f32 {
+pub(super) fn strip(
+    p: &Painter,
+    r: Rect,
+    stats: &[Stat],
+    k: f32,
+    labels: f32,
+    d: &DesignTokens,
+) -> f32 {
     if stats.is_empty() || r.width() < 40.0 {
         return 0.0;
     }
@@ -48,8 +55,8 @@ pub(super) fn strip(p: &Painter, r: Rect, stats: &[Stat], k: f32, labels: f32) -
             unit,
             num_font(fs),
             num_font(fs),
-            TEXT,
-            TEXT,
+            d.text,
+            d.text,
             col_w - 8.0,
         );
     }
@@ -141,7 +148,7 @@ pub(super) fn cpu_detail(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String>
     let mut stats = vec![Stat {
         label: "LOAD",
         value: load.map_or("—".into(), |v| format!("{v:.0}%")),
-        color: load.map_or(DIM, |v| load_color(th, v)),
+        color: load.map_or(c.design.dim, |v| c.design.load_color(th, v)),
     }];
     let (lo, hi, n) = core_clocks(s);
     let eff = s.val(Role::CpuClock);
@@ -152,21 +159,21 @@ pub(super) fn cpu_detail(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String>
             (None, n) if n > 0 => fmt_clock(hi),
             _ => "—".into(),
         },
-        color: COOL,
+        color: c.design.cool,
     });
     stats.push(Stat {
         label: "TEMP",
         value: temp.map_or("—".into(), |v| fmt_temp(c.cfg, v)),
-        color: temp.map_or(DIM, |v| temp_color(th, v)),
+        color: temp.map_or(c.design.dim, |v| c.design.temp_color(th, v)),
     });
     if let Some(w) = s.val(Role::CpuPower) {
         stats.push(Stat {
             label: "POWER",
             value: watts(w),
-            color: ACCENT,
+            color: c.design.accent,
         });
     }
-    let used = strip(p, body, &stats, c.k, c.labels);
+    let used = strip(p, body, &stats, c.k, c.labels, &c.design);
 
     let mut rows = Vec::new();
     if n > 0 {
@@ -175,20 +182,24 @@ pub(super) fn cpu_detail(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String>
         } else {
             format!("{:.2}–{:.2} GHz", lo / 1000.0, hi / 1000.0)
         };
-        rows.push(Row::new(&format!("{n} cores"), v, COOL));
+        rows.push(Row::new(&format!("{n} cores"), v, c.design.cool));
     }
     if let Some(v) = s.val(Role::CpuVcore) {
-        rows.push(Row::new("Vcore", volts(v), WARM));
+        rows.push(Row::new("Vcore", volts(v), c.design.warm));
     }
     if let Some(t) = core_max_temp(s) {
-        rows.push(Row::new("Hottest", fmt_temp(c.cfg, t), temp_color(th, t)));
+        rows.push(Row::new(
+            "Hottest",
+            fmt_temp(c.cfg, t),
+            c.design.temp_color(th, t),
+        ));
     }
     if let Some(w) = s
         .fresh()
         .find(|x| x.kind == Kind::Power && (x.name == "CPU Cores" || x.name == "Cores"))
         .map(|x| x.value)
     {
-        rows.push(Row::new("Cores", watts(w), ACCENT));
+        rows.push(Row::new("Cores", watts(w), c.design.accent));
     }
     if let Some(f) = fans::cpu_fan(c.cfg, s) {
         let mut r = Row::new(
@@ -229,12 +240,12 @@ pub(super) fn cpu_detail(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String>
 }
 
 /// Clock limiter pills: what holds the GPU back right now.
-fn limiter_pills(p: &Painter, r: Rect, bits: u32, k: f32) {
+fn limiter_pills(p: &Painter, r: Rect, bits: u32, k: f32, d: &DesignTokens) {
     let items = [
-        ("POWER", limits::POWER, WARM),
-        ("THERMAL", limits::THERMAL, CRIT),
-        ("HW SLOW", limits::HW, CRIT),
-        ("IDLE", limits::IDLE, COOL),
+        ("POWER", limits::POWER, d.warm),
+        ("THERMAL", limits::THERMAL, d.crit),
+        ("HW SLOW", limits::HW, d.crit),
+        ("IDLE", limits::IDLE, d.cool),
     ];
     let fs = (9.5 * k).clamp(8.5, 12.0);
     let h = (fs * 1.7).min(r.height());
@@ -284,17 +295,17 @@ pub(super) fn gpu_detail(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String>
         Stat {
             label: "LOAD",
             value: load.map_or("—".into(), |v| format!("{v:.0}%")),
-            color: load.map_or(DIM, |v| load_color(th, v)),
+            color: load.map_or(c.design.dim, |v| c.design.load_color(th, v)),
         },
         Stat {
             label: "CORE",
             value: s.val(Role::GpuClock).map_or("—".into(), fmt_clock),
-            color: COOL,
+            color: c.design.cool,
         },
         Stat {
             label: "TEMP",
             value: temp.map_or("—".into(), |v| fmt_temp(c.cfg, v)),
-            color: temp.map_or(DIM, |v| temp_color(th, v)),
+            color: temp.map_or(c.design.dim, |v| c.design.temp_color(th, v)),
         },
     ];
     if let Some(w) = power {
@@ -310,11 +321,11 @@ pub(super) fn gpu_detail(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String>
             color: col,
         });
     }
-    let used = strip(p, body, &stats, c.k, c.labels);
+    let used = strip(p, body, &stats, c.k, c.labels, &c.design);
 
     let mut rows = Vec::new();
     if let Some(v) = s.val(Role::GpuMemClock) {
-        rows.push(Row::new("Memory", fmt_clock(v), COOL));
+        rows.push(Row::new("Memory", fmt_clock(v), c.design.cool));
     }
     if let (Some(w), Some(l)) = (power, limit) {
         rows.push(Row::new(
@@ -324,7 +335,7 @@ pub(super) fn gpu_detail(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String>
         ));
     }
     if let Some(v) = s.val(Role::GpuVoltage) {
-        rows.push(Row::new("Voltage", volts(v), WARM));
+        rows.push(Row::new("Voltage", volts(v), c.design.warm));
     }
     if let Some(h) = s.role(Role::GpuHotspot) {
         rows.push(temp_row(c, "Hot spot", Some(h)));
@@ -337,11 +348,11 @@ pub(super) fn gpu_detail(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String>
         rows.push(Row::new(
             "VRAM",
             format!("{:.1}/{:.0} GB", gb(u), gb(t)),
-            load_color(th, u / t.max(1.0) * 100.0),
+            c.design.load_color(th, u / t.max(1.0) * 100.0),
         ));
     }
     if let Some(ps) = s.val(Role::GpuPState) {
-        rows.push(Row::new("P-state", format!("P{ps:.0}"), DIM));
+        rows.push(Row::new("P-state", format!("P{ps:.0}"), c.design.dim));
     }
     if let Some(f) = s.role(Role::GpuFanRpm) {
         let mut r = Row::new(
@@ -367,7 +378,7 @@ pub(super) fn gpu_detail(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String>
         && foot_h > 0.0
     {
         let fr = Rect::from_min_max(pos2(rest.left(), rest.bottom() - foot_h), rest.max);
-        limiter_pills(p, fr, b, c.k);
+        limiter_pills(p, fr, b, c.k, &c.design);
     }
     let rr = Rect::from_min_max(
         rest.min,
@@ -388,9 +399,9 @@ pub(super) fn gpu_detail(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String>
 pub(super) fn power(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
     let s = c.store;
     let parts: Vec<(&str, f32, Color32)> = [
-        ("CPU", s.role(Role::CpuPower), COOL),
-        ("GPU", s.role(Role::GpuPower), GOOD),
-        ("DRAM", s.role(Role::DramPower), ACCENT),
+        ("CPU", s.role(Role::CpuPower), c.design.cool),
+        ("GPU", s.role(Role::GpuPower), c.design.good),
+        ("DRAM", s.role(Role::DramPower), c.design.accent),
     ]
     .into_iter()
     .filter_map(|(n, x, col)| x.map(|x| (n, x.value, col)))
@@ -402,7 +413,7 @@ pub(super) fn power(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
             Align2::CENTER_CENTER,
             "No power sensors",
             ui_font(12.0 * c.k),
-            DIM,
+            c.design.dim,
         );
         return Some("CPU package and GPU board power need the sensor service / NVML".into());
     }
@@ -464,8 +475,8 @@ pub(super) fn power(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
     let fs = (30.0 * k)
         .min(left.height() * if wide { 0.6 } else { 0.32 })
         .max(14.0);
-    let g = p.layout_no_wrap(format!("{total:.0}"), num_font(fs), TEXT);
-    let ug = p.layout_no_wrap("W".into(), num_font(fs * 0.45), DIM);
+    let g = p.layout_no_wrap(format!("{total:.0}"), num_font(fs), c.design.text);
+    let ug = p.layout_no_wrap("W".into(), num_font(fs * 0.45), c.design.dim);
     let (_, nr) = widgets::ink_overhang(&g);
     let (ul, _) = widgets::ink_overhang(&ug);
     let gap = 3.0 + nr + ul;
@@ -474,7 +485,7 @@ pub(super) fn power(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
     } else {
         left.top()
     };
-    p.galley(pos2(left.left(), gy), g.clone(), TEXT);
+    p.galley(pos2(left.left(), gy), g.clone(), c.design.text);
     p.galley(
         pos2(
             left.left() + g.size().x + gap,
