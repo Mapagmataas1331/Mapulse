@@ -259,3 +259,28 @@ even while the Mapulse window is hidden:
   `Device name`, `MQTT username`, `MQTT interval (s)`,
   `HA MQTT Discovery`, and `Sensor filter` (glob or comma-separated
   patterns, default `*`).
+
+## In-Game OSD extension
+
+`extensions/osd`, Windows and Linux (Protocol v2). Subscribes to Mapulse's live
+core hardware sensors via `sub` and streams formatted telemetry to an in-game
+overlay even while the Mapulse window is hidden:
+
+- **Windows (RTSS):** opens RivaTuner Statistics Server's existing
+  `RTSSSharedMemoryV2` mapping, validates its header and bounds, claims a
+  dedicated slot owned by `Mapulse` (configurable), writes formatted text into
+  `szOSD` / `szOSDEx`, and bumps `dwOSDFrame`. Releases and clears the slot
+  automatically on disable, Clear OSD, or exit so no stale text is left on
+  screen.
+- **Linux (MangoHud):** writes live formatted telemetry atomically to
+  `$XDG_RUNTIME_DIR/mapulse-osd.txt` (falling back to `/tmp/mapulse-osd.txt`),
+  manages a standalone `~/.config/MangoHud/mapulse.conf` snippet without
+  touching `MangoHud.conf`, and removes the runtime file on disable or exit.
+- **Presets & custom templates:** inline selector for `Compact`, `Gaming`,
+  `Thermals`, and `Custom` layouts (`{@cpu.temp}`, `{@gpu.load}`,
+  `{@ram.used}`, etc., with `\n` for line breaks and automatic omission of
+  missing sensors), optional RTSS `<C0>`/`<C1>`/`<C2>` color tags, and exported
+  readings (`ext.osd.active`, `updates`, `sensors`).
+- **Settings:** `Enable OSD`, `Layout preset`, `Refresh interval`
+  (`250 ms`, `500 ms`, `1000 ms`, `2000 ms`; default `1000 ms`),
+  `RTSS slot owner`, `Custom template`, and `RTSS color tags`.

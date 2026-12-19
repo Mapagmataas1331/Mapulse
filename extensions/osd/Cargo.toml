@@ -1,0 +1,11 @@
+[package]
+name = "mapulse-ext-osd"
+version = "0.1.0"
+edition = "2024"
+description = "In-Game OSD bridge extension for Mapulse: RTSS on Windows and MangoHud on Linux"
+license-file = "../../LICENSE"
+publish = false
+
+[[bin]]
+name = "mapulse-ext-osd"
+path = "src/main.rs"

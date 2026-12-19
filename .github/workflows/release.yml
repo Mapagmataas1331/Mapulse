@@ -52,7 +52,7 @@ jobs:
           mkdir -p out
           for a in x86_64 aarch64; do
             cargo zigbuild --release --target $a-unknown-linux-gnu.2.28
-            cargo zigbuild --release -p mapulse-ext-cooling -p mapulse-ext-wireguard-tailscale -p mapulse-ext-audio -p mapulse-ext-containers -p mapulse-ext-exporter --target $a-unknown-linux-gnu.2.28
+            cargo zigbuild --release -p mapulse-ext-cooling -p mapulse-ext-wireguard-tailscale -p mapulse-ext-audio -p mapulse-ext-containers -p mapulse-ext-exporter -p mapulse-ext-osd -p mapulse-ext-osd --target $a-unknown-linux-gnu.2.28
             d=mapulse-linux-$a
             mkdir -p $d
             cp target/$a-unknown-linux-gnu/release/mapulse LICENSE THIRD_PARTY.md $d/
@@ -63,6 +63,7 @@ jobs:
             cp target/$a-unknown-linux-gnu/release/mapulse-ext-audio out/mapulse-ext-audio-linux-$a
             cp target/$a-unknown-linux-gnu/release/mapulse-ext-containers out/mapulse-ext-containers-linux-$a
             cp target/$a-unknown-linux-gnu/release/mapulse-ext-exporter out/mapulse-ext-exporter-linux-$a
+            cp target/$a-unknown-linux-gnu/release/mapulse-ext-osd out/mapulse-ext-osd-linux-$a
           done
           ls -la out
       - uses: actions/upload-artifact@v4
@@ -129,7 +130,7 @@ jobs:
 
       - name: Build extensions
         if: steps.v.outputs.skip != 'true'
-        run: cargo build --release -p mapulse-ext-openvpn -p mapulse-ext-cooling -p mapulse-ext-wireguard-tailscale -p mapulse-ext-audio -p mapulse-ext-containers -p mapulse-ext-exporter
+        run: cargo build --release -p mapulse-ext-openvpn -p mapulse-ext-cooling -p mapulse-ext-wireguard-tailscale -p mapulse-ext-audio -p mapulse-ext-containers -p mapulse-ext-exporter -p mapulse-ext-osd
 
       - uses: actions/download-artifact@v4
         if: steps.v.outputs.skip != 'true'
@@ -247,8 +248,25 @@ jobs:
               "sha256 = `"$((Get-FileHash $exp -Algorithm SHA256).Hash.ToLower())`"",
               "size = $((Get-Item $exp).Length)", ""
           }
+          Copy-Item target\release\mapulse-ext-osd.exe $out
+          Copy-Item linux\mapulse-ext-osd-linux-* $out
+          $osdv = (Select-String -Path extensions\osd\Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $ext += "[[extension]]", "id = `"osd`"", "name = `"In-Game OSD`"",
+            "description = `"In-game OSD bridge for RivaTuner Statistics Server (RTSS) on Windows and MangoHud on Linux.`"",
+            "version = `"$osdv`"", ""
+          foreach ($entry in @(
+            @{ target = "windows-x86_64"; file = "mapulse-ext-osd.exe" },
+            @{ target = "linux-x86_64";   file = "mapulse-ext-osd-linux-x86_64" },
+            @{ target = "linux-aarch64";  file = "mapulse-ext-osd-linux-aarch64" }
+          )) {
+            $osdp = "$out\$($entry.file)"
+            $osdh = (Get-FileHash $osdp -Algorithm SHA256).Hash.ToLower()
+            $ext += "[[extension.files]]", "target = `"$($entry.target)`"",
+              "url = `"$base/$($entry.file)`"", "sha256 = `"$osdh`"",
+              "size = $((Get-Item $osdp).Length)", ""
+          }
           [IO.File]::WriteAllText("$PWD\$out\extensions.toml", ($ext -join "`n"))
-          $files = @("mapulse.exe", "mapulse-sensord.exe", "Mapulse-windows-x64.zip", "mapulse-ext-openvpn.exe", "mapulse-ext-cooling.exe", "mapulse-ext-wireguard-tailscale.exe", "mapulse-ext-audio.exe", "mapulse-ext-containers.exe", "mapulse-ext-exporter.exe", "extensions.toml") + (Get-ChildItem linux\* | ForEach-Object { $_.Name })
+          $files = @("mapulse.exe", "mapulse-sensord.exe", "Mapulse-windows-x64.zip", "mapulse-ext-openvpn.exe", "mapulse-ext-cooling.exe", "mapulse-ext-wireguard-tailscale.exe", "mapulse-ext-audio.exe", "mapulse-ext-containers.exe", "mapulse-ext-exporter.exe", "mapulse-ext-osd.exe", "extensions.toml") + (Get-ChildItem linux\* | ForEach-Object { $_.Name })
           $sums = foreach ($f in $files) { "$((Get-FileHash "$out\$f" -Algorithm SHA256).Hash.ToLower())  $f" }
           [IO.File]::WriteAllText("$PWD\$out\SHA256SUMS", (($sums -join "`n") + "`n"))
           $base = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag"

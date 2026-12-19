@@ -8,7 +8,7 @@ build = "build.rs"
 
 [workspace]
 # official extensions (docs/extensions.md), built and released with the app
-members = ["extensions/openvpn", "extensions/cooling", "extensions/wireguard-tailscale", "extensions/audio", "extensions/containers", "extensions/exporter"]
+members = ["extensions/openvpn", "extensions/cooling", "extensions/wireguard-tailscale", "extensions/audio", "extensions/containers", "extensions/exporter", "extensions/osd"]
 
 [dependencies]
 egui = "0.37"

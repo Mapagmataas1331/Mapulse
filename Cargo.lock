@@ -1387,6 +1387,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mapulse-ext-osd"
+version = "0.1.0"
+
+[[package]]
 name = "mapulse-ext-wireguard-tailscale"
 version = "0.1.0"
 
