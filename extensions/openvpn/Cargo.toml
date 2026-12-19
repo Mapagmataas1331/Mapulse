@@ -1,6 +1,6 @@
 [package]
 name = "mapulse-ext-openvpn"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 description = "OpenVPN extension for Mapulse: status, speed and connect / disconnect in a tile"
 license-file = "../../LICENSE"
