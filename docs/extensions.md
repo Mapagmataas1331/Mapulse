@@ -215,3 +215,24 @@ default).
   `pactl`.
 - **Settings:** `Volume step` (`1%`, `2%`, `5%`, `10%`; default `5%`),
   `Switch output device` (default on), and `Switch input device` (default off).
+
+## Containers extension
+
+`extensions/containers`, Windows and Linux (Protocol v2). Monitors and controls
+local Docker and Podman containers through their CLI tools with zero external
+dependencies.
+
+- **Runtime auto-detection:** detects `docker` and `podman` automatically (or
+  locks to a chosen runtime in Settings) and degrades cleanly to an idle state
+  when no daemon is running.
+- **Live gauges & controls:** displays running / total counts, an inline
+  container selector, live CPU and memory progress bars, contextual Start /
+  Stop and Restart buttons, and exported sensor readings
+  (`ext.containers.running`, `total`, `cpu_pct`, `mem_pct`).
+- **Health & exit alerts:** optionally raises a warning tile alert if a
+  previously running container exits unexpectedly, enters a restart loop, or
+  reports an unhealthy status, and clears automatically on recovery or manual
+  stop.
+- **Settings:** `Runtime` (`Auto`, `Docker`, `Podman`), `Refresh interval`
+  (`2 s`, `5 s`, `10 s`, `30 s`; default `5 s`), and `Alert on exit or
+  unhealthy` (default on).

@@ -52,7 +52,7 @@ jobs:
           mkdir -p out
           for a in x86_64 aarch64; do
             cargo zigbuild --release --target $a-unknown-linux-gnu.2.28
-            cargo zigbuild --release -p mapulse-ext-cooling -p mapulse-ext-wireguard-tailscale -p mapulse-ext-audio --target $a-unknown-linux-gnu.2.28
+            cargo zigbuild --release -p mapulse-ext-cooling -p mapulse-ext-wireguard-tailscale -p mapulse-ext-audio -p mapulse-ext-containers --target $a-unknown-linux-gnu.2.28
             d=mapulse-linux-$a
             mkdir -p $d
             cp target/$a-unknown-linux-gnu/release/mapulse LICENSE THIRD_PARTY.md $d/
@@ -61,6 +61,7 @@ jobs:
             cp target/$a-unknown-linux-gnu/release/mapulse-ext-cooling out/mapulse-ext-cooling-linux-$a
             cp target/$a-unknown-linux-gnu/release/mapulse-ext-wireguard-tailscale out/mapulse-ext-wireguard-tailscale-linux-$a
             cp target/$a-unknown-linux-gnu/release/mapulse-ext-audio out/mapulse-ext-audio-linux-$a
+            cp target/$a-unknown-linux-gnu/release/mapulse-ext-containers out/mapulse-ext-containers-linux-$a
           done
           ls -la out
       - uses: actions/upload-artifact@v4
@@ -127,7 +128,7 @@ jobs:
 
       - name: Build extensions
         if: steps.v.outputs.skip != 'true'
-        run: cargo build --release -p mapulse-ext-openvpn -p mapulse-ext-cooling -p mapulse-ext-wireguard-tailscale -p mapulse-ext-audio
+        run: cargo build --release -p mapulse-ext-openvpn -p mapulse-ext-cooling -p mapulse-ext-wireguard-tailscale -p mapulse-ext-audio -p mapulse-ext-containers
 
       - uses: actions/download-artifact@v4
         if: steps.v.outputs.skip != 'true'
@@ -211,8 +212,25 @@ jobs:
               "sha256 = `"$((Get-FileHash $ap -Algorithm SHA256).Hash.ToLower())`"",
               "size = $((Get-Item $ap).Length)", ""
           }
+          Copy-Item target\release\mapulse-ext-containers.exe $out
+          Copy-Item linux\mapulse-ext-containers-linux-* $out
+          $ctv = (Select-String -Path extensions\containers\Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $ext += "[[extension]]", "id = `"containers`"", "name = `"Containers`"",
+            "description = `"Docker and Podman container status, CPU/memory gauges, start/stop/restart controls and health alerts.`"",
+            "version = `"$ctv`"", ""
+          foreach ($entry in @(
+            @{ target = "windows-x86_64"; file = "mapulse-ext-containers.exe" },
+            @{ target = "linux-x86_64";   file = "mapulse-ext-containers-linux-x86_64" },
+            @{ target = "linux-aarch64";  file = "mapulse-ext-containers-linux-aarch64" }
+          )) {
+            $ctp = "$out\$($entry.file)"
+            $ext += "[[extension.files]]", "target = `"$($entry.target)`"",
+              "url = `"https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($entry.file)`"",
+              "sha256 = `"$((Get-FileHash $ctp -Algorithm SHA256).Hash.ToLower())`"",
+              "size = $((Get-Item $ctp).Length)", ""
+          }
           [IO.File]::WriteAllText("$PWD\$out\extensions.toml", ($ext -join "`n"))
-          $files = @("mapulse.exe", "mapulse-sensord.exe", "Mapulse-windows-x64.zip", "mapulse-ext-openvpn.exe", "mapulse-ext-cooling.exe", "mapulse-ext-wireguard-tailscale.exe", "mapulse-ext-audio.exe", "extensions.toml") + (Get-ChildItem linux\* | ForEach-Object { $_.Name })
+          $files = @("mapulse.exe", "mapulse-sensord.exe", "Mapulse-windows-x64.zip", "mapulse-ext-openvpn.exe", "mapulse-ext-cooling.exe", "mapulse-ext-wireguard-tailscale.exe", "mapulse-ext-audio.exe", "mapulse-ext-containers.exe", "extensions.toml") + (Get-ChildItem linux\* | ForEach-Object { $_.Name })
           $sums = foreach ($f in $files) { "$((Get-FileHash "$out\$f" -Algorithm SHA256).Hash.ToLower())  $f" }
           [IO.File]::WriteAllText("$PWD\$out\SHA256SUMS", (($sums -join "`n") + "`n"))
           $base = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag"

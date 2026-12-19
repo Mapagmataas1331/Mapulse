@@ -1,0 +1,11 @@
+[package]
+name = "mapulse-ext-containers"
+version = "0.1.0"
+edition = "2024"
+description = "Docker and Podman container monitoring and control extension for Mapulse"
+license-file = "../../LICENSE"
+publish = false
+
+[[bin]]
+name = "mapulse-ext-containers"
+path = "src/main.rs"
