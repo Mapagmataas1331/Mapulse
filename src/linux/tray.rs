@@ -23,6 +23,7 @@ const ID_PRESET: i32 = 4;
 const ID_LOOK: i32 = 10;
 const ID_CUSTOM: i32 = 40;
 const ID_SEP1: i32 = 41;
+const ID_STRIP: i32 = 47;
 const ID_ONTOP: i32 = 42;
 const ID_CLICK: i32 = 43;
 const ID_SEP2: i32 = 44;
@@ -39,6 +40,7 @@ pub struct Tray {
     tx: Sender<Cmd>,
     ontop: Arc<AtomicBool>,
     click: Arc<AtomicBool>,
+    strip: Arc<AtomicBool>,
     tooltip: String,
 }
 
@@ -51,6 +53,7 @@ pub fn create(
     actions: Actions,
     ontop: bool,
     click: bool,
+    strip: bool,
 ) -> Option<Tray> {
     let mut bus = Bus::session().ok()?;
     if !bus.name_has_owner(WATCHER) {
@@ -81,17 +84,20 @@ pub fn create(
     let (tx, rx) = mpsc::channel();
     let ontop = Arc::new(AtomicBool::new(ontop));
     let click = Arc::new(AtomicBool::new(click));
+    let strip = Arc::new(AtomicBool::new(strip));
     let ontop_t = ontop.clone();
     let click_t = click.clone();
+    let strip_t = strip.clone();
     std::thread::Builder::new()
         .name("mapulse-tray".into())
         .stack_size(256 * 1024)
-        .spawn(move || serve(bus, rx, ctx, actions, hwnd, ontop_t, click_t))
+        .spawn(move || serve(bus, rx, ctx, actions, hwnd, ontop_t, click_t, strip_t))
         .ok()?;
     Some(Tray {
         tx,
         ontop,
         click,
+        strip,
         tooltip: String::new(),
     })
 }
@@ -115,6 +121,13 @@ impl Tray {
     }
     pub fn set_click_checked(&self, v: bool) {
         self.click.store(v, Ordering::Relaxed);
+        let _ = self.tx.send(Cmd::RefreshMenu);
+    }
+    pub fn strip_checked(&self) -> bool {
+        self.strip.load(Ordering::Relaxed)
+    }
+    pub fn set_strip_checked(&self, v: bool) {
+        self.strip.store(v, Ordering::Relaxed);
         let _ = self.tx.send(Cmd::RefreshMenu);
     }
 }
@@ -257,7 +270,7 @@ fn check(id: i32, label: &str, on: bool) -> Val {
     )
 }
 
-fn menu_layout(ontop: bool, click: bool) -> Val {
+fn menu_layout(ontop: bool, click: bool, strip: bool) -> Val {
     let looks = crate::looks::all();
     let mut look_items: Vec<Val> = looks
         .iter()
@@ -289,6 +302,7 @@ fn menu_layout(ontop: bool, click: bool) -> Val {
                 look_items,
             ),
             sep(ID_SEP1),
+            check(ID_STRIP, "Compact strip mode", strip),
             check(ID_ONTOP, "Always on top", ontop),
             check(ID_CLICK, "Click-through", click),
             sep(ID_SEP2),
@@ -321,8 +335,8 @@ fn find_item(node: &Val, id: i32) -> Option<Val> {
     None
 }
 
-fn menu_props(id: i32, ontop: bool, click: bool) -> Option<Val> {
-    let layout = menu_layout(ontop, click);
+fn menu_props(id: i32, ontop: bool, click: bool, strip: bool) -> Option<Val> {
+    let layout = menu_layout(ontop, click, strip);
     let item = find_item(&layout, id)?;
     let Val::Struct(fs) = item else { return None };
     fs.get(1).cloned()
@@ -424,6 +438,7 @@ fn ids_of(v: Option<&Val>) -> Vec<i32> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn serve(
     mut bus: Bus,
     rx: Receiver<Cmd>,
@@ -432,6 +447,7 @@ fn serve(
     hwnd: isize,
     ontop: Arc<AtomicBool>,
     click: Arc<AtomicBool>,
+    strip: Arc<AtomicBool>,
 ) {
     let mut tip = String::from("Mapulse");
     let mut rev = 1u32;
@@ -473,11 +489,13 @@ fn serve(
             &mut rev,
             ontop.load(Ordering::Relaxed),
             click.load(Ordering::Relaxed),
+            strip.load(Ordering::Relaxed),
             &ctx,
             &actions,
             hwnd,
             &ontop,
             &click,
+            &strip,
         )
         .is_err()
         {
@@ -487,13 +505,17 @@ fn serve(
 }
 
 fn push(actions: &Actions, ctx: &egui::Context, hwnd: isize, a: Action) {
-    if matches!(a, Action::ToggleEdit | Action::Look(_)) {
+    if matches!(
+        a,
+        Action::ToggleEdit | Action::Look(_) | Action::StripToggled
+    ) {
         win::show(hwnd);
     }
     actions.lock().unwrap().push(a);
     ctx.request_repaint();
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle(
     bus: &mut Bus,
     m: &Msg,
@@ -501,11 +523,13 @@ fn handle(
     rev: &mut u32,
     ontop_v: bool,
     click_v: bool,
+    strip_v: bool,
     ctx: &egui::Context,
     actions: &Actions,
     hwnd: isize,
     ontop: &Arc<AtomicBool>,
     click: &Arc<AtomicBool>,
+    strip: &Arc<AtomicBool>,
 ) -> std::io::Result<()> {
     let iface = m.interface.as_str();
     let member = m.member.as_str();
@@ -574,7 +598,7 @@ fn handle(
         match member {
             "GetLayout" => {
                 let parent = m.i32().unwrap_or(0);
-                let mut layout = menu_layout(ontop_v, click_v);
+                let mut layout = menu_layout(ontop_v, click_v, strip_v);
                 if parent != 0 {
                     layout = find_item(&layout, parent).unwrap_or(layout);
                 }
@@ -587,7 +611,7 @@ fn handle(
                     .filter_map(|id| {
                         Some(Val::Struct(vec![
                             Val::I32(id),
-                            menu_props(id, ontop_v, click_v)?,
+                            menu_props(id, ontop_v, click_v, strip_v)?,
                         ]))
                     })
                     .collect();
@@ -605,7 +629,9 @@ fn handle(
                     Val::Str(s) => Some(s.as_str()),
                     _ => None,
                 });
-                if let (Some(name), Some(Val::Dict(d))) = (name, menu_props(id, ontop_v, click_v)) {
+                if let (Some(name), Some(Val::Dict(d))) =
+                    (name, menu_props(id, ontop_v, click_v, strip_v))
+                {
                     if let Some((_, v)) = d.into_iter().find(|(k, _)| k == name) {
                         return bus.reply(m, &[Val::Variant(Box::new(v))]);
                     }
@@ -643,6 +669,11 @@ fn handle(
                         ID_EDIT => push(actions, ctx, hwnd, Action::ToggleEdit),
                         ID_SETTINGS => push(actions, ctx, hwnd, Action::Settings),
                         ID_CUSTOM => push(actions, ctx, hwnd, Action::Look(usize::MAX)),
+                        ID_STRIP => {
+                            strip.store(!strip_v, Ordering::Relaxed);
+                            push(actions, ctx, hwnd, Action::StripToggled);
+                            *rev = rev.wrapping_add(1);
+                        }
                         ID_ONTOP => {
                             ontop.store(!ontop_v, Ordering::Relaxed);
                             push(actions, ctx, hwnd, Action::OnTopToggled);

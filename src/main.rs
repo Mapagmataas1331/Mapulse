@@ -20,6 +20,7 @@ mod scr;
 mod sensors;
 #[cfg(windows)]
 mod shell;
+mod strip;
 mod theme;
 mod tiles;
 mod tray;
@@ -98,17 +99,40 @@ fn main() {
     use winit::dpi::{LogicalPosition, LogicalSize};
     use winit::platform::windows::WindowAttributesExtWindows;
     let icon = winit::window::Icon::from_rgba(BADGE.to_vec(), 64, 64).ok();
+    let (init_w, init_h, min_w, min_h, init_borderless, init_pos) = if cfg.strip.enabled {
+        (
+            460.0,
+            cfg.strip.clamped_height(),
+            strip::MIN_STRIP_W,
+            strip::STRIP_MIN_H,
+            true,
+            if cfg.strip.dock == config::StripDock::Float {
+                (cfg.strip.x, cfg.strip.y)
+            } else {
+                (None, None)
+            },
+        )
+    } else {
+        (
+            cfg.window.w,
+            cfg.window.h,
+            strip::NORMAL_MIN_SIZE.x,
+            strip::NORMAL_MIN_SIZE.y,
+            a.borderless,
+            (cfg.window.x, cfg.window.y),
+        )
+    };
     let mut attrs = winit::window::Window::default_attributes()
         .with_title(win::WINDOW_TITLE)
-        .with_inner_size(LogicalSize::new(cfg.window.w, cfg.window.h))
-        .with_min_inner_size(LogicalSize::new(180.0, 110.0))
+        .with_inner_size(LogicalSize::new(init_w, init_h))
+        .with_min_inner_size(LogicalSize::new(min_w, min_h))
         .with_transparent(true)
-        .with_decorations(!a.borderless)
+        .with_decorations(!init_borderless)
         .with_skip_taskbar(!a.show_in_taskbar)
         .with_window_level(app::winit_level(a.level))
         .with_window_icon(icon.clone())
         .with_taskbar_icon(icon);
-    if let (Some(x), Some(y)) = (cfg.window.x, cfg.window.y) {
+    if let (Some(x), Some(y)) = init_pos {
         // saved on a monitor that is gone (unplugged, layout changed): let
         // Windows place the window instead of opening it off-screen
         if win::position_visible(x, y) {

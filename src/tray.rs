@@ -13,6 +13,7 @@ pub enum Action {
     /// tray check item toggled; app reads the item's new state
     OnTopToggled,
     ClickThroughToggled,
+    StripToggled,
     Quit,
     /// switch to look n of `looks::all()` (usize::MAX = Custom)
     Look(usize),
@@ -36,6 +37,7 @@ pub struct Tray {
     tooltip: String,
     pub ontop: CheckMenuItem,
     pub click: CheckMenuItem,
+    pub strip: CheckMenuItem,
 }
 
 #[cfg(windows)]
@@ -51,6 +53,7 @@ pub fn create(
     actions: Actions,
     ontop: bool,
     click: bool,
+    strip: bool,
 ) -> Option<Tray> {
     let rgba = if win::taskbar_is_light() {
         BLACK
@@ -64,6 +67,7 @@ pub fn create(
     let edit = MenuItem::with_id("edit", "Edit layout", true, None);
     let settings = MenuItem::with_id("settings", "Settings…", true, None);
     let update = MenuItem::with_id("update", "Check for updates…", true, None);
+    let strip_i = CheckMenuItem::with_id("strip", "Compact strip mode", true, strip, None);
     let ontop_i = CheckMenuItem::with_id("ontop", "Always on top", true, ontop, None);
     let click_i = CheckMenuItem::with_id("click", "Click-through", true, click, None);
     let quit = MenuItem::with_id("quit", "Quit Mapulse", true, None);
@@ -84,6 +88,7 @@ pub fn create(
         &settings,
         &look,
         &PredefinedMenuItem::separator(),
+        &strip_i,
         &ontop_i,
         &click_i,
         &PredefinedMenuItem::separator(),
@@ -129,6 +134,7 @@ pub fn create(
                 "edit" => Some(Action::ToggleEdit),
                 "settings" => Some(Action::Settings),
                 "update" => Some(Action::CheckUpdates),
+                "strip" => Some(Action::StripToggled),
                 "ontop" => Some(Action::OnTopToggled),
                 "click" => Some(Action::ClickThroughToggled),
                 "quit" => Some(Action::Quit),
@@ -139,7 +145,10 @@ pub fn create(
                     .map(Action::Look),
             };
             if let Some(a) = act {
-                if matches!(a, Action::ToggleEdit | Action::Look(_)) {
+                if matches!(
+                    a,
+                    Action::ToggleEdit | Action::Look(_) | Action::StripToggled
+                ) {
                     win::show(hwnd);
                 }
                 actions.lock().unwrap().push(a);
@@ -152,6 +161,7 @@ pub fn create(
         tooltip: String::new(),
         ontop: ontop_i,
         click: click_i,
+        strip: strip_i,
     })
 }
 
@@ -175,5 +185,11 @@ impl Tray {
     }
     pub fn set_click_checked(&self, v: bool) {
         self.click.set_checked(v);
+    }
+    pub fn strip_checked(&self) -> bool {
+        self.strip.is_checked()
+    }
+    pub fn set_strip_checked(&self, v: bool) {
+        self.strip.set_checked(v);
     }
 }

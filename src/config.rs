@@ -453,6 +453,129 @@ pub struct Config {
     pub extensions: std::collections::BTreeMap<String, crate::ext::ExtCfg>,
     /// opt-in CSV / JSON Lines sensor logging
     pub logging: LoggingCfg,
+    /// ultra-compact single-row taskbar / top-bar strip mode
+    pub strip: StripCfg,
+}
+
+pub const STRIP_HEIGHT_MIN: f32 = 24.0;
+pub const STRIP_HEIGHT_MAX: f32 = 48.0;
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum StripDock {
+    /// free-floating draggable pill
+    #[default]
+    Float,
+    /// snapped to the top edge of the primary monitor work area
+    Top,
+    /// snapped to the bottom edge of the primary monitor work area
+    Bottom,
+}
+
+impl StripDock {
+    pub fn label(self) -> &'static str {
+        match self {
+            StripDock::Float => "Floating",
+            StripDock::Top => "Top edge",
+            StripDock::Bottom => "Bottom edge",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum StripMetric {
+    CpuTemp,
+    CpuLoad,
+    CpuPower,
+    GpuTemp,
+    GpuLoad,
+    GpuPower,
+    Ram,
+    Net,
+    Fan,
+    Ups,
+}
+
+impl StripMetric {
+    pub const ALL: [StripMetric; 10] = [
+        StripMetric::CpuTemp,
+        StripMetric::CpuLoad,
+        StripMetric::CpuPower,
+        StripMetric::GpuTemp,
+        StripMetric::GpuLoad,
+        StripMetric::GpuPower,
+        StripMetric::Ram,
+        StripMetric::Net,
+        StripMetric::Fan,
+        StripMetric::Ups,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            StripMetric::CpuTemp => "CPU temp",
+            StripMetric::CpuLoad => "CPU load",
+            StripMetric::CpuPower => "CPU power",
+            StripMetric::GpuTemp => "GPU temp",
+            StripMetric::GpuLoad => "GPU load",
+            StripMetric::GpuPower => "GPU power",
+            StripMetric::Ram => "RAM",
+            StripMetric::Net => "Network",
+            StripMetric::Fan => "Fan",
+            StripMetric::Ups => "UPS",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct StripCfg {
+    pub enabled: bool,
+    /// strip height in logical pixels (24..=48)
+    pub height: f32,
+    pub dock: StripDock,
+    pub metrics: Vec<StripMetric>,
+    /// saved floating strip position (logical pixels)
+    pub x: Option<f32>,
+    pub y: Option<f32>,
+}
+
+impl Default for StripCfg {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            height: 30.0,
+            dock: StripDock::Float,
+            metrics: vec![
+                StripMetric::CpuTemp,
+                StripMetric::CpuLoad,
+                StripMetric::GpuTemp,
+                StripMetric::GpuLoad,
+                StripMetric::Ram,
+                StripMetric::Net,
+            ],
+            x: None,
+            y: None,
+        }
+    }
+}
+
+impl StripCfg {
+    pub fn clamped_height(&self) -> f32 {
+        self.height.clamp(STRIP_HEIGHT_MIN, STRIP_HEIGHT_MAX)
+    }
+
+    pub fn has_metric(&self, m: StripMetric) -> bool {
+        self.metrics.contains(&m)
+    }
+
+    pub fn set_metric(&mut self, m: StripMetric, on: bool) {
+        if on {
+            if !self.metrics.contains(&m) {
+                self.metrics.push(m);
+            }
+        } else {
+            self.metrics.retain(|&x| x != m);
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -620,6 +743,7 @@ impl Default for Config {
             linux: LinuxCfg::default(),
             extensions: Default::default(),
             logging: LoggingCfg::default(),
+            strip: StripCfg::default(),
         }
     }
 }
@@ -736,6 +860,7 @@ impl Config {
         al.calm_opacity = al.calm_opacity.clamp(0.05, 1.0);
         self.window.w = self.window.w.max(160.0);
         self.window.h = self.window.h.max(100.0);
+        self.strip.height = self.strip.clamped_height();
         self.settings_window.w = self.settings_window.w.clamp(560.0, 4000.0);
         self.settings_window.h = self.settings_window.h.clamp(400.0, 3000.0);
         for t in &mut self.tiles {
@@ -807,6 +932,35 @@ mod tests {
     fn old_config_without_new_sections_loads() {
         let c: Config = toml::from_str("fahrenheit = true").unwrap();
         assert!(!c.oled.enabled && !c.alerts.enabled);
+        assert!(!c.strip.enabled);
+        assert_eq!(c.strip.height, 30.0);
+        assert_eq!(c.strip.dock, StripDock::Float);
         assert_eq!(c.behavior.hotkey, "Ctrl+Alt+M");
+    }
+
+    #[test]
+    fn strip_config_partial_serde_and_sanitize() {
+        let mut c: Config = toml::from_str(
+            r#"
+[strip]
+enabled = true
+height = 99.0
+dock = "Bottom"
+metrics = ["CpuTemp", "Ram", "Ups"]
+"#,
+        )
+        .unwrap();
+        assert!(c.strip.enabled);
+        assert_eq!(c.strip.dock, StripDock::Bottom);
+        assert_eq!(
+            c.strip.metrics,
+            vec![StripMetric::CpuTemp, StripMetric::Ram, StripMetric::Ups]
+        );
+        c.sanitize();
+        assert_eq!(c.strip.height, STRIP_HEIGHT_MAX);
+        c.strip.set_metric(StripMetric::Net, true);
+        assert!(c.strip.has_metric(StripMetric::Net));
+        c.strip.set_metric(StripMetric::Ram, false);
+        assert!(!c.strip.has_metric(StripMetric::Ram));
     }
 }

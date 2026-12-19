@@ -275,30 +275,46 @@ impl App {
         let primary = el.primary_monitor();
         match self.mode {
             Mode::Window => {
+                let geom_of = |c: &Config| {
+                    if c.strip.enabled {
+                        let (sx, sy) = if c.strip.dock == crate::config::StripDock::Float {
+                            (c.strip.x, c.strip.y)
+                        } else {
+                            (None, None)
+                        };
+                        (
+                            460.0,
+                            c.strip.clamped_height(),
+                            crate::strip::MIN_STRIP_W,
+                            crate::strip::STRIP_MIN_H,
+                            sx,
+                            sy,
+                            true,
+                            c.appearance.level,
+                        )
+                    } else {
+                        (
+                            c.window.w,
+                            c.window.h,
+                            crate::strip::NORMAL_MIN_SIZE.x,
+                            crate::strip::NORMAL_MIN_SIZE.y,
+                            c.window.x,
+                            c.window.y,
+                            c.appearance.borderless,
+                            c.appearance.level,
+                        )
+                    }
+                };
                 #[allow(unused_mut)]
-                let mut geom = (
-                    self.cfg.window.w,
-                    self.cfg.window.h,
-                    self.cfg.window.x,
-                    self.cfg.window.y,
-                    self.cfg.appearance.borderless,
-                    self.cfg.appearance.level,
-                );
+                let mut geom = geom_of(&self.cfg);
                 #[cfg(target_os = "linux")]
                 if let Some(a) = self.ui_app.as_ref() {
-                    geom = (
-                        a.cfg.window.w,
-                        a.cfg.window.h,
-                        a.cfg.window.x,
-                        a.cfg.window.y,
-                        a.cfg.appearance.borderless,
-                        a.cfg.appearance.level,
-                    );
+                    geom = geom_of(&a.cfg);
                 }
-                let (ww, hh, wx, wy, borderless, level) = geom;
+                let (ww, hh, min_w, min_h, wx, wy, borderless, level) = geom;
                 attrs = attrs
                     .with_inner_size(winit::dpi::LogicalSize::new(ww, hh))
-                    .with_min_inner_size(winit::dpi::LogicalSize::new(180.0, 110.0))
+                    .with_min_inner_size(winit::dpi::LogicalSize::new(min_w, min_h))
                     .with_decorations(!borderless)
                     .with_transparent(true)
                     .with_window_level(crate::app::winit_level(level));

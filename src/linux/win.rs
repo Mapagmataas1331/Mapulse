@@ -183,6 +183,10 @@ pub fn position_visible(_: f32, _: f32) -> bool {
     true
 }
 
+pub fn work_area(_pixels_per_point: f32) -> Option<[f32; 4]> {
+    None
+}
+
 pub fn bring_to_front(_: isize) {}
 
 pub fn open_dir(path: &std::path::Path) {

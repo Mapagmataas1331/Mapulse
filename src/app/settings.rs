@@ -8,7 +8,10 @@ pub use ups::UpsUi;
 use super::MapulseApp;
 #[cfg(windows)]
 use crate::config::LhmMode;
-use crate::config::{Config, FanIcon, FanRole, Level, Preset};
+use crate::config::{
+    Config, FanIcon, FanRole, Level, Preset, STRIP_HEIGHT_MAX, STRIP_HEIGHT_MIN, StripDock,
+    StripMetric,
+};
 use crate::fans;
 use crate::layout::{self, TileKind};
 use crate::looks::{self, LookCfg};
@@ -90,7 +93,7 @@ impl Page {
                 "look preset style theme widget gamer overlay oled dashboard cooling custom undo save my own share code file import export"
             }
             Page::Appearance => {
-                "transparent opacity background borderless border frame on top desktop pin click-through taskbar titles radius gap scale zoom grid colour color fahrenheit celsius threshold warm hot cool load"
+                "transparent opacity background borderless border frame on top desktop pin click-through taskbar strip bar top-bar compact dock titles radius gap scale zoom grid colour color fahrenheit celsius threshold warm hot cool load"
             }
             Page::Layout => {
                 "grid columns rows tiles edit reset saved layout copy paste clipboard share export import"
@@ -1131,6 +1134,38 @@ impl MapulseApp {
                 ui,
                 "The window stays in the desktop's task list. Click-through is the pointer passing through, same as on Windows.",
             );
+            ui.add_space(4.0);
+            let s = &mut self.cfg.strip;
+            toggle(
+                ui,
+                &mut s.enabled,
+                "Compact strip mode",
+                "Show a slim single-row bar instead of the tile grid. Double-click the bar or click its expand icon to return.",
+            );
+            row(ui, "Strip dock", |ui| {
+                for d in [StripDock::Float, StripDock::Top, StripDock::Bottom] {
+                    ui.selectable_value(&mut s.dock, d, d.label());
+                }
+            });
+            slider(
+                ui,
+                "Strip height",
+                &mut s.height,
+                STRIP_HEIGHT_MIN..=STRIP_HEIGHT_MAX,
+                D.strip.height,
+                1.0,
+                " px",
+            );
+            row(ui, "Strip metrics", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for m in StripMetric::ALL {
+                        let mut on = s.has_metric(m);
+                        if ui.checkbox(&mut on, m.label()).changed() {
+                            s.set_metric(m, on);
+                        }
+                    }
+                });
+            });
         });
         group(ui, "Tiles", |ui| {
             slider(

@@ -5,11 +5,12 @@ mod edit;
 pub(crate) mod settings;
 
 use crate::alerts;
-use crate::config::{Config, Level, LhmMode};
+use crate::config::{Config, Level, LhmMode, StripDock, StripMetric};
 use crate::layout::{self, ALL_KINDS, SensorStyle, Tile, TileKind};
 #[cfg(windows)]
 use crate::sensors::lhm::{self, SetupError};
 use crate::sensors::{Kind, Role, Sampler, SourceOpts};
+use crate::strip;
 use crate::theme::{self, *};
 use crate::tiles::{self, Anim};
 use crate::tray::{self, Action, Actions};
@@ -58,6 +59,7 @@ struct Applied {
     click_through: bool,
     show_in_taskbar: bool,
     scale: f32,
+    strip: bool,
 }
 
 pub struct MapulseApp {
@@ -139,6 +141,9 @@ pub struct MapulseApp {
     ups_ui: settings::UpsUi,
     /// tile waiting for "Remove?" confirmation
     confirm_tile: Option<u64>,
+    /// last logical size and docked position applied in compact strip mode
+    strip_last_size: Option<[f32; 2]>,
+    strip_last_dock_pos: Option<[f32; 2]>,
 }
 
 /// Exponential approach of `v` to `target` with time constant `tau`;
@@ -169,6 +174,7 @@ impl MapulseApp {
             actions.clone(),
             cfg.appearance.level == Level::OnTop,
             cfg.appearance.click_through,
+            cfg.strip.enabled,
         );
         let sampler = Sampler::spawn(
             ctx.clone(),
@@ -181,8 +187,13 @@ impl MapulseApp {
             let img = egui::ColorImage::from_rgba_unmultiplied([64, 64], WHITE);
             Some(ctx.load_texture("logo", img, egui::TextureOptions::LINEAR))
         };
-        ctx.set_zoom_factor(cfg.appearance.ui_scale);
-        win::set_frameless(hwnd, cfg.appearance.borderless);
+        let init_borderless = cfg.appearance.borderless || cfg.strip.enabled;
+        ctx.set_zoom_factor(if cfg.strip.enabled {
+            1.0
+        } else {
+            cfg.appearance.ui_scale
+        });
+        win::set_frameless(hwnd, init_borderless);
         win::set_click_through(hwnd, cfg.appearance.click_through);
         win::set_skip_taskbar(hwnd, !cfg.appearance.show_in_taskbar);
         if win::autostart_enabled() {
@@ -191,11 +202,12 @@ impl MapulseApp {
             win::set_autostart(true);
         }
         let applied = Applied {
-            borderless: cfg.appearance.borderless,
+            borderless: init_borderless,
             level: cfg.appearance.level,
             click_through: cfg.appearance.click_through,
             show_in_taskbar: cfg.appearance.show_in_taskbar,
             scale: cfg.appearance.ui_scale,
+            strip: cfg.strip.enabled,
         };
         Self {
             saved: cfg.clone(),
@@ -270,6 +282,8 @@ impl MapulseApp {
             main_ctx: ctx.clone(),
             logo_tex: None,
             undo: None,
+            strip_last_size: None,
+            strip_last_dock_pos: None,
         }
     }
 
@@ -363,6 +377,9 @@ impl MapulseApp {
                     self.cfg.appearance.click_through =
                         self.tray.as_ref().is_some_and(|t| t.click_checked());
                 }
+                Action::StripToggled => {
+                    self.cfg.strip.enabled = self.tray.as_ref().is_some_and(|t| t.strip_checked());
+                }
                 Action::Quit => self.quit(),
                 Action::Look(i) => self.apply_look(ctx, i),
                 Action::CheckUpdates => {
@@ -378,18 +395,57 @@ impl MapulseApp {
 
     fn sync_window(&mut self, ctx: &egui::Context) {
         let a = &self.cfg.appearance;
+        let strip_on = self.cfg.strip.enabled;
+        if strip_on && (self.edit || self.editing_tile.is_some()) {
+            self.edit = false;
+            self.editing_tile = None;
+            self.selected = None;
+        }
         // Layout editing needs clicks on the tiles. The saved setting stays;
         // only the window stops passing clicks through until edit mode ends.
         let editing = self.edit || self.editing_tile.is_some();
         let want = Applied {
-            borderless: a.borderless,
+            borderless: a.borderless || strip_on,
             level: a.level,
             click_through: a.click_through && !editing,
             show_in_taskbar: a.show_in_taskbar,
             scale: a.ui_scale,
+            strip: strip_on,
         };
         if want == self.applied {
             return;
+        }
+        if want.strip != self.applied.strip {
+            if let Some(t) = &self.tray {
+                t.set_strip_checked(want.strip);
+            }
+            self.strip_last_size = None;
+            self.strip_last_dock_pos = None;
+            if want.strip {
+                ctx.set_zoom_factor(1.0);
+                ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(vec2(
+                    strip::MIN_STRIP_W,
+                    strip::STRIP_MIN_H,
+                )));
+                if self.cfg.strip.dock == StripDock::Float
+                    && let (Some(x), Some(y)) = (self.cfg.strip.x, self.cfg.strip.y)
+                    && win::position_visible(x, y)
+                {
+                    ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(x, y)));
+                }
+            } else {
+                let z = ctx.zoom_factor().max(0.1);
+                ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(strip::NORMAL_MIN_SIZE / z));
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(
+                    vec2(self.cfg.window.w, self.cfg.window.h) / z,
+                ));
+                if let (Some(x), Some(y)) = (self.cfg.window.x, self.cfg.window.y)
+                    && win::position_visible(x, y)
+                {
+                    ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(x, y) / z));
+                }
+            }
+            self.frame_fix = 3;
         }
         if want.borderless != self.applied.borderless {
             ctx.send_viewport_cmd(ViewportCommand::Decorations(!want.borderless));
@@ -458,8 +514,19 @@ impl MapulseApp {
             // viewport rects are in zoomed points; the window is created in
             // unzoomed logical units
             let z = ctx.zoom_factor();
-            let w = &mut self.cfg.window;
             let (x, y) = (Some((o.min.x * z).round()), Some((o.min.y * z).round()));
+            if self.cfg.strip.enabled {
+                // Keep normal dashboard geometry untouched while in strip mode;
+                // only remember the floating strip's position.
+                if self.cfg.strip.dock == StripDock::Float
+                    && (self.cfg.strip.x != x || self.cfg.strip.y != y)
+                {
+                    self.cfg.strip.x = x;
+                    self.cfg.strip.y = y;
+                }
+                return;
+            }
+            let w = &mut self.cfg.window;
             let (iw, ih) = ((i.width() * z).round(), (i.height() * z).round());
             if w.x != x || w.y != y || (w.w - iw).abs() > 0.5 || (w.h - ih).abs() > 0.5 {
                 w.x = x;
@@ -517,6 +584,13 @@ impl MapulseApp {
     /// grid stretches to fill the rest. Quantized so resizing doesn't
     /// re-rasterize the font atlas at every pixel.
     fn fit_zoom(&self, ctx: &egui::Context) {
+        if self.cfg.strip.enabled {
+            if (ctx.zoom_factor() - 1.0).abs() > 0.001 {
+                ctx.set_zoom_factor(1.0);
+                ctx.request_repaint();
+            }
+            return;
+        }
         let a = &self.cfg.appearance;
         let z = ctx.zoom_factor();
         let screen = ctx.content_rect();
@@ -562,6 +636,10 @@ impl MapulseApp {
         {
             self.edit = !self.edit;
             self.selected = None;
+            ui.close();
+        }
+        if ui.button("Compact strip mode").clicked() {
+            self.cfg.strip.enabled = true;
             ui.close();
         }
         if ui.button("Settings…").on_hover_text("Ctrl+,").clicked() {
@@ -621,6 +699,90 @@ impl MapulseApp {
         if ui.button("Quit").clicked() {
             self.quit();
         }
+    }
+
+    fn strip_menu(&mut self, ui: &mut egui::Ui) {
+        if ui.button("Exit compact strip mode").clicked() {
+            self.cfg.strip.enabled = false;
+            ui.close();
+        }
+        if ui.button("Settings…").on_hover_text("Ctrl+,").clicked() {
+            self.open_settings_window();
+            ui.close();
+        }
+        ui.separator();
+        for dock in [StripDock::Float, StripDock::Top, StripDock::Bottom] {
+            if ui
+                .radio_value(&mut self.cfg.strip.dock, dock, dock.label())
+                .changed()
+            {
+                self.strip_last_dock_pos = None;
+                ui.close();
+            }
+        }
+        ui.separator();
+        let a = &mut self.cfg.appearance;
+        let mut top = a.level == Level::OnTop;
+        if ui.checkbox(&mut top, "Always on top").changed() {
+            a.level = if top { Level::OnTop } else { Level::Normal };
+        }
+        if ui
+            .checkbox(&mut a.click_through, "Click-through")
+            .on_hover_text(
+                "Clicks, scrolls and drags pass through. Hold Ctrl+Alt over the window to use it. Turn off from the tray menu.",
+            )
+            .changed()
+        {
+            ui.close();
+        }
+        #[cfg(windows)]
+        ui.checkbox(&mut a.show_in_taskbar, "Show in taskbar")
+            .on_hover_text("Off = tray icon only, no taskbar button or Alt-Tab entry");
+        ui.horizontal(|ui| {
+            ui.label("Background");
+            ui.add(egui::Slider::new(&mut a.bg_opacity, 0.0..=1.0).show_value(false));
+        });
+        ui.separator();
+        if ui.button("Hide to tray").clicked() {
+            win::hide(self.hwnd);
+            ui.close();
+        }
+        if ui.button("Quit").clicked() {
+            self.quit();
+        }
+    }
+}
+
+fn update_tray_tooltip(
+    tray: &mut Option<tray::Tray>,
+    tray_tick: &mut u64,
+    cfg: &Config,
+    store: &crate::sensors::Store,
+) {
+    if store.tick != *tray_tick
+        && let Some(tray) = tray
+    {
+        *tray_tick = store.tick;
+        let mut tip = String::from("Mapulse");
+        let mut line = |name: &str, load: Option<f32>, temp: Option<f32>| {
+            let mut parts = Vec::new();
+            if let Some(l) = load {
+                parts.push(format!("{l:.0}%"));
+            }
+            if let Some(t) = temp {
+                parts.push(theme::fmt_temp(cfg, t));
+            }
+            if !parts.is_empty() {
+                tip += &format!("\n{name} {}", parts.join(" · "));
+            }
+        };
+        line("CPU", store.val(Role::CpuLoad), store.val(Role::CpuTemp));
+        line("GPU", store.val(Role::GpuLoad), store.val(Role::GpuTemp));
+        line("RAM", store.val(Role::RamLoad), None);
+        if let Some(u) = crate::ups::summary() {
+            tip += &format!("\n{u}");
+        }
+        tray.set_tooltip(tip);
     }
 }
 
@@ -725,6 +887,7 @@ impl MapulseApp {
             .set_opts(opts_of(&self.cfg, self.lhm_generation));
         {
             let want = self.cfg.tiles.iter().any(|t| t.kind == TileKind::Ups)
+                || (self.cfg.strip.enabled && self.cfg.strip.has_metric(StripMetric::Ups))
                 || self.settings_open && self.settings_page == settings::Page::Ups;
             let amb = if self.active && !self.cfg.ups.ambient.is_empty() {
                 self.sampler
@@ -808,10 +971,66 @@ impl MapulseApp {
         self.fit_zoom(&ctx);
         if self.frame_fix > 0 {
             self.frame_fix -= 1;
-            win::set_frameless(self.hwnd, self.cfg.appearance.borderless);
+            win::set_frameless(self.hwnd, self.applied.borderless);
             win::set_click_through(self.hwnd, self.applied.click_through);
             win::set_skip_taskbar(self.hwnd, !self.applied.show_in_taskbar);
             ctx.request_repaint();
+        }
+        if self.cfg.strip.enabled {
+            let work = win::work_area(ctx.pixels_per_point()).or_else(|| {
+                ctx.input(|i| i.viewport().monitor_size).map(|s| {
+                    let z = ctx.zoom_factor();
+                    [0.0, 0.0, s.x * z, s.y * z]
+                })
+            });
+            let max_w = work.map(|w| w[2]).unwrap_or(strip::MAX_STRIP_W);
+            let cfg_snap = self.cfg.clone();
+            let click_through = self.applied.click_through;
+            let oled_dim = self.oled_dim;
+            let items = {
+                let store = self.sampler.store();
+                self.logger.maybe_log(&self.cfg.logging, &store);
+                self.notifier.poll(self.hwnd, &self.cfg, &store);
+                update_tray_tooltip(&mut self.tray, &mut self.tray_tick, &self.cfg, &store);
+                strip::build_items(&cfg_snap, &store)
+            };
+            let outcome = strip::draw(ui, &cfg_snap, items, click_through, oled_dim, max_w, |ui| {
+                self.strip_menu(ui)
+            });
+
+            let want_h = self.cfg.strip.clamped_height().round();
+            let want_w = outcome.target_width;
+            let need_resize = self
+                .strip_last_size
+                .is_none_or(|[lw, lh]| (lw - want_w).abs() > 2.0 || (lh - want_h).abs() > 1.0);
+            if need_resize {
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(want_w, want_h)));
+                self.strip_last_size = Some([want_w, want_h]);
+            }
+            if let Some(wa) = work
+                && let Some(pos) = strip::dock_position(wa, want_w, want_h, self.cfg.strip.dock)
+            {
+                let need_move = self
+                    .strip_last_dock_pos
+                    .is_none_or(|[lx, ly]| (lx - pos[0]).abs() > 1.5 || (ly - pos[1]).abs() > 1.5);
+                if need_move {
+                    ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(pos[0], pos[1])));
+                    self.strip_last_dock_pos = Some(pos);
+                }
+            }
+            if outcome.exit_strip {
+                self.cfg.strip.enabled = false;
+                ctx.request_repaint();
+            }
+            if self.active && self.anim.animating {
+                let fps = (if self.cfg.behavior.anim_fps > 0 {
+                    self.cfg.behavior.anim_fps
+                } else {
+                    30
+                }) as f32;
+                ctx.request_repaint_after(Duration::from_secs_f32(1.0 / fps));
+            }
+            return;
         }
         let full = ui.max_rect();
         // pixel shift: the layout walks a small orbit (8 positions, visited
@@ -1188,32 +1407,7 @@ impl MapulseApp {
         crate::ext::interact(ui, !self.edit);
         // tray tooltip with the key readings (only while visible: hidden
         // means no sampling at all)
-        if store.tick != self.tray_tick
-            && let Some(tray) = &mut self.tray
-        {
-            self.tray_tick = store.tick;
-            let cfg = &self.cfg;
-            let mut tip = String::from("Mapulse");
-            let mut line = |name: &str, load: Option<f32>, temp: Option<f32>| {
-                let mut parts = Vec::new();
-                if let Some(l) = load {
-                    parts.push(format!("{l:.0}%"));
-                }
-                if let Some(t) = temp {
-                    parts.push(theme::fmt_temp(cfg, t));
-                }
-                if !parts.is_empty() {
-                    tip += &format!("\n{name} {}", parts.join(" · "));
-                }
-            };
-            line("CPU", store.val(Role::CpuLoad), store.val(Role::CpuTemp));
-            line("GPU", store.val(Role::GpuLoad), store.val(Role::GpuTemp));
-            line("RAM", store.val(Role::RamLoad), None);
-            if let Some(u) = crate::ups::summary() {
-                tip += &format!("\n{u}");
-            }
-            tray.set_tooltip(tip);
-        }
+        update_tray_tooltip(&mut self.tray, &mut self.tray_tick, &self.cfg, &store);
         drop(store);
 
         // apply drag (snap to grid live)

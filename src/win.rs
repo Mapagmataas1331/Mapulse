@@ -772,6 +772,40 @@ pub fn position_visible(x: f32, y: f32) -> bool {
     unsafe { !MonitorFromPoint(p, MONITOR_DEFAULTTONULL).is_invalid() }
 }
 
+/// Primary monitor work area (excluding taskbar) in logical pixels:
+/// `[x, y, width, height]`.
+pub fn work_area(pixels_per_point: f32) -> Option<[f32; 4]> {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
+    };
+    let scale = if pixels_per_point > 0.25 {
+        pixels_per_point
+    } else {
+        (unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }) as f32 / 96.0
+    }
+    .max(0.5);
+    unsafe {
+        let mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        if mon.is_invalid() {
+            return None;
+        }
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(mon, &mut info).as_bool() {
+            return None;
+        }
+        let r = info.rcWork;
+        let w = (r.right - r.left) as f32 / scale;
+        let h = (r.bottom - r.top) as f32 / scale;
+        if w <= 0.0 || h <= 0.0 {
+            return None;
+        }
+        Some([r.left as f32 / scale, r.top as f32 / scale, w, h])
+    }
+}
+
 /// Dark title bar for a normal decorated window (Windows 10 20H1+ / 11).
 pub fn set_dark_titlebar(hwnd: isize) {
     use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
