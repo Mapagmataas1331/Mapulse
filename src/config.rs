@@ -543,6 +543,73 @@ pub struct Config {
     pub logging: LoggingCfg,
     /// ultra-compact single-row taskbar / top-bar strip mode
     pub strip: StripCfg,
+    /// automatic preset / strip switching rules (off by default)
+    pub auto_preset: AutoPresetCfg,
+}
+
+/// Trigger condition for an automatic preset switching rule.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum AutoTrigger {
+    /// Case-insensitive executable name or comma-separated list (e.g. "app.exe, other.exe")
+    Process(String),
+    /// Another foreground application is running fullscreen
+    Fullscreen,
+    /// System battery or monitored UPS is discharging
+    #[serde(alias = "ups_battery")]
+    OnBattery,
+}
+
+impl Default for AutoTrigger {
+    fn default() -> Self {
+        AutoTrigger::Process(String::new())
+    }
+}
+
+impl AutoTrigger {
+    pub fn kind_label(&self) -> &'static str {
+        match self {
+            AutoTrigger::Process(_) => "Process",
+            AutoTrigger::Fullscreen => "Fullscreen app",
+            AutoTrigger::OnBattery => "On battery / UPS",
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// One automatic preset switching rule.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[serde(default)]
+pub struct AutoPresetRule {
+    pub name: String,
+    pub trigger: AutoTrigger,
+    /// Target built-in look id, user preset id ("user:<slug>"), or "strip"
+    pub preset: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+impl Default for AutoPresetRule {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            trigger: AutoTrigger::Process(String::new()),
+            preset: "gamer".into(),
+            enabled: true,
+        }
+    }
+}
+
+/// Automatic preset switching configuration under `[auto_preset]`.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
+#[serde(default)]
+pub struct AutoPresetCfg {
+    pub enabled: bool,
+    #[serde(rename = "rule")]
+    pub rules: Vec<AutoPresetRule>,
 }
 
 pub const STRIP_HEIGHT_MIN: f32 = 24.0;
@@ -832,6 +899,7 @@ impl Default for Config {
             extensions: Default::default(),
             logging: LoggingCfg::default(),
             strip: StripCfg::default(),
+            auto_preset: AutoPresetCfg::default(),
         }
     }
 }
@@ -1076,5 +1144,57 @@ metrics = ["CpuTemp", "Ram", "Ups"]
         assert!(c.strip.has_metric(StripMetric::Net));
         c.strip.set_metric(StripMetric::Ram, false);
         assert!(!c.strip.has_metric(StripMetric::Ram));
+    }
+
+    #[test]
+    fn auto_preset_serde_defaults_and_round_trip() {
+        // Legacy config without [auto_preset] defaults to disabled with no rules.
+        let legacy: Config = toml::from_str("fahrenheit = false").unwrap();
+        assert!(!legacy.auto_preset.enabled);
+        assert!(legacy.auto_preset.rules.is_empty());
+
+        // Full round-trip with all trigger variants.
+        let parsed: Config = toml::from_str(
+            r#"
+[auto_preset]
+enabled = true
+
+[[auto_preset.rule]]
+name = "3D Work"
+preset = "gamer"
+[auto_preset.rule.trigger]
+kind = "process"
+value = "blender.exe, maya.exe"
+
+[[auto_preset.rule]]
+name = "Fullscreen"
+preset = "strip"
+[auto_preset.rule.trigger]
+kind = "fullscreen"
+
+[[auto_preset.rule]]
+name = "Battery"
+preset = "widget"
+enabled = false
+[auto_preset.rule.trigger]
+kind = "ups_battery"
+"#,
+        )
+        .unwrap();
+        assert!(parsed.auto_preset.enabled);
+        assert_eq!(parsed.auto_preset.rules.len(), 3);
+        assert!(parsed.auto_preset.rules[0].enabled);
+        assert_eq!(
+            parsed.auto_preset.rules[0].trigger,
+            AutoTrigger::Process("blender.exe, maya.exe".into())
+        );
+        assert_eq!(parsed.auto_preset.rules[1].trigger, AutoTrigger::Fullscreen);
+        assert_eq!(parsed.auto_preset.rules[1].preset, "strip");
+        assert_eq!(parsed.auto_preset.rules[2].trigger, AutoTrigger::OnBattery);
+        assert!(!parsed.auto_preset.rules[2].enabled);
+
+        let serialized = toml::to_string_pretty(&parsed).unwrap();
+        let back: Config = toml::from_str(&serialized).unwrap();
+        assert_eq!(back.auto_preset, parsed.auto_preset);
     }
 }

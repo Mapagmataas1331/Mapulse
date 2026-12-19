@@ -26,6 +26,8 @@ pub enum TileKind {
     Power,
     /// UPS status, load and battery estimates
     Ups,
+    /// Top processes ranked by CPU or memory usage
+    Processes,
     /// a tile drawn by an extension (Settings > Extensions adds it)
     Extension,
 }
@@ -46,6 +48,7 @@ pub const ALL_KINDS: &[TileKind] = &[
     TileKind::GpuDetail,
     TileKind::Power,
     TileKind::Ups,
+    TileKind::Processes,
 ];
 
 impl TileKind {
@@ -66,6 +69,7 @@ impl TileKind {
             TileKind::GpuDetail => "GPU detail",
             TileKind::Power => "Power",
             TileKind::Ups => "UPS",
+            TileKind::Processes => "Top Processes",
             TileKind::Extension => "Extension",
         }
     }
@@ -81,7 +85,27 @@ impl TileKind {
             TileKind::CpuDetail | TileKind::GpuDetail => (12, 7),
             TileKind::Power => (8, 7),
             TileKind::Ups => (14, 9),
+            TileKind::Processes => (12, 8),
             TileKind::Extension => (10, 9),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ProcSort {
+    #[default]
+    Cpu,
+    Memory,
+}
+
+impl ProcSort {
+    pub fn is_cpu(&self) -> bool {
+        matches!(self, ProcSort::Cpu)
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            ProcSort::Cpu => "CPU %",
+            ProcSort::Memory => "RAM",
         }
     }
 }
@@ -111,6 +135,9 @@ pub struct Tile {
     pub style: SensorStyle,
     /// background opacity for this tile (None = the global setting)
     pub opacity: Option<f32>,
+    /// sort column for Top Processes tiles (CPU % or RAM)
+    #[serde(default, skip_serializing_if = "ProcSort::is_cpu")]
+    pub proc_sort: ProcSort,
     /// extension id (Extension tiles)
     #[serde(skip_serializing_if = "String::is_empty")]
     pub ext: String,
@@ -129,6 +156,7 @@ impl Default for Tile {
             sensors: Vec::new(),
             style: SensorStyle::Auto,
             opacity: None,
+            proc_sort: ProcSort::Cpu,
             ext: String::new(),
         }
     }

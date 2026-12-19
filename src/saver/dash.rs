@@ -263,6 +263,7 @@ impl Dash {
                 labels: 1.0,
                 hovered: false,
                 design,
+                procs: None,
             };
             tiles::paint(&tp, rect, t, &mut c);
         }

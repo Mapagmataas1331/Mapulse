@@ -144,6 +144,10 @@ pub struct MapulseApp {
     /// last logical size and docked position applied in compact strip mode
     strip_last_size: Option<[f32; 2]>,
     strip_last_dock_pos: Option<[f32; 2]>,
+    /// lazy Top Processes sampler (runs only when a Processes tile is visible)
+    procs: crate::procs::ProcSampler,
+    /// automatic preset / strip switching state machine
+    auto_preset: crate::autopreset::AutoPreset,
 }
 
 /// Exponential approach of `v` to `target` with time constant `tau`;
@@ -289,6 +293,8 @@ impl MapulseApp {
             undo: None,
             strip_last_size: None,
             strip_last_dock_pos: None,
+            procs: crate::procs::ProcSampler::new(),
+            auto_preset: crate::autopreset::AutoPreset::new(),
         }
     }
 
@@ -353,8 +359,9 @@ impl MapulseApp {
 
     pub fn quit(&mut self) {
         if !self.no_save {
-            self.cfg.save();
+            self.auto_preset.config_for_save(&self.cfg).save();
         }
+        self.procs.shutdown();
         self.sampler.shutdown();
         crate::ups::shutdown();
         crate::ext::shutdown();
@@ -546,15 +553,19 @@ impl MapulseApp {
         if self.no_save {
             return;
         }
-        if self.cfg != self.saved {
-            if self.dirty_at.is_none() {
+        let save_cfg = self.auto_preset.config_for_save(&self.cfg);
+        if save_cfg != self.saved {
+            if self.dirty_at.is_none() && !self.auto_preset.is_active() {
                 self.track_look();
             }
             let t = *self.dirty_at.get_or_insert_with(Instant::now);
             if t.elapsed() > Duration::from_millis(1200) && self.drag.is_none() {
-                self.track_look();
-                self.cfg.save();
-                self.saved = self.cfg.clone();
+                if !self.auto_preset.is_active() {
+                    self.track_look();
+                }
+                let final_cfg = self.auto_preset.config_for_save(&self.cfg);
+                final_cfg.save();
+                self.saved = final_cfg;
                 self.dirty_at = None;
             }
         } else {
@@ -856,6 +867,86 @@ impl MapulseApp {
         ]
     }
 
+    fn apply_auto_preset_action(
+        &mut self,
+        ctx: &egui::Context,
+        action: crate::autopreset::AutoAction,
+    ) {
+        use crate::autopreset::{AutoAction, Baseline, STRIP_TARGET};
+        match action {
+            AutoAction::None => {}
+            AutoAction::Activate { target, .. } => {
+                if self.auto_preset.baseline().is_none() {
+                    self.auto_preset.set_baseline(Baseline::capture(&self.cfg));
+                }
+                self.apply_auto_target(ctx, &target);
+            }
+            AutoAction::Switch { target, .. } => {
+                self.apply_auto_target(ctx, &target);
+            }
+            AutoAction::Restore => {
+                if let Some(base) = self.auto_preset.take_baseline() {
+                    base.restore(&mut self.cfg);
+                    self.anim.alert.clear();
+                    if !self.cfg.strip.enabled && base.look_cfg.w > 0.0 && base.look_cfg.h > 0.0 {
+                        let z = ctx.zoom_factor();
+                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(
+                            egui::vec2(base.look_cfg.w, base.look_cfg.h) / z,
+                        ));
+                    }
+                    ctx.request_repaint();
+                }
+            }
+        }
+        let _ = STRIP_TARGET;
+    }
+
+    fn apply_auto_target(&mut self, ctx: &egui::Context, target: &str) {
+        let target = target.trim();
+        if target.eq_ignore_ascii_case(crate::autopreset::STRIP_TARGET) {
+            self.cfg.strip.enabled = true;
+            ctx.request_repaint();
+            return;
+        }
+        // Built-in look id
+        if let Some(look) = crate::looks::find(target) {
+            self.cfg.strip.enabled = false;
+            look.cfg.apply(&mut self.cfg);
+            self.cfg.look = look.id.to_owned();
+            self.anim.alert.clear();
+            if look.cfg.w > 0.0 && look.cfg.h > 0.0 {
+                self.cfg.window.w = look.cfg.w;
+                self.cfg.window.h = look.cfg.h;
+                let z = ctx.zoom_factor();
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(
+                    egui::vec2(look.cfg.w, look.cfg.h) / z,
+                ));
+            }
+            ctx.request_repaint();
+            return;
+        }
+        // Saved user preset (by "user:<slug>" id or display name)
+        let found = self
+            .up
+            .list()
+            .iter()
+            .find(|p| p.id() == target || p.name.eq_ignore_ascii_case(target))
+            .map(|p| (p.cfg.clone(), p.id()));
+        if let Some((lc, id)) = found {
+            self.cfg.strip.enabled = false;
+            lc.apply(&mut self.cfg);
+            self.cfg.look = id;
+            self.anim.alert.clear();
+            if lc.w > 0.0 && lc.h > 0.0 {
+                self.cfg.window.w = lc.w;
+                self.cfg.window.h = lc.h;
+                let z = ctx.zoom_factor();
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(lc.w, lc.h) / z));
+            }
+            ctx.request_repaint();
+        }
+    }
+
     pub fn logic(&mut self, ctx: &egui::Context) {
         self.handle_actions(ctx);
         if self.hotkey_applied.as_deref() != Some(self.cfg.behavior.hotkey.as_str()) {
@@ -926,8 +1017,17 @@ impl MapulseApp {
         self.sampler
             .set_opts(opts_of(&self.cfg, self.lhm_generation));
         {
+            let want_procs = !self.cfg.strip.enabled
+                && self.cfg.tiles.iter().any(|t| t.kind == TileKind::Processes);
+            self.procs.sync(ctx, self.active && want_procs);
+
+            let auto_wants_ups = self.cfg.auto_preset.enabled
+                && self.cfg.auto_preset.rules.iter().any(|r| {
+                    r.enabled && matches!(r.trigger, crate::config::AutoTrigger::OnBattery)
+                });
             let want = self.cfg.tiles.iter().any(|t| t.kind == TileKind::Ups)
                 || (self.cfg.strip.enabled && self.cfg.strip.has_metric(StripMetric::Ups))
+                || auto_wants_ups
                 || self.settings_open && self.settings_page == settings::Page::Ups;
             let amb = if self.active && !self.cfg.ups.ambient.is_empty() {
                 self.sampler
@@ -942,6 +1042,9 @@ impl MapulseApp {
         // update check: only while visible, at most once a day (src/update.rs)
         crate::update::tick(ctx, self.active);
         crate::ext::auto_update(ctx, self.active);
+        // automatic preset switching (polled every ~2.5s only when enabled with active rules)
+        let auto_action = self.auto_preset.tick(&self.cfg.auto_preset, self.hwnd);
+        self.apply_auto_preset_action(ctx, auto_action);
         // extensions: started / stopped to match Settings, paused while hidden
         crate::ext::sync(ctx, self.active, &self.cfg.extensions);
         for t in crate::ext::take_toasts() {
@@ -1256,6 +1359,11 @@ impl MapulseApp {
             }
             let mut tp = painter.with_clip_rect(rect.intersect(full));
             tp.multiply_opacity(op);
+            let proc_snap = if t.kind == TileKind::Processes {
+                self.procs.snap()
+            } else {
+                None
+            };
             let mut c = tiles::Ctx {
                 cfg: &self.cfg,
                 store: &store,
@@ -1265,6 +1373,7 @@ impl MapulseApp {
                 labels: self.oled_labels,
                 hovered: resp.hovered(),
                 design,
+                procs: proc_snap.as_deref(),
             };
             let hint = tiles::paint(&tp, rect, t, &mut c);
 
@@ -1685,6 +1794,20 @@ impl MapulseApp {
                         }
                     });
                     ui.end_row();
+                    if t.kind == TileKind::Processes {
+                        ui.label("Sort by");
+                        egui::ComboBox::from_id_salt("proc_sort")
+                            .selected_text(t.proc_sort.label())
+                            .show_ui(ui, |ui| {
+                                for s in [
+                                    crate::layout::ProcSort::Cpu,
+                                    crate::layout::ProcSort::Memory,
+                                ] {
+                                    ui.selectable_value(&mut t.proc_sort, s, s.label());
+                                }
+                            });
+                        ui.end_row();
+                    }
                     if t.kind == TileKind::Sensor {
                         ui.label("Style");
                         egui::ComboBox::from_id_salt("style")

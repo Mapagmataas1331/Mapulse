@@ -3,7 +3,7 @@
 
 use crate::config::Config;
 use crate::fans;
-use crate::layout::{SensorStyle, Tile, TileKind};
+use crate::layout::{ProcSort, SensorStyle, Tile, TileKind};
 use crate::sensors::{History, Kind, Role, Sensor, SourceState, Store};
 use crate::theme::{self, *};
 use crate::widgets;
@@ -104,6 +104,8 @@ pub struct Ctx<'a> {
     pub hovered: bool,
     /// active visual design variation tokens (Copy, zero per-frame allocations)
     pub design: DesignTokens,
+    /// latest Top Processes snapshot (Some only while a Processes tile is visible)
+    pub procs: Option<&'a crate::procs::ProcSnap>,
 }
 
 struct Row {
@@ -162,7 +164,7 @@ pub fn paint(p: &Painter, rect: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
     let k = c.k;
     let d = c.design;
     let inner = rect.shrink2(vec2(PAD_X * d.pad_x_scale * k, PAD_Y * d.pad_y_scale * k));
-    let (title, right) = title_of(t, c.store, c.cfg);
+    let (title, right) = title_of(t, c.store, c.cfg, c.procs);
     let la = c.labels;
     let title_h = TITLE_H * d.title_h_scale * k;
     let body = if cfg.appearance.tile_titles && inner.height() > 44.0 {
@@ -189,6 +191,7 @@ pub fn paint(p: &Painter, rect: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
         TileKind::GpuDetail => oc::gpu_detail(p, body, c),
         TileKind::Power => oc::power(p, body, c),
         TileKind::Ups => ups::ups(p, body, c),
+        TileKind::Processes => processes(p, body, t, c),
         TileKind::Extension => crate::ext::paint(p, body, t, c),
     };
     if hint.is_some() || !c.hovered {
@@ -303,7 +306,12 @@ fn title_text(
     }
 }
 
-fn title_of(t: &Tile, s: &Store, cfg: &Config) -> (String, String) {
+fn title_of(
+    t: &Tile,
+    s: &Store,
+    cfg: &Config,
+    procs: Option<&crate::procs::ProcSnap>,
+) -> (String, String) {
     let auto = match t.kind {
         TileKind::Sensor => t
             .sensors
@@ -340,6 +348,7 @@ fn title_of(t: &Tile, s: &Store, cfg: &Config) -> (String, String) {
         TileKind::Ups => crate::ups::snap()
             .map(|u| u.info.model.clone())
             .unwrap_or_default(),
+        TileKind::Processes => procs.map(|ps| ps.total_text.clone()).unwrap_or_default(),
         _ => String::new(),
     };
     (
@@ -1052,6 +1061,193 @@ fn disk(p: &Painter, body: Rect, c: &mut Ctx) -> Option<String> {
         });
     }
     dual(p, top, r, w, GOOD, WRITE, &stats, c.k, &c.design);
+    None
+}
+
+fn processes(p: &Painter, body: Rect, t: &Tile, c: &mut Ctx) -> Option<String> {
+    let k = c.k;
+    let d = c.design;
+    let Some(snap) = c.procs else {
+        p.text(
+            body.center(),
+            Align2::CENTER_CENTER,
+            "Sampling...",
+            ui_font(12.0 * k),
+            d.dim,
+        );
+        return None;
+    };
+    let list = match t.proc_sort {
+        ProcSort::Cpu => &snap.by_cpu,
+        ProcSort::Memory => &snap.by_mem,
+    };
+    if list.is_empty() {
+        let msg = if snap.ready {
+            "No processes"
+        } else {
+            "Sampling..."
+        };
+        p.text(
+            body.center(),
+            Align2::CENTER_CENTER,
+            msg,
+            ui_font(12.0 * k),
+            d.dim,
+        );
+        return None;
+    }
+
+    let mem_w = (54.0 * k).min(body.width() * 0.28);
+    let cpu_w = (44.0 * k).min(body.width() * 0.22);
+    let col_gap = 6.0 * k;
+    let mem_right = body.right();
+    let cpu_right = mem_right - mem_w - col_gap;
+    let name_right = (cpu_right - cpu_w - col_gap).max(body.left() + 24.0);
+
+    // Column headers (static strings, zero allocations)
+    let hdr_h = (15.0 * k).min(body.height() * 0.25);
+    let list_top = if body.height() > 48.0 {
+        let hy = body.top() + hdr_h * 0.45;
+        let hf = ui_font(9.5 * k);
+        let la = c.labels;
+        if la > 0.01 {
+            p.text(
+                pos2(body.left(), hy),
+                Align2::LEFT_CENTER,
+                "PROCESS",
+                hf.clone(),
+                d.faint.gamma_multiply(la),
+            );
+            let cpu_hdr_col = if t.proc_sort == ProcSort::Cpu {
+                d.text
+            } else {
+                d.faint
+            };
+            let mem_hdr_col = if t.proc_sort == ProcSort::Memory {
+                d.text
+            } else {
+                d.faint
+            };
+            p.text(
+                pos2(cpu_right, hy),
+                Align2::RIGHT_CENTER,
+                if t.proc_sort == ProcSort::Cpu {
+                    "CPU v"
+                } else {
+                    "CPU"
+                },
+                hf.clone(),
+                cpu_hdr_col.gamma_multiply(la),
+            );
+            p.text(
+                pos2(mem_right, hy),
+                Align2::RIGHT_CENTER,
+                if t.proc_sort == ProcSort::Memory {
+                    "RAM v"
+                } else {
+                    "RAM"
+                },
+                hf,
+                mem_hdr_col.gamma_multiply(la),
+            );
+        }
+        body.top() + hdr_h + 2.0
+    } else {
+        body.top()
+    };
+
+    let list_rect = Rect::from_min_max(pos2(body.left(), list_top), body.max);
+    let row_h = (20.0 * d.row_h_scale * k).max(15.0);
+    let visible = (list_rect.height() / row_h).floor().max(0.0) as usize;
+    if visible == 0 {
+        return None;
+    }
+
+    let max_off = list.len().saturating_sub(visible) as f32;
+    let off = c
+        .anim
+        .scroll
+        .get_mut(&t.id)
+        .map(|s| {
+            *s = s.clamp(0.0, max_off);
+            *s as usize
+        })
+        .unwrap_or(0);
+
+    let max_mem = list.first().map(|e| e.mem_mb).unwrap_or(1.0).max(1.0);
+    let name_font = ui_font(11.5 * k);
+    let val_font = num_font(11.5 * k * d.num_scale);
+    let bar_h = (3.0 * k).clamp(2.0, 4.0);
+
+    for (i, entry) in list.iter().skip(off).take(visible).enumerate() {
+        let y0 = list_rect.top() + i as f32 * row_h;
+        let row_rect = Rect::from_min_max(
+            pos2(list_rect.left(), y0),
+            pos2(list_rect.right(), y0 + row_h),
+        );
+        let text_y = y0 + (row_h - bar_h - 2.0) * 0.5;
+
+        if d.row_dividers && i > 0 {
+            p.line_segment(
+                [pos2(row_rect.left(), y0), pos2(row_rect.right(), y0)],
+                egui::Stroke::new(1.0, Color32::from_white_alpha(d.row_divider_alpha)),
+            );
+        }
+
+        // Clipped process name on the left (zero-alloc clipping)
+        let name_clip = Rect::from_min_max(pos2(row_rect.left(), y0), pos2(name_right, y0 + row_h));
+        let np = p.with_clip_rect(name_clip.intersect(p.clip_rect()));
+        np.text(
+            pos2(row_rect.left(), text_y),
+            Align2::LEFT_CENTER,
+            &entry.name,
+            name_font.clone(),
+            d.text.gamma_multiply(c.labels.max(0.35)),
+        );
+
+        let cpu_col = if entry.cpu_pct >= c.cfg.thresholds.load_warn {
+            load_color(&c.cfg.thresholds, entry.cpu_pct)
+        } else if t.proc_sort == ProcSort::Cpu {
+            d.text
+        } else {
+            d.dim
+        };
+        let mem_col = if t.proc_sort == ProcSort::Memory {
+            d.text
+        } else {
+            d.dim
+        };
+
+        p.text(
+            pos2(cpu_right, text_y),
+            Align2::RIGHT_CENTER,
+            &entry.cpu_text,
+            val_font.clone(),
+            cpu_col,
+        );
+        p.text(
+            pos2(mem_right, text_y),
+            Align2::RIGHT_CENTER,
+            &entry.mem_text,
+            val_font.clone(),
+            mem_col,
+        );
+
+        // Compact bar along the bottom of the row
+        let bar_rect = Rect::from_min_max(
+            pos2(row_rect.left(), row_rect.bottom() - bar_h - 1.5),
+            pos2(row_rect.right(), row_rect.bottom() - 1.5),
+        );
+        let (frac, bar_col) = match t.proc_sort {
+            ProcSort::Cpu => (
+                (entry.cpu_pct / 100.0).clamp(0.0, 1.0),
+                load_color(&c.cfg.thresholds, entry.cpu_pct),
+            ),
+            ProcSort::Memory => ((entry.mem_mb / max_mem).clamp(0.0, 1.0), COOL),
+        };
+        widgets::bar_styled(p, bar_rect, frac, bar_col, d.track, d.bar_radius_frac);
+    }
+
     None
 }
 

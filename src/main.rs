@@ -4,6 +4,7 @@
 
 mod alerts;
 mod app;
+mod autopreset;
 mod config;
 mod ext;
 mod fans;
@@ -13,6 +14,7 @@ mod layout;
 mod linux;
 mod log;
 mod looks;
+mod procs;
 mod render;
 mod saver;
 #[cfg(windows)]

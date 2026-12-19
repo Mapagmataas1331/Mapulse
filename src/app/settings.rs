@@ -90,7 +90,7 @@ impl Page {
     fn keywords(self) -> &'static str {
         match self {
             Page::Presets => {
-                "look preset style theme widget gamer overlay oled dashboard cooling custom undo save my own share code file import export"
+                "look preset style theme widget gamer overlay oled dashboard cooling custom undo save my own share code file import export auto automatic switch rule process fullscreen battery ups strip"
             }
             Page::Appearance => {
                 "design style variation classic minimal flat hud terminal soft pill dense compact high contrast transparent opacity background borderless border frame on top desktop pin click-through taskbar strip bar top-bar compact dock titles radius gap scale zoom grid colour color fahrenheit celsius threshold warm hot cool load"
@@ -799,6 +799,19 @@ fn look_preview(p: &Painter, r: Rect, l: &LookCfg) {
                     );
                 }
             }
+            TileKind::Processes => {
+                for j in 0..4 {
+                    let y = tr.top() + tr.height() * (0.24 + j as f32 * 0.18);
+                    let w = tr.width() * (0.72 - j as f32 * 0.13);
+                    pp.line_segment(
+                        [
+                            pos2(tr.left() + tr.width() * 0.1, y),
+                            pos2(tr.left() + tr.width() * 0.1 + w, y),
+                        ],
+                        Stroke::new(2.0, if j == 0 { WARM } else { COOL }.gamma_multiply(k)),
+                    );
+                }
+            }
             TileKind::System | TileKind::Extension => {
                 for j in 0..3 {
                     let y = tr.top() + tr.height() * (0.3 + j as f32 * 0.2);
@@ -1323,6 +1336,205 @@ impl MapulseApp {
             );
         });
         self.user_presets(ui);
+        self.auto_preset_section(ui);
+    }
+
+    fn auto_preset_section(&mut self, ui: &mut Ui) {
+        use crate::autopreset::STRIP_TARGET;
+        use crate::config::{AutoPresetRule, AutoTrigger};
+
+        ui.add_space(12.0);
+        group(ui, "Automatic preset switching", |ui| {
+            toggle(
+                ui,
+                &mut self.cfg.auto_preset.enabled,
+                "Enable automatic preset switching",
+                "Switch to a matching preset or compact strip mode automatically, and restore your setup when no rule matches.",
+            );
+
+            if let Some(active_idx) = self.auto_preset.active_rule() {
+                let active_info = self.cfg.auto_preset.rules.get(active_idx).map(|r| {
+                    let rname = if r.name.trim().is_empty() {
+                        r.trigger.kind_label().to_owned()
+                    } else {
+                        r.name.trim().to_owned()
+                    };
+                    (rname, r.preset.clone())
+                });
+                let summary = match active_info {
+                    Some((rname, preset)) => {
+                        format!(
+                            "Active rule: {rname} -> {}",
+                            self.preset_target_label(&preset)
+                        )
+                    }
+                    None => "Active rule".into(),
+                };
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(summary).color(GOOD).strong());
+            }
+
+            ui.add_space(6.0);
+            note(
+                ui,
+                "Rules are checked in order from top to bottom (first match wins). Temporary switches never overwrite your saved preset.",
+            );
+            ui.add_space(6.0);
+
+            // Snapshot available target choices so we can borrow cfg.auto_preset.rules mutably
+            let mut targets: Vec<(String, String)> = Vec::new();
+            targets.push((STRIP_TARGET.to_owned(), "Compact strip".to_owned()));
+            for l in looks::all() {
+                targets.push((l.id.to_owned(), l.name.to_owned()));
+            }
+            for p in self.up.list() {
+                targets.push((p.id(), format!("User: {}", p.name)));
+            }
+
+            let mut move_up: Option<usize> = None;
+            let mut move_down: Option<usize> = None;
+            let mut remove_idx: Option<usize> = None;
+            let active_idx = self.auto_preset.active_rule();
+            let len = self.cfg.auto_preset.rules.len();
+
+            for i in 0..len {
+                let rule = &mut self.cfg.auto_preset.rules[i];
+                let is_active = active_idx == Some(i);
+                egui::Frame::new()
+                    .fill(Color32::from_white_alpha(if is_active { 16 } else { 7 }))
+                    .corner_radius(6.0)
+                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        if is_active {
+                            GOOD.gamma_multiply(0.7)
+                        } else {
+                            Color32::from_white_alpha(14)
+                        },
+                    ))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut rule.enabled, "");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut rule.name)
+                                    .hint_text("Rule name (optional)")
+                                    .desired_width(130.0),
+                            );
+
+                            // Trigger type picker
+                            let cur_kind = rule.trigger.kind_label();
+                            egui::ComboBox::from_id_salt(("auto_trig", i))
+                                .selected_text(cur_kind)
+                                .width(120.0)
+                                .show_ui(ui, |ui| {
+                                    let is_proc = matches!(rule.trigger, AutoTrigger::Process(_));
+                                    if ui.selectable_label(is_proc, "Process").clicked() && !is_proc
+                                    {
+                                        rule.trigger = AutoTrigger::Process(String::new());
+                                    }
+                                    let is_fs = matches!(rule.trigger, AutoTrigger::Fullscreen);
+                                    if ui.selectable_label(is_fs, "Fullscreen app").clicked()
+                                        && !is_fs
+                                    {
+                                        rule.trigger = AutoTrigger::Fullscreen;
+                                    }
+                                    let is_bat = matches!(rule.trigger, AutoTrigger::OnBattery);
+                                    if ui.selectable_label(is_bat, "On battery / UPS").clicked()
+                                        && !is_bat
+                                    {
+                                        rule.trigger = AutoTrigger::OnBattery;
+                                    }
+                                });
+
+                            // Target preset picker
+                            let cur_target = targets
+                                .iter()
+                                .find(|(id, _)| id == &rule.preset)
+                                .map(|(_, lbl)| lbl.as_str())
+                                .unwrap_or(if rule.preset.is_empty() {
+                                    "Select preset"
+                                } else {
+                                    rule.preset.as_str()
+                                });
+                            egui::ComboBox::from_id_salt(("auto_target", i))
+                                .selected_text(cur_target)
+                                .width(130.0)
+                                .show_ui(ui, |ui| {
+                                    for (id, lbl) in &targets {
+                                        ui.selectable_value(&mut rule.preset, id.clone(), lbl);
+                                    }
+                                });
+
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.small_button("x").on_hover_text("Remove rule").clicked() {
+                                        remove_idx = Some(i);
+                                    }
+                                    if ui
+                                        .add_enabled(i + 1 < len, egui::Button::new("v").small())
+                                        .on_hover_text("Move down")
+                                        .clicked()
+                                    {
+                                        move_down = Some(i);
+                                    }
+                                    if ui
+                                        .add_enabled(i > 0, egui::Button::new("^").small())
+                                        .on_hover_text("Move up")
+                                        .clicked()
+                                    {
+                                        move_up = Some(i);
+                                    }
+                                },
+                            );
+                        });
+
+                        if let AutoTrigger::Process(ref mut pat) = rule.trigger {
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new("Processes:").color(DIM).size(11.5));
+                                ui.add(
+                                    egui::TextEdit::singleline(pat)
+                                        .hint_text("app.exe, other.exe (case-insensitive)")
+                                        .desired_width(f32::INFINITY),
+                                );
+                            });
+                        }
+                    });
+                ui.add_space(4.0);
+            }
+
+            if let Some(i) = move_up
+                && i > 0
+            {
+                self.cfg.auto_preset.rules.swap(i - 1, i);
+            }
+            if let Some(i) = move_down
+                && i + 1 < self.cfg.auto_preset.rules.len()
+            {
+                self.cfg.auto_preset.rules.swap(i, i + 1);
+            }
+            if let Some(i) = remove_idx {
+                self.cfg.auto_preset.rules.remove(i);
+            }
+
+            if ui.button("+ Add rule").clicked() {
+                self.cfg.auto_preset.rules.push(AutoPresetRule::default());
+            }
+        });
+    }
+
+    fn preset_target_label(&mut self, target: &str) -> String {
+        if target.eq_ignore_ascii_case(crate::autopreset::STRIP_TARGET) {
+            return "Compact strip".into();
+        }
+        if let Some(l) = looks::find(target) {
+            return l.name.into();
+        }
+        if let Some(p) = self.up.list().iter().find(|p| p.id() == target) {
+            return p.name.clone();
+        }
+        target.to_owned()
     }
 
     fn page_appearance(&mut self, ui: &mut Ui) {
