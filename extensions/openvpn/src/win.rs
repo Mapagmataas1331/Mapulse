@@ -21,14 +21,54 @@ fn data_dir() -> Option<PathBuf> {
 
 fn run(args: &[String]) -> Result<String, String> {
     let exe = app_exe().ok_or("OpenVPN Connect is not installed")?;
-    let o = Command::new(exe)
-        .args(args)
+    let mut cmd = Command::new(exe);
+    cmd.args(args).creation_flags(CREATE_NO_WINDOW);
+    capture(cmd).map_err(|e| format!("OpenVPN Connect did not start: {e}"))
+}
+
+/// Run a command with its stdout going to a temp file instead of a pipe.
+/// OpenVPN Connect is an Electron app: if it writes to a pipe whose reader
+/// is gone (this extension was stopped mid-call), Node throws an uncaught
+/// EPIPE and shows an error dialog. A file never breaks like that.
+fn capture(mut cmd: Command) -> std::io::Result<String> {
+    let path = capture_path();
+    let file = std::fs::File::create(&path)?;
+    let status = cmd
         .stdin(Stdio::null())
+        .stdout(Stdio::from(file))
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("OpenVPN Connect did not start: {e}"))?;
-    Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+        .status();
+    let text = std::fs::read(&path);
+    let _ = std::fs::remove_file(&path);
+    status?;
+    Ok(String::from_utf8_lossy(&text?).into_owned())
+}
+
+fn capture_dir() -> PathBuf {
+    std::env::temp_dir().join("mapulse-ext-openvpn")
+}
+
+fn capture_path() -> PathBuf {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static N: AtomicU32 = AtomicU32::new(0);
+    let dir = capture_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    dir.join(format!("out-{}-{n}.txt", std::process::id()))
+}
+
+/// Remove capture files left behind by an earlier run that was stopped.
+pub fn clean_stale_captures() {
+    let Ok(rd) = std::fs::read_dir(capture_dir()) else {
+        return;
+    };
+    let me = format!("out-{}-", std::process::id());
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with("out-") && !name.starts_with(&me) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 /// Start a command that may keep running (it hands the request to the
@@ -245,7 +285,13 @@ pub fn import(path: &str) -> Result<(), String> {
 
 pub fn open_app() {
     if let Some(exe) = app_exe() {
-        let _ = Command::new(exe).spawn();
+        // Never let the app inherit this extension's stdio pipes: they break
+        // when Mapulse restarts and the app's own logging then hits EPIPE.
+        let _ = Command::new(exe)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
     }
 }
 
@@ -664,6 +710,34 @@ impl Hotkey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_reads_stdout_and_cleans_up() {
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", "echo hello-capture"]);
+        let out = capture(cmd).unwrap();
+        assert!(out.contains("hello-capture"));
+        let mine = format!("out-{}-", std::process::id());
+        let left = std::fs::read_dir(capture_dir())
+            .map(|r| {
+                r.flatten()
+                    .filter(|e| e.file_name().to_string_lossy().starts_with(&mine))
+                    .count()
+            })
+            .unwrap_or(0);
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn capture_reports_missing_program() {
+        let cmd = Command::new("definitely-not-a-real-program-xyz.exe");
+        assert!(capture(cmd).is_err());
+    }
+
+    #[test]
+    fn capture_paths_are_unique() {
+        assert_ne!(capture_path(), capture_path());
+    }
 
     #[test]
     fn log_states() {

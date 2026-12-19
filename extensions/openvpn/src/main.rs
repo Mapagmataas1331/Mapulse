@@ -484,6 +484,8 @@ impl State {
 }
 
 fn main() {
+    #[cfg(windows)]
+    win::clean_stale_captures();
     let (tx, rx) = mpsc::channel::<Msg>();
     let tx_in = tx.clone();
     std::thread::spawn(move || {
