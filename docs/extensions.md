@@ -189,3 +189,14 @@ on Windows and **CoolerControl** (`coolercontrold` local REST API) on Linux:
   coolant temperature or peak duty, an inline profile/mode `select` pill, and
   optional critical alerts if a previously spinning fan or pump drops to 0 RPM
   or coolant temperature climbs too high.
+
+## WireGuard & Tailscale extension
+
+`extensions/wireguard-tailscale`, Windows and Linux. Auto-detects the
+`tailscale` CLI and WireGuard tools (`wg` / `wg-quick` on Linux,
+`wg.exe` / `wireguard.exe` and tunnel services on Windows). Shows live
+connection status, peer count, WireGuard handshake freshness, and RX/TX
+throughput bars and history graphs (`ext.wireguard-tailscale.down`,
+`up`, `connected`, `peers`). Supports inline switching of backend mode,
+Tailscale exit nodes, and WireGuard tunnels, connect / disconnect actions, and
+optional warning alerts on unexpected disconnects.
